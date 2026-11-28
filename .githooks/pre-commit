@@ -59,6 +59,13 @@ if [ ! -f config.mak ]; then
 	# Nothing configured yet, so there is no CC/ARCH to hand gen-kaem.sh.
 	exit 0
 fi
+if grep -q '^PLATFORM = darwin$' config.mak; then
+	# boot/kaem/ holds only nt and linux recipes, and gen-kaem.sh takes
+	# the platform-independent flags (CFLAGS_C99FSE, CFLAGS_AUTO) from
+	# config.mak: a macOS configuration's -mmacosx-version-min would be
+	# written into all of them. CI's x86_64 leg checks them for drift.
+	exit 0
+fi
 
 make kaem >/dev/null
 

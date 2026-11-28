@@ -752,7 +752,7 @@ static void test_system(void)
 	 * synthesize a (127<<8)-shaped status for the `pid < 0` __spawn()
 	 * returns once it actually tries to launch the fixture, so
 	 * WIFEXITED(st) && WEXITSTATUS(st)==127 as this clause requires. */
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	/* A directory prepended to PATH with a "sh" in it -- chmod'd
 	 * executable, but neither a valid ELF image nor a "#!" script --
 	 * is found ahead of the real shell by that PATH search and fails
@@ -979,7 +979,7 @@ static void test_getsubopt_keylist(void)
 	CHECK(subopts != 0 && *subopts == 0);
 }
 
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 /* ============================================================
  * posix_openpt / grantpt / unlockpt / ptsname / ptsname_r (Linux
  * backend, src/stdlib/linux/plat_pty.c)
@@ -1009,7 +1009,11 @@ static void test_posix_openpt_family(void)
 
 	slave = ptsname(mfd);
 	CHECK(slave != 0);
+#if defined(__APPLE__)
+	if (slave) CHECK(!strncmp(slave, "/dev/ttys", 9));
+#else
 	if (slave) CHECK(!strncmp(slave, "/dev/pts/", 9));
+#endif
 
 	CHECK(ptsname_r(mfd, buf, sizeof buf) == 0);
 	CHECK(slave != 0 && !strcmp(slave, buf));
@@ -1066,7 +1070,7 @@ int main(int argc, char **argv)
 	test_system();
 	test_a64l();
 	test_getsubopt_keylist();
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 	test_posix_openpt_family();
 #endif
 	test_quick_exit(argv[0]);

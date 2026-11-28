@@ -19,7 +19,7 @@ tokdef rtl_heap_allocated
 	dynamic_storage;
 tokdef platform_heap_allocated
 	dynamic_storage
-#if !defined(__linux__)
+#if !defined(__linux__) && !defined(__APPLE__)
 	implemented_by(rtl_heap_allocated);
 #else
 	;

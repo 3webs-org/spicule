@@ -8,8 +8,10 @@ SPDX-License-Identifier: GPL-3.0-or-later
 A from-scratch C library and POSIX-ish userland that talks to the
 operating system directly, with nothing underneath it. On Windows NT
 that means ntdll — never kernel32 or any other DLL layered on top of it.
-On Linux it means raw syscalls, with no host libc underneath at all. One
-source tree covers both.
+On Linux it means raw syscalls, with no host libc underneath at all. On
+macOS, whose system-call numbers are not a stable interface, it means
+libsystem_kernel -- the bottom layer of libSystem, playing ntdll's role --
+and nothing above it. One source tree covers all three.
 
 [![CI](https://github.com/Pandapip1/spicule/actions/workflows/ci.yml/badge.svg)](https://github.com/Pandapip1/spicule/actions/workflows/ci.yml)
 
@@ -21,12 +23,38 @@ source tree covers both.
 | Linux | aarch64 | clang | full: libc, CRT, shell, the whole utility set below; CI builds and runs the library's own per-subsystem native suites (`tools/linux-build-*.sh`) |
 | Linux | x86_64 | clang | partial: CRT builds and runs, plus the ELF loader (`dlopen`/`dlsym`, `src/dlfcn/linux/plat_dlfcn.c`) under a native proof |
 | Linux | i386 | clang | partial: CRT builds and runs |
+| macOS | aarch64 | clang (Xcode) | full: libc, CRT, shell, the whole utility set below, and a Mach-O loader for `dlopen` (`src/dlfcn/darwin/plat_dlfcn.c`); the native test suite runs (`tools/run-tests.py --runner env --profile runtime=darwin`) |
+| macOS | x86_64 | clang (Xcode) | full, the same set; measured so far under Rosetta on Apple silicon, where the suite passes apart from what Rosetta itself emulates differently from the CPU (x87 `fprem1`, floating-point exception traps, `msync` file times); CI's Intel runner leg is the real-hardware run |
 
 `./configure --host=<arch>-win32 CC=<arch>-win32-tcc` selects a Windows
 build; `./configure --platform=linux CC=clang` selects Linux, with the
 architecture guessed from the compiler or set explicitly via
-`--host=<arch>-linux`. See `./configure --help` and
+`--host=<arch>-linux`; `./configure --platform=darwin CC=clang` selects
+macOS (`--host=x86_64-darwin` or `aarch64-darwin` picks the other
+architecture: Apple's clang builds either, and configure adds `-arch`).
+`tools/darwin-universal.sh PREFIX` builds both macOS architectures and
+installs one universal tree -- fat `libc.a`, `crt1.o`, utilities and
+shell, and per-architecture copies of the few headers that differ -- so
+`clang -arch arm64 -arch x86_64` builds universal programs against it.
+See `./configure --help` and
 [CONTRIBUTING.md](CONTRIBUTING.md) for the full build and test loop.
+
+## Supported macOS versions
+
+**macOS 11 (Big Sur) or newer, on Apple silicon or Intel.** Every program is
+built for that deployment target (`-mmacosx-version-min=11.0`), and the
+kernel interface spicule's synchronization rests on, `__ulock_wait2`,
+first shipped in that release (XNU 7195).
+
+The floor works differently from Windows'. libsystem_kernel's functions
+are found at run time in its export trie (`src/internal/darwin/
+kimport.c`), not bound at load time, so a name an older system lacks
+does not stop a program from starting: that one call fails with ENOSYS.
+`src/internal/darwin/kern.h` lists every function spicule asks for, and
+`tools/libSystem.tbd` -- the macOS counterpart of `tools/ntdll.def` --
+lets a program link against only the four libSystem names startup
+needs, so nothing else in libSystem can be called by accident.
+
 
 ## Supported Windows versions
 

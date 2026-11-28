@@ -710,7 +710,7 @@ static void test_termios_cc_reprogram(int consolefd)
 }
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 /* Real Linux coverage, against a genuine tty: this platform's termios
  * backend (src/termios/linux/plat_termios.c) is not console-shadow-
  * shaped at all, so none of the NT-console fences/detect-and-note
@@ -826,7 +826,15 @@ static void test_linux_pty_termios_roundtrip(void)
 	CHECK(tcsetattr(sfd, TCSANOW, &t) == 0);
 	memset(&back, 0, sizeof back);
 	CHECK(tcgetattr(sfd, &back) == 0);
+#if defined(__APPLE__)
+	/* tcsetattr.html: "If the input baud rate is set to 0, the input
+	 * baud rate will be specified by the value of the output baud
+	 * rate" -- and XNU's tty stores it that way, so that is what a
+	 * read-back reports. */
+	CHECK(cfgetispeed(&back) == B0 || cfgetispeed(&back) == cfgetospeed(&back));
+#else
 	CHECK(cfgetispeed(&back) == B0);
+#endif
 
 	/* TCSADRAIN/TCSAFLUSH must both be accepted on a real terminal too
 	 * (tcsetattr.html: "not a supported value" is the only [EINVAL]
@@ -1183,7 +1191,7 @@ int main(int argc, char **argv)
 	test_termios_lflag_roundtrip(consolefd);
 	test_termios_stored_roundtrip(consolefd);
 	test_tcgetsid(consolefd);
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	/* Real coverage against a genuine tty, unconditionally available
 	 * (a pty pair, unlike an NT console under `make check`'s runner) --
 	 * see this function's own comment. */

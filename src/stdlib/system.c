@@ -150,7 +150,7 @@
 withtok(heap_allocated)
 static char *find_shell(void)
 {
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	return __find_program("sh", 1);
 #else
 	const char *cs = getenv("ComSpec");
@@ -185,7 +185,7 @@ int system(const char *command)
 		void (*old_quit)(int);
 
 		argv[0] = shell;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 		argv[1] = (char *)"-c";
 #else
 		argv[1] = (char *)"/c";

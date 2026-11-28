@@ -288,7 +288,7 @@ static int check_attr(const posix_spawnattr_t *at)
 	                 | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSCHEDPARAM
 	                 | POSIX_SPAWN_SETSCHEDULER | POSIX_SPAWN_USEVFORK))
 		return EINVAL;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	if (f & (POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)) return EINVAL;
 	if ((f & POSIX_SPAWN_SETSIGMASK) && !sigisemptyset(&at->__sigmask)) return EINVAL;
 #endif

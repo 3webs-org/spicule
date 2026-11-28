@@ -74,7 +74,7 @@ static void on_term(int sig)
  * init system). No-op on NT (no controlling-terminal concept). */
 static void daemonize_if_tty(void)
 {
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	if (!isatty(0)) return;
 	{
 		pid_t pid = fork();

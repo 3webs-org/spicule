@@ -167,7 +167,9 @@
 #
 # Environment:
 #   LINT_ARCHS=...        arches to check (default: every dir under arch/
-#                         except `generic`)
+#                         except `generic`); an entry may name its platform
+#                         too, e.g. LINT_ARCHS=aarch64-darwin for the macOS
+#                         backend (src/*/darwin/)
 #   LINT_CONVERSION=1     additionally enable -Wconversion -Wsign-conversion.
 #                         Off by default: ~50 findings, the large majority of
 #                         which are the deliberate `~0777`-style mask idioms
@@ -377,11 +379,20 @@ WARN_FLAGS="-Wall -Wextra -Wno-unused-function \
 # collision, since every caller is either literally the same top-level
 # pid (subshells) or would need its own source of the same uniqueness
 # `mktemp` already provides for free.
+# A lint target is an arch (i386, x86_64, aarch64), optionally qualified
+# with the platform it is built for (aarch64-darwin). The arch half picks
+# the arch/ tree; the whole name picks the platform, the compile target and
+# the per-target build directory, so aarch64 under linux and under darwin
+# are linted as the two different compiles they are.
+arch_of() {
+	echo "${1%%-*}"
+}
+
 gen_alltypes() {
 	dest=$builddir/$1/include/bits/alltypes.h
 	mkdir -p "$builddir/$1/include/bits" || return 1
 	tmp=$(mktemp "$dest.XXXXXX") || return 1
-	cat "arch/$1/bits/alltypes.h.gen" include/alltypes.h.gen > "$tmp" || {
+	cat "arch/$(arch_of "$1")/bits/alltypes.h.gen" include/alltypes.h.gen > "$tmp" || {
 		rm -f "$tmp"; return 1
 	}
 	if [ -f "$dest" ] && cmp -s "$tmp" "$dest"; then
@@ -393,7 +404,7 @@ gen_alltypes() {
 
 cppflags_for() {
 	echo "-std=c99 -nostdinc -fno-builtin -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL" \
-	     "-Iarch/$1 -Iarch/generic -I$builddir/$1/include -Iinclude -Isrc/internal"
+	     "-Iarch/$(arch_of "$1") -Iarch/generic -I$builddir/$1/include -Iinclude -Isrc/internal"
 }
 
 # Which of configure's two --platform values a given ARCH actually builds
@@ -417,6 +428,7 @@ cppflags_for() {
 # inferred from whether a mingw triple exists.
 platform_for() {
 	case $1 in
+	*-*)         echo "${1#*-}" ;;
 	i386|x86_64) echo nt ;;
 	aarch64)     echo linux ;;
 	esac
@@ -435,8 +447,8 @@ platform_for() {
 # deliverables a user actually runs are the ones gcc/clang/cppcheck
 # never look at.
 sources_for() {
-	arch=$1
-	plat=$(platform_for "$arch")
+	arch=$(arch_of "$1")
+	plat=$(platform_for "$1")
 	for f in src/*/*.c crt/*.c sh/*.c bin/*.c arch/"$arch"/src/*.c src/*/"$arch"/*.c \
 	         src/*/"$plat"/*.c crt/"$plat"/*.c; do
 		[ -e "$f" ] || continue
@@ -467,6 +479,8 @@ triple_for() {
 	i386)   echo i686-w64-mingw32 ;;
 	x86_64) echo x86_64-w64-mingw32 ;;
 	aarch64) echo aarch64-linux-gnu ;;
+	aarch64-darwin) echo arm64-apple-macos11 ;;
+	x86_64-darwin) echo x86_64-apple-macos11 ;;
 	esac
 }
 
@@ -480,6 +494,7 @@ pick_cc() {
 	base=$1 arch=$2
 	triple=$(triple_for "$arch")
 	case $arch in i386) bits=-m32 ;; *) bits=-m64 ;; esac
+	arch=$(arch_of "$arch")
 	if [ "$base" = clang ] && [ -n "$triple" ] && command -v clang >/dev/null 2>&1; then
 		echo "clang --target=$triple"
 	elif [ -n "$triple" ] && command -v "$triple-$base" >/dev/null 2>&1; then
@@ -785,9 +800,12 @@ stage_cppcheck() {
 		gen_alltypes "$arch" || continue
 		out=$builddir/$arch.cppcheck.log
 		asm_define=
+		plat_define=
 		case "$arch" in
 		i386) arch_define=-D__i386__=1 ;;
 		x86_64) arch_define=-D__x86_64__=1 ;;
+		x86_64-darwin) arch_define=-D__x86_64__=1 plat_define=-D__APPLE__=1 ;;
+		aarch64-darwin) arch_define=-D__aarch64__=1 plat_define=-D__APPLE__=1 ;;
 		aarch64)
 			arch_define=-D__aarch64__=1
 			# cppcheck does not parse GNU register variables such as
@@ -802,8 +820,8 @@ stage_cppcheck() {
 			--inline-suppr --suppressions-list="$suppr" \
 			--error-exitcode=0 -j "$LINT_JOBS" \
 			-DSPICULE_LINT=1 -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL \
-			"$arch_define" $asm_define \
-			-Iarch/"$arch" -Iarch/generic -I"$builddir/$arch/include" \
+			"$arch_define" $plat_define $asm_define \
+			-Iarch/"$(arch_of "$arch")" -Iarch/generic -I"$builddir/$arch/include" \
 			-Iinclude -Isrc/internal \
 			$(sources_for "$arch") > "$out" 2>&1
 		n=$(grep -c . "$out")

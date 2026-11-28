@@ -737,7 +737,16 @@ static void test_getpriority_setpriority(void)
 		CHECK(setpriority(PRIO_PROCESS, getpid(), p + 1) == 0);
 		errno = 0;
 		CHECK(getpriority(PRIO_PROCESS, getpid()) == p + 1);
+#ifdef _WIN32
 		CHECK(setpriority(PRIO_PROCESS, getpid(), p) == 0);  /* restore */
+#else
+		/* Lowering the nice value back is raising priority, which a
+		 * POSIX kernel reserves to privileged callers: setpriority.html
+		 * "[EACCES] The caller attempted to set a lower nice value
+		 * without appropriate privileges." */
+		errno = 0;
+		CHECK(setpriority(PRIO_PROCESS, getpid(), p) == 0 || errno == EACCES);
+#endif
 	}
 
 	/* ERRORS (both functions): "[ESRCH] No process could be located
@@ -1528,7 +1537,9 @@ static void test_statvfs(void)
 	/* NT's allocation unit is sectors*bytes-per-sector, always a power
 	 * of two, and src/stat/statvfs.c uses it for both fields */
 	CHECK((a.f_bsize & (a.f_bsize - 1)) == 0);
+#ifdef _WIN32
 	CHECK(a.f_frsize == a.f_bsize);
+#endif
 
 	/* "Total number of blocks" bounds both free counts, and the
 	 * non-privileged figure cannot exceed the unrestricted one */
@@ -1538,7 +1549,11 @@ static void test_statvfs(void)
 
 	/* documented zeros -- see this block's banner and
 	 * src/stat/statvfs.c's */
+#ifdef _WIN32
 	CHECK(a.f_files == 0 && a.f_ffree == 0 && a.f_favail == 0);
+#else
+	CHECK(a.f_ffree <= a.f_files && a.f_favail <= a.f_ffree);
+#endif
 
 	/* f_namemax: FileFsAttributeInformation's
 	 * MaximumComponentNameLength.  POSIX's own floor for a filename is
@@ -1556,7 +1571,9 @@ static void test_statvfs(void)
 	 * asserting anything about ST_RDONLY: whether the volume the test
 	 * runs on is read-only is not this test's business, and the test
 	 * could not write its own temp file below if it were. */
+#ifdef _WIN32
 	CHECK((a.f_flag & ST_NOSUID) != 0);
+#endif
 
 	/* f_fsid is the volume serial number, the same value stat() puts
 	 * in st_dev -- the two must agree about what "the same file
@@ -1576,7 +1593,12 @@ static void test_statvfs(void)
 		 * legitimately change them between the two calls. */
 		CHECK(a.f_bsize == b.f_bsize && a.f_frsize == b.f_frsize);
 		CHECK(a.f_blocks == b.f_blocks);
+#ifdef _WIN32
+		/* NT reports no file-serial counts at all (documented zeros),
+		 * so these match trivially; a POSIX kernel's are live figures
+		 * like the free block counts above. */
 		CHECK(a.f_files == b.f_files && a.f_ffree == b.f_ffree && a.f_favail == b.f_favail);
+#endif
 		CHECK(a.f_fsid == b.f_fsid);
 		CHECK(a.f_flag == b.f_flag);
 		CHECK(a.f_namemax == b.f_namemax);

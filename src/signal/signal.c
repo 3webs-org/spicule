@@ -244,7 +244,7 @@ void (*signal(int sig, void (*h)(int)))(int)
 	 * what `old`/`h` already say here. */
 	if (h == SIG_IGN) __plat_sig_sync_kernel(sig, 1);
 	else if (old == SIG_IGN) __plat_sig_sync_kernel(sig, 0);
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 	/* Mirror a catchable disposition into a real rt_sigaction(2) too, so
 	 * kill()/tgkill()/pidfd_send_signal() from another process reach it
 	 * (see plat_signal.h, linux/sigdelivery.c). Not needed for SIG_IGN/
@@ -282,7 +282,7 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old)
 		 * comment on __plat_sig_sync_kernel(). */
 		if (act->sa_handler == SIG_IGN) __plat_sig_sync_kernel(sig, 1);
 		else if (prev == SIG_IGN) __plat_sig_sync_kernel(sig, 0);
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 		/* signal()'s own matching call above -- see plat_signal.h's
 		 * comment on __plat_sig_install_real_handler(). */
 		if (act->sa_handler != SIG_IGN && act->sa_handler != SIG_DFL)
@@ -422,7 +422,7 @@ static __thread int alt_active;      /* nonzero while a handler runs on it */
  * even though it runs on real Linux/ELF -- the x86_64/i386 asm couldn't
  * be reused there anyway, since it takes arguments per the Windows x64
  * ABI (rcx/rdx/r8), not SysV's. */
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 void __sig_call_on_altstack(void *sp, void (*fn)(void *), void *arg); // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- libc-internal name is intentionally reserved against application collision
 #endif
 
@@ -454,7 +454,7 @@ static void sig_deliver(void *p)
  * handler returns"). */
 static void sig_dispatch(struct sig_delivery *d, int flags)
 {
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 	if ((flags & SA_ONSTACK) && alt_stack.ss_sp && !alt_active) {
 		void *top = (char *)alt_stack.ss_sp + alt_stack.ss_size;
 		alt_active = 1;
@@ -1040,7 +1040,7 @@ int sigqueue(pid_t pid, int sig, union sigval value)
  * delivery event wakes it either way, and state is always rechecked after
  * waking. Where nothing can ever signal this process, this waits forever,
  * which is what POSIX specifies rather than fabricating an EINTR/EAGAIN. */
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 /* sigwait()/sigwaitinfo()/sigtimedwait() must catch and queue a signal in
  * `set` even when the caller never called sigaction()/signal() for it --
  * __plat_sig_install_real_handler() (plat_signal.h) only widens on a real
@@ -1065,7 +1065,7 @@ int sigwait(const sigset_t *s, int *sig)
 	__sig_lock();
 	waiting_set = *s;
 	wait_active = 1;
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 	install_real_for_set(s);
 #endif
 	__sig_unlock();
@@ -1090,7 +1090,7 @@ int sigwaitinfo(const sigset_t *set, siginfo_t *info)
 	__sig_lock();
 	waiting_set = *set;
 	wait_active = 1;
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 	install_real_for_set(set);
 #endif
 	__sig_unlock();
@@ -1123,7 +1123,7 @@ int sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *ti
 	__sig_lock();
 	waiting_set = *set;
 	wait_active = 1;
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 	install_real_for_set(set);
 #endif
 	__sig_unlock();
@@ -1489,7 +1489,7 @@ void __signal_init(void)
 	 * exceptions and are turned into signals by this vectored handler
 	 * -- see this file's own banner. */
 	RtlAddVectoredExceptionHandler(1, exception_handler);
-#elif defined(__linux__)
+#elif defined(__linux__) || defined(__APPLE__)
 	/* Linux delivers these as real kernel signals; __plat_sig_install_
 	 * fault_handlers() (linux/plat_signal.c) installs a real
 	 * rt_sigaction(2) handler for SIGSEGV/SIGBUS/SIGILL/SIGFPE/SIGTRAP

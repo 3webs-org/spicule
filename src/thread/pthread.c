@@ -11,6 +11,7 @@
  * public-header contract; transitive ABI declarations are intentional,
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
+#include <limits.h>
 #include <pthread.h>
 #include <errno.h>
 #include <sched.h>
@@ -22,7 +23,7 @@
 #include "plat_fd.h"
 
 #define DEFAULT_STACK_SIZE ((size_t)1024 * 1024)
-#define DEFAULT_GUARD_SIZE ((size_t)4096)
+#define DEFAULT_GUARD_SIZE ((size_t)PAGESIZE)
 
 static int concurrency;
 static int live_threads;

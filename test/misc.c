@@ -100,12 +100,26 @@ static void test_sched(void)
 	 * in a real round-robin quantum for SCHED_RR tasks; sched_rr_get_interval()
 	 * on a SCHED_FIFO task legitimately reports an all-zero interval, since
 	 * FIFO has no time slice to report. */
-	CHECK(sched_setscheduler(0, SCHED_RR, &param) == 0);
-	CHECK(sched_getscheduler(0) == SCHED_RR);
-	param.sched_priority = max;
-	CHECK(sched_setparam(0, &param) == 0);
-	param.sched_priority = -1;
-	CHECK(sched_getparam(0, &param) == 0 && param.sched_priority == max);
+	{
+#if defined(__linux__) || defined(__APPLE__)
+		/* A real kernel may refuse a realtime policy to an unprivileged
+		 * process (EPERM); XNU offers none to user processes at all. */
+		int rr_ok;
+		errno = 0;
+		rr_ok = sched_setscheduler(0, SCHED_RR, &param) == 0;
+		if (!rr_ok) CHECK(errno == EPERM);
+#else
+		int rr_ok = 1;
+		CHECK(sched_setscheduler(0, SCHED_RR, &param) == 0);
+#endif
+		if (rr_ok) {
+			CHECK(sched_getscheduler(0) == SCHED_RR);
+			param.sched_priority = max;
+			CHECK(sched_setparam(0, &param) == 0);
+			param.sched_priority = -1;
+			CHECK(sched_getparam(0, &param) == 0 && param.sched_priority == max);
+		}
+	}
 	CHECK(sched_rr_get_interval(0, &interval) == 0);
 	CHECK(interval.tv_sec == 0 && interval.tv_nsec > 0);
 	errno = 0;
@@ -286,7 +300,7 @@ static void test_system(void)
 	CHECK(WIFEXITED(status));
 	CHECK(WEXITSTATUS(status) == 0);
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	/* A command containing a space still reaches sh(1p) byte-for-byte
 	 * on Linux: __spawn's Linux backend execve(2)s argv[] directly, so
 	 * there is no cmd.exe-style command-line re-lexing here needing a

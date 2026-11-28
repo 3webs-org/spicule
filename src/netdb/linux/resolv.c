@@ -35,6 +35,16 @@
 #include "nss_paths.h"
 #include "netdb_internal.h"
 
+/* The UDP transport: six calls, which a platform without Linux's raw
+ * socket syscalls replaces by defining SPICULE_RESOLV_TRANSPORT and its
+ * own resolv_udp_*() before including this file (src/netdb/darwin/
+ * resolv.c). Each returns -1 (open) or a negative errno on failure. */
+static int is_sys_error(long ret)
+{
+	return (unsigned long)ret >= (unsigned long)-4095L;
+}
+
+#ifndef SPICULE_RESOLV_TRANSPORT
 #if defined(__aarch64__)
 #define SYS_close      57
 #define SYS_socket     198
@@ -120,10 +130,40 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 }
 #endif
 
-static int is_sys_error(long ret)
+static long resolv_udp_open(const struct sockaddr_in *sv)
 {
-	return (unsigned long)ret >= (unsigned long)-4095L;
+	long fd = raw_syscall(SYS_socket, AF_INET, SOCK_DGRAM, IPPROTO_UDP, 0, 0, 0);
+	long r;
+	if (is_sys_error(fd)) return -1;
+	r = raw_syscall(SYS_connect, fd, (long)sv, sizeof *sv, 0, 0, 0);
+	if (is_sys_error(r)) { raw_syscall(SYS_close, fd, 0, 0, 0, 0, 0); return -1; }
+	return fd;
 }
+
+static void resolv_udp_set_timeout(long fd, long sec)
+{
+	struct { long tv_sec, tv_usec; } tmo;
+	tmo.tv_sec = sec;
+	tmo.tv_usec = 0;
+	raw_syscall(SYS_setsockopt, fd, 1 /* SOL_SOCKET */, 20 /* SO_RCVTIMEO */,
+	            (long)&tmo, sizeof tmo, 0);
+}
+
+static long resolv_udp_send(long fd, const void *buf, long len)
+{
+	return raw_syscall(SYS_sendto, fd, (long)buf, len, 0, 0, 0);
+}
+
+static long resolv_udp_recv(long fd, void *buf, long len)
+{
+	return raw_syscall(SYS_recvfrom, fd, (long)buf, len, 0, 0, 0);
+}
+
+static void resolv_udp_close(long fd)
+{
+	raw_syscall(SYS_close, fd, 0, 0, 0, 0, 0);
+}
+#endif
 
 #define MAX_NAMESERVERS 3
 #define DNS_PORT_DEFAULT 53
@@ -332,7 +372,6 @@ static int try_one_server(const struct sockaddr_in *sv, const char *name,
 	int qlen, attempt;
 	unsigned char qbuf[300], rbuf[1500];
 	uint16_t id;
-	struct { long tv_sec, tv_usec; } tmo;
 
 	/* parse_response()'s `be16(msg) != id` check is the only thing
 	 * standing between a spoofed UDP datagram (an off-path attacker
@@ -348,25 +387,19 @@ static int try_one_server(const struct sockaddr_in *sv, const char *name,
 	qlen = build_query(qbuf, sizeof qbuf, name, id);
 	if (qlen < 0) { *reason = __DNS_IOERR; return -1; }
 
-	fd = raw_syscall(SYS_socket, AF_INET, SOCK_DGRAM, IPPROTO_UDP, 0, 0, 0);
-	if (is_sys_error(fd)) { *reason = __DNS_IOERR; return -1; }
+	fd = resolv_udp_open(sv);
+	if (fd < 0) { *reason = __DNS_IOERR; return -1; }
 
-	r = raw_syscall(SYS_connect, fd, (long)sv, sizeof *sv, 0, 0, 0);
-	if (is_sys_error(r)) { *reason = __DNS_IOERR; raw_syscall(SYS_close, fd, 0, 0, 0, 0, 0); return -1; }
-
-	tmo.tv_sec = QUERY_TIMEOUT_SEC;
-	tmo.tv_usec = 0;
-	raw_syscall(SYS_setsockopt, fd, 1 /* SOL_SOCKET */, 20 /* SO_RCVTIMEO */,
-	            (long)&tmo, sizeof tmo, 0);
+	resolv_udp_set_timeout(fd, QUERY_TIMEOUT_SEC);
 
 	*reason = __DNS_TIMEOUT;
 	for (attempt = 0; attempt < QUERY_ATTEMPTS_PER_SERVER; attempt++) {
 		int is_nx;
 
-		r = raw_syscall(SYS_sendto, fd, (long)qbuf, qlen, 0, 0, 0);
+		r = resolv_udp_send(fd, qbuf, qlen);
 		if (is_sys_error(r)) { *reason = __DNS_IOERR; break; }
 
-		r = raw_syscall(SYS_recvfrom, fd, (long)rbuf, sizeof rbuf, 0, 0, 0);
+		r = resolv_udp_recv(fd, rbuf, sizeof rbuf);
 		if (is_sys_error(r)) {
 			/* EAGAIN/EWOULDBLOCK: SO_RCVTIMEO elapsed with
 			 * nothing readable -- a real, expected timeout,
@@ -382,13 +415,13 @@ static int try_one_server(const struct sockaddr_in *sv, const char *name,
 		{
 			int n = parse_response(rbuf, (int)r, id, addrs, maxaddrs, reason, &is_nx);
 			if (n == -2) continue; /* stray packet: keep waiting */
-			raw_syscall(SYS_close, fd, 0, 0, 0, 0, 0);
+			resolv_udp_close(fd);
 			if (is_nx) return 0;
 			return n;
 		}
 	}
 
-	raw_syscall(SYS_close, fd, 0, 0, 0, 0, 0);
+	resolv_udp_close(fd);
 	return -1;
 }
 

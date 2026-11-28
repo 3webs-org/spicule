@@ -197,6 +197,50 @@ jobs:
   # Every row produces the exact PE files consumed by its matching native
   # Windows runner below, including arm64 rather than treating that row as a
   # compile-only archive check.
+  # The macOS backend (src/*/darwin/), built and run natively: arm64 on
+  # Apple silicon, x86_64 on an Intel runner -- real hardware, since an
+  # arm64 Mac runs x86_64 code only through Rosetta, whose x87 and
+  # floating-point-exception emulation differs from the CPU's (see
+  # test/test-policy.h's spicule_test_translated()). Xcode's clang is the
+  # compiler; configure finds compiler-rt's builtins (libclang_rt.osx.a)
+  # in its resource directory. The suite runs through the same runner the
+  # Wine leg uses, with the env runner and the darwin profile. The arm64
+  # leg also builds the universal install (tools/darwin-universal.sh) and
+  # checks that its library and programs carry both slices.
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: aarch64, runner: macos-26 }
+          - { arch: x86_64, runner: macos-26-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    name: macOS build and tests (${{ matrix.arch }})
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure
+        run: ./configure --platform=darwin --host=${{ matrix.arch }}-darwin CC=clang
+      - name: Build library, shell and utilities
+        run: make -j"$(sysctl -n hw.ncpu)" all
+      - name: Build tests
+        run: make -j"$(sysctl -n hw.ncpu)" test-exes
+      - name: Run tests
+        run: >-
+          python3 tools/run-tests.py --runner env --jobs "$(sysctl -n hw.ncpu)" --timeout 120
+          --profile runtime=darwin --profile target_arch=${{ matrix.arch }} obj/test/*.exe
+      - name: Universal install
+        if: matrix.arch == 'aarch64'
+        run: |
+          tools/darwin-universal.sh "$RUNNER_TEMP/universal"
+          for f in lib/libc.a lib/crt1.o bin/sh.exe; do
+            archs=$(lipo -archs "$RUNNER_TEMP/universal/$f")
+            echo "$f: $archs"
+            case " $archs " in *" arm64 "*) ;; *) exit 1 ;; esac
+            case " $archs " in *" x86_64 "*) ;; *) exit 1 ;; esac
+          done
+          "$RUNNER_TEMP/universal/bin/sh.exe" -c 'test $((6 * 7)) = 42'
+
   build-test-exes:
     needs: build-toolchain
     runs-on: ubuntu-24.04

@@ -289,11 +289,23 @@ static void test_at_dash_t_and_atd_runs_it(void)
 			CHECK(run3(batch_path, argv, "batch-job-body.txt") == 0);
 		}
 		CHECK(err_contains("job "));
-		CHECK(wait_for_file(marker2, 9000));
 		{
-			char buf[256];
-			slurp_into(marker2, buf, sizeof buf);
-			CHECK(strcmp(buf, "batchran\n") == 0);
+			/* atd holds queue-b jobs while the 1-minute load average is
+			 * at or above its 1.5 threshold (src/util/atd.c), which a
+			 * test cannot control on a POSIX kernel that reports one;
+			 * deferral there is the specified behaviour, not a miss.
+			 * With no load figure (NT) the gate is open and the job
+			 * must run. */
+			double load[1];
+			int ran = wait_for_file(marker2, 9000);
+			if (!ran && getloadavg(load, 1) == 1 && load[0] >= 1.5) {
+				printf("note: batch job deferred by atd's load gate (load %.2f)\n", load[0]);
+			} else {
+				char buf[256];
+				CHECK(ran);
+				slurp_into(marker2, buf, sizeof buf);
+				CHECK(strcmp(buf, "batchran\n") == 0);
+			}
 		}
 	}
 

@@ -436,6 +436,7 @@ static void test_rename_symlink_to_dir_over_file(void)
  * Developer Mode without an elevated token.  If it is unavailable or
  * refused, this group SKIPs and the process reports unverified rather
  * than passing vacuously -- the same contract as the probe in main(). */
+#ifdef _WIN32
 static void test_rename_dir_over_forced_directory_symlink(void)
 {
 	static const WCHAR k32name[] = { 'k','e','r','n','e','l','3','2','.','d','l','l',0 };
@@ -515,6 +516,7 @@ static void test_rename_dir_over_forced_directory_symlink(void)
 	CHECK(type_of("rh/tgtd") == T_DIR);
 	wipe("rh");
 }
+#endif
 
 int main(void)
 {
@@ -543,7 +545,9 @@ int main(void)
 		test_rename_file_over_dangling_symlink();
 		test_rename_symlink_to_new_name();
 		test_rename_symlink_to_dir_over_file();
+#ifdef _WIN32
 		test_rename_dir_over_forced_directory_symlink();
+#endif
 	} else {
 		printf("SKIP posix-rename-symlink all groups (no symbolic link can "
 		       "be created here: symlink() errno=%d; stock Wine below "

@@ -186,8 +186,12 @@ int main(void)
 			if (p) {
 				CHECK(!strchr(p, '\\'));
 				CHECK(strstr(p, "rp-") != 0);
+#ifdef _WIN32
 				/* absolute: drive letter and colon */
 				CHECK(p[1] == ':' && p[2] == '/');
+#else
+				CHECK(p[0] == '/');
+#endif
 				free(p);
 			}
 			close(fd);
@@ -217,7 +221,11 @@ int main(void)
 	CHECK(!strcmp(l64a(1), "/"));
 
 	/* getloadavg */
+#ifdef _WIN32
 	{ double lav[3]; CHECK(getloadavg(lav, 3) == -1); }
+#else
+	{ double lav[3]; CHECK(getloadavg(lav, 3) == 3 && lav[0] >= 0.0); }
+#endif
 
 	/* ecvt/fcvt/gcvt */
 	{

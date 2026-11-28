@@ -170,20 +170,24 @@ static int child_ill_handler(void)
  * integer division by zero already traps there -- but shares this FP path
  * so both arches drive the exact same child_fpe_*() bodies below. */
 #if defined(__aarch64__)
-static void enable_fpe_divide_by_zero_trap(void)
+static int enable_fpe_divide_by_zero_trap(void)
 {
 	unsigned long fpcr;
 	__asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
 	fpcr |= 1UL << 9;   /* DZE */
 	__asm__ volatile("msr fpcr, %0" :: "r"(fpcr));
+	__asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+	return (fpcr & (1UL << 9)) != 0;
 }
 #elif defined(__x86_64__)
-static void enable_fpe_divide_by_zero_trap(void)
+static int enable_fpe_divide_by_zero_trap(void)
 {
 	unsigned int mxcsr;
 	__asm__ volatile("stmxcsr %0" : "=m"(mxcsr));
 	mxcsr &= ~0x200u;   /* clear ZM (bit 9): unmask divide-by-zero in SSE */
 	__asm__ volatile("ldmxcsr %0" :: "m"(mxcsr));
+	__asm__ volatile("stmxcsr %0" : "=m"(mxcsr));
+	return (mxcsr & 0x200u) == 0;
 }
 #else
 #error "enable_fpe_divide_by_zero_trap: unsupported architecture"
@@ -204,9 +208,14 @@ static void handler_fpe(int sig, siginfo_t *si, void *uc)
 	_exit(77);
 }
 
+/* The trap enable read back unset: the FPU (or a translator in front of
+ * it -- Rosetta keeps MXCSR's exception masks set, measured) cannot trap
+ * this, so there is nothing to test. */
+#define FPE_TRAPS_UNAVAILABLE 93
+
 static int child_fpe_default(void)
 {
-	enable_fpe_divide_by_zero_trap();
+	if (!enable_fpe_divide_by_zero_trap()) return FPE_TRAPS_UNAVAILABLE;
 	trigger_float_divide_by_zero();
 	return 90;
 }
@@ -220,7 +229,7 @@ static int child_fpe_handler(void)
 	sa.sa_flags = SA_SIGINFO;
 	sigemptyset(&sa.sa_mask);
 	if (sigaction(SIGFPE, &sa, NULL) != 0) return 90;
-	enable_fpe_divide_by_zero_trap();
+	if (!enable_fpe_divide_by_zero_trap()) return FPE_TRAPS_UNAVAILABLE;
 	trigger_float_divide_by_zero();
 	return 91;
 }
@@ -256,6 +265,10 @@ static void test_fault_default(const char *self, const char *mode,
 	if (spawn_child(self, mode, &pid) < 0) { CHECK(0 && "spawn failed"); return; }
 	CHECK(waitpid(pid, &status, 0) == pid);
 	describe(desc, status);
+	if (WIFEXITED(status) && WEXITSTATUS(status) == FPE_TRAPS_UNAVAILABLE) {
+		printf("    %s: floating-point traps cannot be enabled here; not tested\n", desc);
+		return;
+	}
 	CHECK(WIFSIGNALED(status) && WTERMSIG(status) == expect_sig);
 }
 
@@ -267,6 +280,10 @@ static void test_fault_handler(const char *self, const char *mode, const char *d
 	if (spawn_child(self, mode, &pid) < 0) { CHECK(0 && "spawn failed"); return; }
 	CHECK(waitpid(pid, &status, 0) == pid);
 	describe(desc, status);
+	if (WIFEXITED(status) && WEXITSTATUS(status) == FPE_TRAPS_UNAVAILABLE) {
+		printf("    %s: floating-point traps cannot be enabled here; not tested\n", desc);
+		return;
+	}
 	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 42);
 }
 

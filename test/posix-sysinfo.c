@@ -279,12 +279,17 @@ static void test_uname_release_and_version_identify_the_os(void)
 	(void)strtoul(u.release, &end, 10);
 	CHECK(end != NULL && *end == '.');
 
-	/* version: "Build %lu" -- the prefix, then digits to the end. */
+	/* version: "Build %lu" -- the prefix, then digits to the end. The
+	 * NT backend's shape; a POSIX kernel reports its own version text. */
+#ifdef _WIN32
 	CHECK(strncmp(u.version, "Build ", 6) == 0);
 	CHECK(u.version[6] >= '0' && u.version[6] <= '9');
 	end = NULL;
 	(void)strtoul(u.version + 6, &end, 10);
 	CHECK(end != NULL && *end == '\0');
+#else
+	CHECK(u.version[0] != '\0');
+#endif
 }
 
 /* uname.html DESCRIPTION: "The uname() function shall store information

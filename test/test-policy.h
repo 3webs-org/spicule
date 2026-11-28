@@ -48,4 +48,18 @@ static inline int spicule_test_runtime_is(const char *name)
 	return runtime != NULL && strcmp(runtime, name) == 0;
 }
 
+
+/* Declared, the same way: the run is x86_64 code on an arm64 Mac, which
+ * only executes through Rosetta, whose x87 and floating-point-exception
+ * emulation is not the hardware's (measured: FPREM1 returns a partial
+ * remainder for remainder(1.0, 1e-300), and MXCSR's exception masks
+ * cannot be cleared). A live check that fails only for that reason may
+ * be excused here and nowhere else; on a real Intel Mac it still runs. */
+static inline int spicule_test_translated(void)
+{
+	const char *host = getenv("SPICULE_TEST_HOST_ARCH");
+	const char *target = getenv("SPICULE_TEST_TARGET_ARCH");
+	return spicule_test_runtime_is("darwin") && host && target &&
+	       strcmp(host, "arm64") == 0 && strcmp(target, "x86_64") == 0;
+}
 #endif

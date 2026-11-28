@@ -34,7 +34,7 @@
 #include <errno.h>
 #include "libc.h"
 #include "plat_ioctl.h"
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 #include "condrv.h"
 #endif
 #ifdef SPICULE_USE_KERNEL32
@@ -46,7 +46,7 @@ static int fionread_pipe(struct __fd *f, int *out)
 	return __plat_fionread_pipe(f->h, out);
 }
 
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 /* TIOCGWINSZ, ntdll first: ConsolepGetScreenBufferInfo through the
  * console driver (src/internal/condrv.h), with kernel32's
  * GetConsoleScreenBufferInfo() only as the SPICULE_USE_KERNEL32 fallback
@@ -130,7 +130,7 @@ int ioctl(int fd, unsigned long req, ...) // NOLINT(bugprone-easily-swappable-pa
 		return 0;
 	}
 	case TIOCGWINSZ: {
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 		return __plat_tiocgwinsz(f->h, (struct winsize *)arg);
 #else
 		if (f->type != __FD_CONSOLE) { errno = ENOTTY; return -1; }

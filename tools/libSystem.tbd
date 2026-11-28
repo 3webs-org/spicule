@@ -1,0 +1,30 @@
+--- !tapi-tbd
+# SPDX-FileCopyrightText: (C) 2026 Gavin John
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The whole of what a spicule program on Darwin may bind from libSystem at
+# link time -- the counterpart of tools/ntdll.def. Programs link this stub
+# (installed as lib/libSystem.tbd, found by -lSystem ahead of the SDK's)
+# instead of the real libSystem, so a reference to any other libSystem
+# name is an undefined-symbol error at link time rather than a silent
+# binding to Apple's implementation of something spicule forgot to
+# provide. dyld still loads the real /usr/lib/libSystem.B.dylib by this
+# install name and resolves these through its re-exports.
+#
+#   _task_info, _mach_task_self_  libsystem_kernel: locate libsystem_kernel
+#                                 at startup (src/internal/darwin/kimport.c);
+#                                 everything else is resolved from its export
+#                                 trie at runtime
+#   __tlv_bootstrap               dyld: the placeholder thunk of every
+#                                 thread-local descriptor, replaced at startup
+#                                 (src/internal/darwin/tlv.c)
+#   dyld_stub_binder              dyld: lazy-binding helper the static linker
+#                                 references for pre-chained-fixup targets
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: '/usr/lib/libSystem.B.dylib'
+current-version: 1351
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [ _mach_task_self_, _task_info, __tlv_bootstrap, dyld_stub_binder ]
+...

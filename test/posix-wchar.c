@@ -2480,9 +2480,11 @@ static void test_wcstol_family(void)
 	 * past LONG_MAX where wcstol() saturates, or the two are not
 	 * distinguishable at all on this target. */
 	CHECK(wcstoll(W("2147483648"), 0, 10) == 2147483648LL);
+#if LONG_MAX == 0x7fffffffL
 	errno = 0;
 	CHECK(wcstol(W("2147483648"), 0, 10) == LONG_MAX);
 	CHECK(errno == ERANGE);
+#endif
 
 	/* "If the value of base is 0, the expected form of the subject
 	 * sequence is that of a decimal, octal, or hexadecimal constant."

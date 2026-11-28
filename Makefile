@@ -165,6 +165,11 @@ WRAPCC_TCC = $(CC)
 ifeq ($(PLATFORM),nt)
 ALL_LIBS = $(CRT_LIBS) $(STATIC_LIBS) $(EMPTY_LIBS) $(DEF_FILES)
 ALL_TOOLS = obj/spicule-tcc
+else ifeq ($(PLATFORM),darwin)
+# lib/libSystem.tbd: the Darwin counterpart of lib/ntdll.def -- see
+# tools/libSystem.tbd for why programs link it instead of the SDK's.
+ALL_LIBS = $(CRT_LIBS) $(STATIC_LIBS) $(EMPTY_LIBS) lib/libSystem.tbd
+ALL_TOOLS =
 else
 # obj/test/%.exe's own generic recipe further down links -lntdll
 # unconditionally (it has exactly one shape, shared by both platforms)
@@ -277,9 +282,15 @@ lib/libc.a: $(AOBJS)
 	rm -f $@
 	$(AR) rcs $@ $(AOBJS)
 
+# cctools ar(1) on Darwin refuses to create an archive with no members;
+# an empty archive is just the "!<arch>" magic line, so write that.
 $(EMPTY_LIBS):
 	rm -f $@
+ifeq ($(PLATFORM),darwin)
+	printf '!<arch>\n' > $@
+else
 	$(AR) rcs $@
+endif
 
 # lib/libntdll.a: PLATFORM=linux only (see this file's ALL_LIBS comment
 # above for why) -- same empty-archive shape as $(EMPTY_LIBS) above,
@@ -307,6 +318,9 @@ endef
 $(foreach o,$(CRT_OBJS),$(eval $(call CRT_LIB_RULE,$(o))))
 
 lib/ntdll.def: $(srcdir)/tools/ntdll.def
+	cp $< $@
+
+lib/libSystem.tbd: $(srcdir)/tools/libSystem.tbd
 	cp $< $@
 
 obj/spicule-tcc: $(srcdir)/tools/spicule-tcc.in config.mak
@@ -618,6 +632,27 @@ endif
 # own" scope call the aio-leak-helper.exe comment already makes -- this
 # variable stays $(SH_EXE)-only, and empty (never referenced at all) on
 # PLATFORM=nt, where tcc has no libgcc.a to find in the first place.
+# Darwin: libsystem_kernel is reached at runtime (src/internal/darwin/
+# kern.h), but dyld refuses an image that links no dylib at all, and
+# arm64 macOS will not exec a static one, so every program links
+# libSystem -- through lib/libSystem.tbd, which exports only the two
+# bootstrap imports and dyld's two helpers, so -lSystem finds it ahead of
+# the SDK's and anything else is an undefined symbol -- and enters through
+# crt/darwin/crt1.c's __darwin_start rather than main.
+ifeq ($(PLATFORM),darwin)
+PROG_LIBS = -lc $(DARWIN_RTLIB) -lSystem -Wl,-e,___darwin_start
+PROG_CRT = lib/crt1.o
+endif
+# The tests are written against what tcc, the NT compiler, sees: C99
+# without __STRICT_ANSI__, so <features.h> grants its default BSD/XSI
+# visibility. clang's -std=c99 defines __STRICT_ANSI__ and hides it;
+# -std=gnu99 is the same language without that macro. Linux's native test
+# builds (tools/linux-build-*.sh) set their own flags.
+ifeq ($(PLATFORM),darwin)
+TEST_STD = -std=gnu99
+else
+TEST_STD =
+endif
 ifeq ($(PLATFORM),linux)
 SH_EXTRA_LIBS = -lgcc
 else
@@ -630,7 +665,7 @@ TESTPROG_LIBS = $(PROG_LIBS)
 TESTPROG_CRT = $(PROG_CRT)
 
 obj/test/%.exe: $(srcdir)/test/%.c $(ALL_LIBS) | obj/test
-	$(CC) $(CFLAGS_C99FSE) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
 
 # test/rpath.c delay-loads this DLL from its own directory ($ORIGIN)
 # to exercise the real resolution path -- it links against nothing of
@@ -903,7 +938,7 @@ endif
 # covered feature set) -- so this test is re-added, and its fixture .so
 # build rules only defined at all, under PLATFORM=linux, mirroring
 # test/delayall.c's own DELAY_ALL-gated inclusion just above.
-TEST_SRCS := $(filter-out $(srcdir)/test/posix-dl-linux.c,$(TEST_SRCS))
+TEST_SRCS := $(filter-out $(srcdir)/test/posix-dl-linux.c $(srcdir)/test/posix-dl-darwin.c,$(TEST_SRCS))
 ifeq ($(PLATFORM),linux)
 TEST_SRCS += $(srcdir)/test/posix-dl-linux.c
 TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
@@ -999,7 +1034,7 @@ TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 # differs from that pattern rule in other ways (no $(TEST_DEPFLAGS), an
 # extra prerequisite) that have nothing to do with `-lgcc`.
 obj/test/aio-leak-helper.exe: $(srcdir)/test/aio-leak-helper-src/aio-leak-helper.c $(ALL_LIBS) | obj/test
-	$(CC) $(CFLAGS_C99FSE) $(CFLAGS_AUTO) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
 
 # Overrides the generic obj/test/%.exe pattern rule (a more specific,
 # explicit rule always wins over a pattern rule in GNU make) purely to
@@ -1008,7 +1043,7 @@ obj/test/aio-leak-helper.exe: $(srcdir)/test/aio-leak-helper-src/aio-leak-helper
 # TESTPROG_LIBS itself, not this recipe). Otherwise byte-identical to
 # that generic recipe.
 obj/test/posix-realtime-linux.exe: $(srcdir)/test/posix-realtime-linux.c $(ALL_LIBS) obj/test/aio-leak-helper.exe | obj/test
-	$(CC) $(CFLAGS_C99FSE) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
 endif
 
 # test/posix-signal-fault-linux.c: real hardware-fault (SIGSEGV/SIGILL/
@@ -1027,6 +1062,60 @@ TEST_SRCS := $(filter-out $(srcdir)/test/posix-signal-fault-linux.c,$(TEST_SRCS)
 ifeq ($(PLATFORM),linux)
 TEST_SRCS += $(srcdir)/test/posix-signal-fault-linux.c
 TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
+endif
+
+# PLATFORM=darwin's test set. Kept out: the tests that drive Windows
+# internals directly rather than through this library's POSIX surface --
+# entry-arg (the PE entry point's own arguments), posix-errno (the
+# NTSTATUS/DOS error tables), sparse-zerodata (NT FSCTLs),
+# spawn-stdhandle-attr (NT handle attributes), rpath (PE DLL search), and
+# the posix-socket-* group, which are white-box tests of the AFD socket
+# driver protocol (see each file's banner), and posix-pipe-wquota-win,
+# which measures spicule's own NT pipe quota and so, as its banner says
+# of Wine, cannot be exercised by a kernel pipe, and posix-kill-perm-win,
+# whose target is NT's System process (pid 4). posix-dl audits the NT
+# loader against NT system DLLs; test/posix-dl-darwin.c below covers the
+# Darwin one. posix-signal-fault-linux.c is plain POSIX apart from its
+# name -- real hardware faults through the kernel's signal delivery --
+# and runs here too.
+ifeq ($(PLATFORM),darwin)
+DARWIN_SKIP_TESTS = entry-arg posix-errno sparse-zerodata spawn-stdhandle-attr rpath posix-dl posix-pipe-wquota-win posix-kill-perm-win \
+	posix-socket-accept posix-socket-bind posix-socket-connect posix-socket-ea \
+	posix-socket-getname posix-socket-poll posix-socket-pollmulti posix-socket-shape
+TEST_SRCS := $(filter-out $(DARWIN_SKIP_TESTS:%=$(srcdir)/test/%.c),$(TEST_SRCS)) \
+	$(srcdir)/test/posix-signal-fault-linux.c $(srcdir)/test/posix-dl-darwin.c
+TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
+
+# test/posix-dl-darwin.c's fixtures, test/dl-darwin-fixtures/*.c, built
+# the way a plugin for a spicule program is: against spicule's headers
+# and lib/libSystem.tbd, imports the program provides left to a flat
+# lookup (-undefined dynamic_lookup), installed as @loader_path/ names so
+# a dependent finds them next to itself. dlfix_host is built in both
+# fixup formats ld64 emits: dyld-info opcodes (the default for a macOS
+# 11 target) and chained fixups (-fixup_chains; the default from macOS 12
+# on). The Linux fixtures' dep, needs and ctor sources are reused as is.
+DLFIX_CC = $(CC) $(CFLAGS_C99FSE) $(TEST_STD) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include \
+	-dynamiclib -nostdlib -Llib -lSystem
+DLFIX_DARWIN = dlfix_dep dlfix_needs dlfix_ctor dlfix_tls dlfix_host dlfix_host_chained dlfix_dep_rpath dlfix_rpath dlfix_weak
+
+obj/test/dlfix_dep.dylib obj/test/dlfix_ctor.dylib: obj/test/%.dylib: $(srcdir)/test/dl-linux-fixtures/%.c $(ALL_LIBS) | obj/test
+	$(DLFIX_CC) -install_name @loader_path/$(@F) -o $@.tmp $< && mv -f $@.tmp $@
+obj/test/dlfix_tls.dylib: $(srcdir)/test/dl-darwin-fixtures/dlfix_tls.c $(ALL_LIBS) | obj/test
+	$(DLFIX_CC) -install_name @loader_path/$(@F) -o $@.tmp $< && mv -f $@.tmp $@
+obj/test/dlfix_weak.dylib: $(srcdir)/test/dl-darwin-fixtures/dlfix_weak.c $(ALL_LIBS) | obj/test
+	$(DLFIX_CC) -undefined dynamic_lookup -install_name @loader_path/$(@F) -o $@.tmp $< && mv -f $@.tmp $@
+obj/test/dlfix_needs.dylib: $(srcdir)/test/dl-linux-fixtures/dlfix_needs.c obj/test/dlfix_dep.dylib | obj/test
+	$(DLFIX_CC) -install_name @loader_path/$(@F) -o $@.tmp $< obj/test/dlfix_dep.dylib && mv -f $@.tmp $@
+obj/test/dlfix_host.dylib: $(srcdir)/test/dl-darwin-fixtures/dlfix_host.c $(ALL_LIBS) | obj/test
+	$(DLFIX_CC) -undefined dynamic_lookup -Wl,-no_fixup_chains -install_name @loader_path/$(@F) -o $@.tmp $< && mv -f $@.tmp $@
+obj/test/dlfix_host_chained.dylib: $(srcdir)/test/dl-darwin-fixtures/dlfix_host.c $(ALL_LIBS) | obj/test
+	$(DLFIX_CC) -undefined dynamic_lookup -Wl,-fixup_chains -install_name @loader_path/$(@F) -o $@.tmp $< && mv -f $@.tmp $@
+obj/test/dlfix_dep_rpath.dylib: $(srcdir)/test/dl-linux-fixtures/dlfix_dep.c $(ALL_LIBS) | obj/test
+	$(DLFIX_CC) -install_name @rpath/$(@F) -o $@.tmp $< && mv -f $@.tmp $@
+obj/test/dlfix_rpath.dylib: $(srcdir)/test/dl-darwin-fixtures/dlfix_rpath.c obj/test/dlfix_dep_rpath.dylib | obj/test
+	$(DLFIX_CC) -Wl,-rpath,@loader_path -install_name @loader_path/$(@F) -o $@.tmp $< obj/test/dlfix_dep_rpath.dylib && mv -f $@.tmp $@
+
+obj/test/posix-dl-darwin.exe: $(DLFIX_DARWIN:%=obj/test/%.dylib)
 endif
 
 obj/test:
