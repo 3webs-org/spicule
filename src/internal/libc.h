@@ -909,6 +909,9 @@ void __stdio_exit(void);                     /* flush everything at exit */
  * and enforced in another drifts.  C99 and POSIX both floor it at 32. */
 #define ATEXIT_CAP_ 128
 void __funcs_on_exit(void);
+/* The Itanium C++ ABI's exit-time registration, src/exit/exit.c. */
+int __cxa_atexit(void (*f)(void *), void *arg, void *dso);
+void __cxa_finalize(void *dso);
 void __libc_exit_fini(void);
 _Noreturn void __exit_internal(int);
 
