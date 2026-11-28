@@ -350,8 +350,10 @@ static int od_run(struct instream *is, const struct od_opts *o)
 		if (!o->verbose && prev_valid && prev_full && same) {
 			if (!in_run) { printf("*\n"); in_run = 1; }
 		} else {
+			/* No separator after the offset: print_row() already
+			 * leads every field with its own spacing (" %*llx", or
+			 * "%4s" for -t c), so one here doubled it. */
 			print_offset(o, off);
-			if (o->abase != 'n' && fputc(' ', stdout) == EOF) od_output_failed = 1;
 			print_row(o, buf, got);
 			in_run = 0;
 		}
