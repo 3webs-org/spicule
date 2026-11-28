@@ -149,6 +149,37 @@ static int is_elf64le(const char *path)
 
 static char nm_path[1024], sh_path[1024], fixture_path[1024];
 
+/* A 64-bit little-endian Mach-O object, the native format of the Darwin
+ * build, which src/util/nm.c also reads. */
+static int is_macho64(const char *path)
+{
+	unsigned char hdr[4];
+	FILE *f = fopen(path, "rb");
+	size_t n;
+	if (!f) return 0;
+	n = fread(hdr, 1, sizeof hdr, f);
+	fclose(f);
+	return n == 4 && hdr[0] == 0xcf && hdr[1] == 0xfa && hdr[2] == 0xed && hdr[3] == 0xfe;
+}
+
+static int fixture_readable(const char *path)
+{
+	return is_elf64le(path) || is_macho64(path);
+}
+
+/* "<letter> <name>" as nm prints it for this fixture's format: Mach-O
+ * symbols carry the C compiler's leading underscore, and the fixture's
+ * uninitialized global is a common symbol there ('C', as Darwin's own
+ * nm(1) reports for the same object) where ELF puts it in .bss ('B'). */
+static int typed_contains(char letter, const char *name)
+{
+	char want[256];
+	int macho = is_macho64(fixture_path);
+	if (macho && letter == 'B') letter = 'C';
+	snprintf(want, sizeof want, "%c %s%s", letter, macho ? "_" : "", name);
+	return out_contains(want);
+}
+
 static int run_sh_c(const char *cmd)
 {
 	char *argv[] = { (char *)"sh", (char *)"-c", (char *)cmd, 0 };
@@ -211,7 +242,7 @@ static void test_nm_fixture_default(void)
 	char *argv[] = { (char *)"nm", fixture_path, 0 };
 	int rc = run_capture(nm_path, argv);
 
-	if (!is_elf64le(fixture_path)) {
+	if (!fixture_readable(fixture_path)) {
 		/* NT/tcc cross build: nmfix.o is a real COFF object, which
 		 * src/util/nm.c deliberately does not parse -- see this
 		 * file's own header comment. Confirm the graceful-refusal
@@ -222,11 +253,11 @@ static void test_nm_fixture_default(void)
 	}
 
 	CHECK(rc == 0);
-	CHECK(out_contains("T nmfix_global_func"));
-	CHECK(out_contains("t nmfix_local_func"));
-	CHECK(out_contains("D nmfix_global_data"));
-	CHECK(out_contains("B nmfix_global_bss"));
-	CHECK(out_contains("U nmfix_external_undefined"));
+	CHECK(typed_contains('T', "nmfix_global_func"));
+	CHECK(typed_contains('t', "nmfix_local_func"));
+	CHECK(typed_contains('D', "nmfix_global_data"));
+	CHECK(typed_contains('B', "nmfix_global_bss"));
+	CHECK(typed_contains('U', "nmfix_external_undefined"));
 
 	/* Default order is alphabetical by name:
 	 * nmfix_external_undefined < nmfix_global_bss < nmfix_global_data
@@ -253,11 +284,11 @@ static void test_nm_undefined_only(void)
 {
 	char *argv[] = { (char *)"nm", (char *)"-u", fixture_path, 0 };
 	int rc;
-	if (!is_elf64le(fixture_path)) return;
+	if (!fixture_readable(fixture_path)) return;
 
 	rc = run_capture(nm_path, argv);
 	CHECK(rc == 0);
-	CHECK(out_contains("U nmfix_external_undefined"));
+	CHECK(typed_contains('U', "nmfix_external_undefined"));
 	CHECK(!out_contains("nmfix_global_func"));
 	CHECK(!out_contains("nmfix_global_data"));
 	CHECK(!out_contains("nmfix_global_bss"));
@@ -268,7 +299,7 @@ static void test_nm_external_only(void)
 {
 	char *argv[] = { (char *)"nm", (char *)"-g", fixture_path, 0 };
 	int rc;
-	if (!is_elf64le(fixture_path)) return;
+	if (!fixture_readable(fixture_path)) return;
 
 	rc = run_capture(nm_path, argv);
 	CHECK(rc == 0);
@@ -284,7 +315,7 @@ static void test_nm_no_sort_and_value_sort_smoke(void)
 {
 	char *argv_p[] = { (char *)"nm", (char *)"-p", fixture_path, 0 };
 	char *argv_v[] = { (char *)"nm", (char *)"-v", fixture_path, 0 };
-	if (!is_elf64le(fixture_path)) return;
+	if (!fixture_readable(fixture_path)) return;
 
 	CHECK(run_capture(nm_path, argv_p) == 0);
 	CHECK(out_contains("nmfix_global_func"));
@@ -301,7 +332,7 @@ static void test_nm_builtin(void)
 	snprintf(cmd, sizeof cmd, "nm %s", fixture_path);
 	CHECK(run_sh_c(cmd) == 0);
 	capture();
-	if (is_elf64le(fixture_path)) {
+	if (fixture_readable(fixture_path)) {
 		CHECK(out_contains("nmfix_global_func"));
 		CHECK(out_contains("nmfix_external_undefined"));
 	}
