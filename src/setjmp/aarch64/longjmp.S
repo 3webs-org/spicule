@@ -19,22 +19,24 @@
  * SUBS plus an ordinary branch does the identical comparison and
  * selection with instructions both backends accept.
  */
+#include "asm.h"
+
 	.text
-	.globl longjmp
-	.globl _longjmp
-	.globl siglongjmp
-	.type longjmp,%function
-	.type _longjmp,%function
-	.type siglongjmp,%function
-siglongjmp:
+	.globl SYM(longjmp)
+	.globl SYM(_longjmp)
+	.globl SYM(siglongjmp)
+	FUNC_TYPE(longjmp)
+	FUNC_TYPE(_longjmp)
+	FUNC_TYPE(siglongjmp)
+SYM(siglongjmp):
 	sub	sp, sp, #16
 	stp	x0, x1, [sp]
-	bl	__siglongjmp_restore
+	bl	SYM(__siglongjmp_restore)
 	ldp	x0, x1, [sp]
 	add	sp, sp, #16
 	b	1f
-longjmp:
-_longjmp:
+SYM(longjmp):
+SYM(_longjmp):
 1:
 	ldp	x19, x20, [x0, #0]
 	ldp	x21, x22, [x0, #16]
@@ -50,7 +52,7 @@ _longjmp:
 	mov	sp, x8
 	subs	w0, w1, #0		/* w0 = val; sets Z iff val == 0 */
 	bne	1f
-	mov	w0, #1			/* longjmp(env, 0) returns 1 */
+	mov	w0, #1			/* SYM(longjmp)(env, 0) returns 1 */
 1:
 	ret
-	.size longjmp, . - longjmp
+	FUNC_SIZE(longjmp)
