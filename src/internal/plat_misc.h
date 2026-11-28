@@ -32,7 +32,7 @@
 #include <sys/types.h>
 #include <sys/resource.h>
 #include <sys/utsname.h>
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 #include <sched.h>
 #include <time.h>
 #endif
@@ -85,6 +85,12 @@ int __plat_process_open_checked(pid_t pid, __plat_handle_t *out)
  * real call sites (src/misc/resource.c) pass &h, never NULL. */
 int __plat_process_open(pid_t pid, __plat_handle_t *out)
     __attribute__((nonnull(2)));
+
+/* Release a handle from __plat_process_open() or
+ * __plat_process_open_checked(). It is not necessarily a descriptor (a
+ * POSIX backend without process descriptors hands back the pid itself),
+ * so it must not go to __plat_close(). */
+void __plat_process_open_release(__plat_handle_t h);
 
 /* This process's own user/kernel CPU time, in 100ns units (NT's own
  * granularity for these fields, ProcessTimes' UserTime/KernelTime) --
@@ -153,7 +159,7 @@ int __plat_write_start_offset(__plat_handle_t h, int append, long long *out)
  * exactly like every other setrlimit() caller already sees it. */
 void __plat_job_apply_limits(rlim_t nproc_cur, rlim_t cpu_cur, rlim_t as_cur, rlim_t data_cur);
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 /* Everything below this line exists ONLY on the Linux build: real kernel
  * primitives that have no NT equivalent at all (not even a best-effort
  * one), so there is nothing for src/misc/nt/plat_misc.c to implement and

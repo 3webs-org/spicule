@@ -60,6 +60,11 @@ int __plat_process_open(pid_t pid, __plat_handle_t *out)
 	return 0;
 }
 
+void __plat_process_open_release(__plat_handle_t h)
+{
+	__plat_close(h);
+}
+
 int __plat_process_alive(__plat_handle_t h)
 {
 	PROCESS_BASIC_INFORMATION pbi;

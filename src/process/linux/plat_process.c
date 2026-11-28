@@ -10,17 +10,10 @@
  * never a valid pid, so __PLAT_HANDLE_NULL never collides and no +1 trick
  * is needed.
  *
- * That plain encoding has one deliberately-not-fully-solved consequence:
- * fork.c's mark_children_inheritable() and children.c's __child_remove()
- * call plat_fd.c's fd-domain __plat_dup()/__plat_close() directly on a
- * process handle -- correct on NT (one HANDLE domain), but a pid and an fd
- * are different Linux kernel namespaces entirely, so __plat_close()'s
- * fd-domain unbox() would reinterpret the boxed pid as (pid - 1) and
- * close(2) whatever descriptor that happens to be. Not fixed here; what
- * keeps this from corrupting a live descriptor in practice is that pids
- * run many orders of magnitude higher than any fd a process actually has
- * open, so the misdirected close reliably lands on an fd nothing ever
- * opened and fails silently EBADF -- a coincidence of scale, not a proof.
+ * A pid and a descriptor are different kernel namespaces, so a process
+ * handle must never reach plat_fd.c's descriptor-domain calls: shared
+ * code releases one with __plat_process_close(), which has nothing to do
+ * here.
  *
  * The other structural difference from NT: Linux's wait4()/waitpid() both
  * detect exit AND reap in one shot, irreversibly (a second wait4() on the
@@ -454,6 +447,11 @@ int __plat_process_times(__plat_handle_t h, __plat_handle_t job,
 void __plat_process_reap_release(__plat_handle_t h)
 {
 	reap_free(unbox_pid(h));
+}
+
+void __plat_process_close(__plat_handle_t h)
+{
+	(void)h;
 }
 
 /* ---- signal.c's job-control resume, via kill()'s job-control arm ----- */

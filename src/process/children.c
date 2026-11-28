@@ -103,8 +103,8 @@ struct __child *__child_find(int pid)
 
 void __child_remove(struct __child *c)
 {
-	if (c->h) __plat_close(c->h);
-	if (c->job) __plat_close(c->job);
+	if (c->h) __plat_process_close(c->h);
+	if (c->job) __plat_process_close(c->job);
 	c->pid = 0;
 	c->h = __PLAT_HANDLE_NULL;
 	c->job = __PLAT_HANDLE_NULL;

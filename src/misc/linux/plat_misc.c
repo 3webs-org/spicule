@@ -43,6 +43,7 @@
 #define SYS_uname                   160
 #define SYS_sched_yield             124
 #define SYS_kill                    129
+#define SYS_close                   57
 #define SYS_setpriority             140
 #define SYS_getpriority             141
 #define SYS_getrusage               165
@@ -59,6 +60,7 @@
 #define SYS_uname                   63
 #define SYS_sched_yield             24
 #define SYS_kill                    62
+#define SYS_close                   3
 #define SYS_setpriority             141
 #define SYS_getpriority             140
 #define SYS_getrusage               98
@@ -86,6 +88,7 @@
 #define SYS_uname                   122
 #define SYS_sched_yield             158
 #define SYS_kill                    37
+#define SYS_close                   6
 #define SYS_setpriority             97
 #define SYS_getpriority             96
 #define SYS_getrusage               77
@@ -282,6 +285,15 @@ static int open_process(pid_t pid, int checked, __plat_handle_t *out) // NOLINT(
 int __plat_process_open_checked(pid_t pid, __plat_handle_t *out)
 {
 	return open_process(pid, 1, out);
+}
+
+void __plat_process_open_release(__plat_handle_t h)
+{
+	int fd = unbox_fd(h);
+	int i;
+	for (i = 0; i < PIDFD_TABLE_MAX; i++)
+		if (pidfd_pid_table[i].used && pidfd_pid_table[i].pidfd == fd) pidfd_pid_table[i].used = 0;
+	syscall(SYS_close, (long)fd);
 }
 
 int __plat_process_open(pid_t pid, __plat_handle_t *out)

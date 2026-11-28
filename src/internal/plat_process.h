@@ -155,13 +155,21 @@ int __plat_process_times(__plat_handle_t h, __plat_handle_t job,
  *
  * On NT this is a no-op: NtQueryInformationProcess can answer
  * ProcessBasicInformation/ProcessTimes any number of times for as long
- * as the handle stays open, and __child_remove()'s __plat_close(c->h)
+ * as the handle stays open, and __child_remove()'s __plat_process_close(c->h)
  * already owns the real release. A backend that instead has to stash
  * that answer itself, because reporting it destroyed the only kernel
  * copy (see this header's own banner on NtWaitForSingleObject vs.
  * wait4(2) -- Linux, src/process/linux/plat_process.c) uses this call as
  * the signal that its own stashed copy may finally be freed. */
 void __plat_process_reap_release(__plat_handle_t h);
+
+/* Release a process (or job) handle the library no longer tracks. On NT
+ * it is a kernel handle and is closed. A POSIX backend's process handle
+ * is the pid itself, not a descriptor, so there is nothing to close:
+ * handing it to the descriptor-domain __plat_close() instead closed
+ * descriptor pid - 1 (measured on Linux in a fresh PID namespace, where
+ * pids are small: reaping pid 2 closed the parent's stdout). */
+void __plat_process_close(__plat_handle_t h);
 
 /* Resume a process this library previously suspended through kill()'s
  * job-control path (src/signal/signal.c, out of this interface's
