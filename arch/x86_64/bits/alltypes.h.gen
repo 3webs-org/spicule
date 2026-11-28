@@ -11,7 +11,12 @@
 #define _Reg long long
 
 #define __BYTE_ORDER 1234
+/* Linux/x86_64 and macOS/x86_64 are LP64, while Windows/x86_64 is LLP64. */
+#ifdef _WIN32
 #define __LONG_MAX 0x7fffffffL
+#else
+#define __LONG_MAX 0x7fffffffffffffffL
+#endif
 
 #ifndef __cplusplus
 #if defined(__NEED_wchar_t) && !defined(__DEFINED_wchar_t)

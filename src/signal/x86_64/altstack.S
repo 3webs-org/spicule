@@ -26,7 +26,7 @@
  * to use as a stack top whatever its alignment.
  */
 
-#ifdef __leading_underscore
+#if defined(__leading_underscore) || defined(__APPLE__)
 # define _(s) _##s
 #else
 # define _(s) s
@@ -35,7 +35,7 @@
 .text
 .globl _(__sig_call_on_altstack)
 _(__sig_call_on_altstack):
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	push	%rbp
 	mov	%rsp,%rbp		/* park the real stack in a callee-saved reg */
 	mov	%rdi,%rsp		/* switch: sp is the alternate stack top */

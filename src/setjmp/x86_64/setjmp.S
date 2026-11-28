@@ -14,7 +14,7 @@
  * savemask in %rdx.
  */
 
-#ifdef __leading_underscore
+#if defined(__leading_underscore) || defined(__APPLE__)
 # define _(s) _##s
 #else
 # define _(s) s
@@ -22,6 +22,31 @@
 
 .text
 .globl _(setjmp), _(_setjmp), _(sigsetjmp)
+#if defined(__linux__) || defined(__APPLE__)
+/* System V: env in %rdi, savemask in %esi. Callee-saved registers are
+ * %rbx, %rbp and %r12-%r15 (no vector registers); the Windows layout's
+ * slots are kept, so the %rsi/%rdi and %xmm slots simply go unused. */
+_(sigsetjmp):
+	push	%rdi			/* keep env; also 16-aligns the call */
+	call	_(__sigsetjmp_save)
+	pop	%rdi
+	jmp	1f
+_(setjmp):
+_(_setjmp):
+1:
+	mov	%rbx,(%rdi)
+	mov	%rbp,8(%rdi)
+	mov	%r12,32(%rdi)
+	mov	%r13,40(%rdi)
+	mov	%r14,48(%rdi)
+	mov	%r15,56(%rdi)
+	lea	8(%rsp),%rax		/* rsp as it will be after our ret */
+	mov	%rax,64(%rdi)
+	mov	(%rsp),%rax		/* return address */
+	mov	%rax,72(%rdi)
+	xor	%eax,%eax
+	ret
+#else
 _(sigsetjmp):
 	sub	$40,%rsp
 	mov	%rcx,32(%rsp)
@@ -64,3 +89,4 @@ _(_setjmp):
 	.long	240
 	xor	%eax,%eax
 	ret
+#endif
