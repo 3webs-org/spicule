@@ -16,6 +16,7 @@
 #include <sys/resource.h>
 #include "libc.h"
 #include "plat_misc.h"
+#include "plat_fd.h"
 
 void __plat_yield(void)
 {

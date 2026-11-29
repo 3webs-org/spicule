@@ -16,6 +16,7 @@
 #include "libc.h"
 #include "plat_process.h"
 #include "plat_misc.h"
+#include "plat_fd.h"
 
 /* ---- find_program.c: is this file something NT's loader can start? --- */
 
