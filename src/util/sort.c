@@ -727,10 +727,16 @@ int __util_sort_main(
 			/* write_i < nlines -- see the o.nkeys loop's identical
 			 * lines/nlines note above. */
 			unsafe_assume_pointer_nonnull(lines);
-			if (o.u && keep > 0 && line_compare(&o, &lines[keep - 1], &lines[write_i]) == 0)
+			if (o.u && keep > 0 && line_compare(&o, &lines[keep - 1], &lines[write_i]) == 0) {
+				free(lines[write_i].text);
+				free(lines[write_i].fields);
 				continue;
+			}
 			lines[keep++] = lines[write_i];
 		}
+		/* Every entry past keep was either dropped (freed just above) or
+		 * moved to a lower slot; only the first keep own their text. */
+		nlines = keep;
 		/* keep <= nlines, so keep > 0 implies lines is live; asserted
 		 * once here, where that guard is visible, rather than
 		 * unconditionally on every loop iteration below. */
