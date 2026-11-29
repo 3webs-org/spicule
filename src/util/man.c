@@ -821,6 +821,7 @@
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include "util.h"
+#include "ownership_stubs.h"
 #include "libc.h" /* __find_program()/__spawn() -- src/process/, the same primitives sh's own execute.c uses */
 #include "man_gz.h" /* man_gunzip()/man_looks_gzipped() -- Tier 4, see that file's own header comment */
 
@@ -908,6 +909,12 @@ static int mbuf_append(struct man_buf *restrict b,
 			b->data = g; b->cap = newcap;
 		}
 	}
+	/* __util_array_capacity() above left room for n more bytes plus the
+	 * terminator, so data is only NULL here if the buffer was never
+	 * allocated; data[0..n) is this function's contract with callers. */
+	if (!b->data) return 0;
+	unsafe_assume_writable_span(b->data + b->len, n);
+	unsafe_assume_readable_span(data, n);
 	memcpy(b->data + b->len, data, n);
 	b->len += n;
 	b->data[b->len] = 0;

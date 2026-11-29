@@ -195,6 +195,12 @@ static int strbuf_append(struct m4_strbuf *b, const char *data, size_t n)
 			b->data = g; b->cap = newcap;
 		}
 	}
+	/* __util_array_capacity() above left room for n more bytes plus the
+	 * terminator, so data is only NULL here if the buffer was never
+	 * allocated; data[0..n) is this function's contract with callers. */
+	if (!b->data) return 0;
+	unsafe_assume_writable_span(b->data + b->len, n);
+	unsafe_assume_readable_span(data, n);
 	memcpy(b->data + b->len, data, n);
 	b->len += n;
 	b->data[b->len] = 0;
