@@ -56,42 +56,38 @@ static void test_child_keeps_descriptors(void)
 	close(p[1]);
 }
 
+/* The close this guards against happened when waitpid() released the
+ * child's process handle, not when the child exited, so the child can
+ * exit at once: the parent places a descriptor at pid - 1 and only then
+ * reaps. A fresh PID namespace hands out 2, 3, ...; children are forked
+ * and reaped until pid - 1 is past the standard descriptors and this
+ * test's own. */
 static void test_reap_keeps_descriptors(void)
 {
-	int gate[2], probe, target, st = -1;
+	int probe, target = -1, st = -1, tries;
 	struct stat want;
-	char c = 0;
-	pid_t pid;
-	int tries = 0;
-	CHECK(pipe(gate) == 0);
-	for (;;) {
-		fflush(stdout);
-		pid = fork();
-		CHECK(pid >= 0);
-		if (pid == 0) {
-			close(gate[1]);
-			_exit(read(gate[0], &c, 1) == 0 ? 0 : 1);
-		}
-		/* A fresh PID namespace hands out 2, 3, ...: get past the
-		 * standard descriptors and this test's own, so pid - 1 names
-		 * a free descriptor. */
-		if (pid > 8 || pid < 0 || ++tries == 8) break;
-		write(gate[1], "x", 1);
-		waitpid(pid, &st, 0);
-	}
-	close(gate[0]);
-	target = (int)pid - 1;
+	pid_t pid = -1;
 	probe = open("/dev/null", O_RDONLY);
 	CHECK(probe >= 0);
 	CHECK(fstat(probe, &want) == 0);
-	if (target > 2 && target < 1024 && target != gate[1] && target != probe &&
-	    fcntl(target, F_GETFD) < 0) {
+	for (tries = 0; tries < 8; tries++) {
+		fflush(stdout);
+		pid = fork();
+		CHECK(pid >= 0);
+		if (pid < 0) break;
+		if (pid == 0) _exit(0);
+		target = (int)pid - 1;
+		if (pid > 8) break;
+		CHECK(waitpid(pid, &st, 0) == pid);
+		pid = -1;
+	}
+	if (pid < 0) { close(probe); return; }
+	if (target > 2 && target < 1024 && target != probe && fcntl(target, F_GETFD) < 0) {
 		CHECK(dup2(probe, target) == target);
 	} else {
 		printf("reap check: child pid %d is out of reach, pid-sized descriptor not tested\n", (int)pid);
 		target = -1;
 	}
-	close(gate[1]);
 	CHECK(waitpid(pid, &st, 0) == pid);
 	CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
 	if (target >= 0) {
