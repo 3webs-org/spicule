@@ -1249,7 +1249,10 @@ public:
         continue;
       const IdentifierInfo *Expected =
           annotationFamily(Function->getParamDecl(Argument), "consume:");
-      if (!Expected)
+      /* A struct consumer's argument points into the struct (often inside
+       * another allocation); its fields are released by
+       * applyConsumedFields, not the pointer's base allocation. */
+      if (!Expected || consumesStruct(Function->getParamDecl(Argument)))
         continue;
       SymbolRef Symbol = Call.getArgSVal(Argument).getAsLocSymbol(true);
       if (Symbol && State->contains<NotOwnedEntry>(Symbol)) {
