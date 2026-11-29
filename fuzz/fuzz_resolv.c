@@ -28,6 +28,10 @@
  * invoked here: this harness calls parse_response() directly on fuzzer
  * bytes, never __resolv_query_a(), so no real socket is ever opened.
  */
+/* resolv.c is library source, which the library builds with
+ * -D_ALL_SOURCE (Makefile CFLAGS_ALL); its getentropy() comes from that
+ * namespace, not from the harness's plain _XOPEN_SOURCE=700. */
+#define _ALL_SOURCE 1
 #include <string.h>
 #include <stdint.h>
 #include <netinet/in.h>

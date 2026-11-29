@@ -231,7 +231,8 @@ struct wfile_table {
  * callers like wfile_write_line() that don't close it themselves.
  * wfile_table_close() below is what proves the cache leaks nothing. */
 static FILE *wfile_get(struct wfile_table *t, const char *name withtok(null_terminated))
-	__attribute__((nonnull(1, 2)))
+	__attribute__((nonnull(1, 2)));
+static FILE *wfile_get(struct wfile_table *t, const char *name withtok(null_terminated))
 {
 	size_t i;
 	FILE *f;
@@ -291,13 +292,18 @@ static FILE *wfile_get(struct wfile_table *t, const char *name withtok(null_term
  * that lookup succeeded" pairing -- folded into one helper so neither
  * call site has to re-pair wfile_get()'s result with the write itself. */
 static void wfile_write_line(struct wfile_table *t, const char *name withtok(null_terminated),
-	const char *data withtok(readable_span(len)), size_t len) __attribute__((nonnull(1, 2)))
+	const char *data withtok(readable_span(len)), size_t len)
+	__attribute__((nonnull(1, 2)));
+static void wfile_write_line(struct wfile_table *t, const char *name withtok(null_terminated),
+	const char *data withtok(readable_span(len)), size_t len)
 {
 	FILE *wf = wfile_get(t, name);
 	if (wf) { fwrite(data, 1, len, wf); fputc('\n', wf); }
 }
 
-static int wfile_table_close(struct wfile_table *t) __attribute__((nonnull(1)))
+static int wfile_table_close(struct wfile_table *t)
+	__attribute__((nonnull(1)));
+static int wfile_table_close(struct wfile_table *t)
 {
 	size_t i;
 	int had_error = 0;
@@ -337,7 +343,8 @@ struct append_queue {
 };
 
 static int queue_append(struct append_queue *q, enum append_kind kind, const char *s)
-	__attribute__((nonnull(1, 3)))
+	__attribute__((nonnull(1, 3)));
+static int queue_append(struct append_queue *q, enum append_kind kind, const char *s)
 {
 	if (q->n >= q->cap) {
 		size_t newcap;
@@ -360,7 +367,9 @@ static int queue_append(struct append_queue *q, enum append_kind kind, const cha
 	return 0;
 }
 
-static void flush_appends(struct append_queue *q) __attribute__((nonnull(1)))
+static void flush_appends(struct append_queue *q)
+	__attribute__((nonnull(1)));
+static void flush_appends(struct append_queue *q)
 {
 	size_t i;
 	/* q->n > i here implies q->entries != NULL -- see queue_append()'s
@@ -397,7 +406,9 @@ struct buf {
 	size_t len, cap;
 };
 
-static int buf_reserve(struct buf *b, size_t extra) __attribute__((nonnull(1)))
+static int buf_reserve(struct buf *b, size_t extra)
+	__attribute__((nonnull(1)));
+static int buf_reserve(struct buf *b, size_t extra)
 {
 	size_t need;
 	if (!__util_size_add(b->len, extra, &need)) { errno = ENOMEM; return -1; }
@@ -418,7 +429,9 @@ static int buf_reserve(struct buf *b, size_t extra) __attribute__((nonnull(1)))
  * above having already grown b->cap, which isn't visible to the checker
  * here. Tried restating writable_span() by hand and a fields_established
  * parameter; both traded this finding for several new ones. Left open. */
-static int buf_append(struct buf *b, const char *s, size_t n) __attribute__((nonnull(1, 2)))
+static int buf_append(struct buf *b, const char *s, size_t n)
+	__attribute__((nonnull(1, 2)));
+static int buf_append(struct buf *b, const char *s, size_t n)
 {
 	if (buf_reserve(b, n) < 0) return -1;
 	for (size_t i = 0; i < n; i++) b->data[b->len + i] = s[i];
@@ -432,7 +445,9 @@ static int buf_append_char(struct buf *b, char c) { return buf_append(b, &c, 1);
 
 static void buf_free(struct buf *b) { free(b->data); b->data = 0; b->len = b->cap = 0; }
 
-static void buf_set(struct buf *dst, const struct buf *src) __attribute__((nonnull(1, 2)))
+static void buf_set(struct buf *dst, const struct buf *src)
+	__attribute__((nonnull(1, 2)));
+static void buf_set(struct buf *dst, const struct buf *src)
 {
 	dst->len = 0;
 	buf_append(dst, src->data ? src->data : "", src->len);
@@ -488,13 +503,17 @@ static void perr(struct parser *ps, const char *fmt, ...)
 	va_end(ap);
 }
 
-static void skip_blank(struct parser *ps) __attribute__((nonnull(1)))
+static void skip_blank(struct parser *ps)
+	__attribute__((nonnull(1)));
+static void skip_blank(struct parser *ps)
 {
 	while (*ps->p == ' ' || *ps->p == '\t') ps->p++;
 }
 
 /* Skips blanks, semicolons and newlines between commands. */
-static void skip_seps(struct parser *ps) __attribute__((nonnull(1)))
+static void skip_seps(struct parser *ps)
+	__attribute__((nonnull(1)));
+static void skip_seps(struct parser *ps)
 {
 	for (;;) {
 		if (*ps->p == ' ' || *ps->p == '\t' || *ps->p == ';' || *ps->p == '\n') ps->p++;
@@ -513,7 +532,8 @@ static void skip_seps(struct parser *ps) __attribute__((nonnull(1)))
  * those two contexts.  Returns 0 with *out set and the cursor past the
  * closing delimiter, or -1 (unterminated). */
 static int extract_field(struct parser *ps, char delim, int raw, struct buf *out)
-	__attribute__((nonnull(1, 4)))
+	__attribute__((nonnull(1, 4)));
+static int extract_field(struct parser *ps, char delim, int raw, struct buf *out)
 {
 	out->len = 0;
 	for (;;) {
@@ -548,7 +568,9 @@ static int compile_bre(struct parser *ps, const char *pattern, regex_t *re)
  * address) at *ps->p.  Returns 1 if an address was present (a->kind
  * set), 0 if the cursor was not at the start of an address at all
  * (left untouched), or -1 on a malformed address. */
-static int parse_one_address(struct parser *ps, struct sed_addr *a) __attribute__((nonnull(1, 2)))
+static int parse_one_address(struct parser *ps, struct sed_addr *a)
+	__attribute__((nonnull(1, 2)));
+static int parse_one_address(struct parser *ps, struct sed_addr *a)
 {
 	memset(a, 0, sizeof *a);
 	if (*ps->p >= '0' && *ps->p <= '9') {
@@ -586,7 +608,9 @@ static int parse_one_address(struct parser *ps, struct sed_addr *a) __attribute_
  * bytes rather than flattening them first). */
 static int parse_replacement(struct parser *ps, char delim,
 	struct repl_seg **out withtok(heap_allocated), size_t *nout)
-	__attribute__((nonnull(1, 3, 4)))
+	__attribute__((nonnull(1, 3, 4)));
+static int parse_replacement(struct parser *ps, char delim,
+	struct repl_seg **out withtok(heap_allocated), size_t *nout)
 {
 	struct repl_seg *segs = 0;
 	size_t n = 0, cap = 0;
@@ -690,7 +714,9 @@ fail:
  * the same-line form (`a\text`, no newline at all after the `\`) --
  * both are the same one-or-more-lines grammar, just where the first
  * line's own text starts. */
-static int parse_text_arg(struct parser *ps, struct buf *out) __attribute__((nonnull(1, 2)))
+static int parse_text_arg(struct parser *ps, struct buf *out)
+	__attribute__((nonnull(1, 2)));
+static int parse_text_arg(struct parser *ps, struct buf *out)
 {
 	out->len = 0;
 	if (*ps->p == '\n') ps->p++;
@@ -720,7 +746,9 @@ static int parse_text_arg(struct parser *ps, struct buf *out) __attribute__((non
  * Null-termination is restated with unsafe_assume_string_terminated() at
  * each use site instead. */
 withtok(heap_allocated)
-static char *dup_rest_of_line(struct parser *ps) __attribute__((nonnull(1)))
+static char *dup_rest_of_line(struct parser *ps)
+	__attribute__((nonnull(1)));
+static char *dup_rest_of_line(struct parser *ps)
 {
 	const char *start;
 	char *out;
@@ -743,7 +771,9 @@ static char *dup_rest_of_line(struct parser *ps) __attribute__((nonnull(1)))
 }
 
 withtok(heap_allocated)
-static char *dup_label(struct parser *ps) __attribute__((nonnull(1)))
+static char *dup_label(struct parser *ps)
+	__attribute__((nonnull(1)));
+static char *dup_label(struct parser *ps)
 {
 	const char *start;
 	char *out;
@@ -781,7 +811,9 @@ struct program {
 /* Returns a pointer INTO pr->cmds -- a borrowed slot, freed only in bulk
  * by free_program()'s free(pr->cmds), never a separate allocation the
  * caller must release itself. */
-static struct sed_cmd *prog_push(struct program *pr) __attribute__((nonnull(1)))
+static struct sed_cmd *prog_push(struct program *pr)
+	__attribute__((nonnull(1)));
+static struct sed_cmd *prog_push(struct program *pr)
 {
 	if (pr->n >= pr->cap) {
 		size_t newcap;
@@ -805,7 +837,9 @@ static struct sed_cmd *prog_push(struct program *pr) __attribute__((nonnull(1)))
 
 /* y/string1/string2/ -- fully unescaped per-character, both strings
  * must end up the same length. */
-static int parse_y(struct parser *ps, struct sed_cmd *cmd) __attribute__((nonnull(1, 2)))
+static int parse_y(struct parser *ps, struct sed_cmd *cmd)
+	__attribute__((nonnull(1, 2)));
+static int parse_y(struct parser *ps, struct sed_cmd *cmd)
 {
 	char delim;
 	struct buf s1, s2;
@@ -831,7 +865,9 @@ static int parse_y(struct parser *ps, struct sed_cmd *cmd) __attribute__((nonnul
 	return 0;
 }
 
-static int parse_s(struct parser *ps, struct sed_cmd *cmd) __attribute__((nonnull(1, 2)))
+static int parse_s(struct parser *ps, struct sed_cmd *cmd)
+	__attribute__((nonnull(1, 2)));
+static int parse_s(struct parser *ps, struct sed_cmd *cmd)
 {
 	char delim;
 	struct buf pat;
@@ -880,7 +916,9 @@ static int parse_s(struct parser *ps, struct sed_cmd *cmd) __attribute__((nonnul
 
 /* Forward-declared: label resolution needs every ':' command's name,
  * gathered during the same pass that builds prog[]. */
-static int parse_script(struct parser *ps, struct program *pr) __attribute__((nonnull(1, 2)))
+static int parse_script(struct parser *ps, struct program *pr)
+	__attribute__((nonnull(1, 2)));
+static int parse_script(struct parser *ps, struct program *pr)
 {
 	while (*ps->p) {
 		struct sed_addr a1, a2;
@@ -1074,7 +1112,9 @@ static int parse_script(struct parser *ps, struct program *pr) __attribute__((no
  * A bare "b"/"t" (empty label) targets pr->n itself -- "end of script",
  * which the pc < (long)pr->n loop condition in run_program() below
  * already treats identically to falling off the end normally. */
-static int resolve_program(struct parser *ps, struct program *pr) __attribute__((nonnull(1, 2)))
+static int resolve_program(struct parser *ps, struct program *pr)
+	__attribute__((nonnull(1, 2)));
+static int resolve_program(struct parser *ps, struct program *pr)
 {
 	long *stack;
 	size_t sp = 0, cap = 0;
@@ -1128,12 +1168,16 @@ static int resolve_program(struct parser *ps, struct program *pr) __attribute__(
 	return 0;
 }
 
-static void free_addr(struct sed_addr *a) __attribute__((nonnull(1)))
+static void free_addr(struct sed_addr *a)
+	__attribute__((nonnull(1)));
+static void free_addr(struct sed_addr *a)
 {
 	if (a->have_re) regfree(&a->re);
 }
 
-static void free_program(struct program *pr) __attribute__((nonnull(1)))
+static void free_program(struct program *pr)
+	__attribute__((nonnull(1)));
+static void free_program(struct program *pr)
 {
 	size_t i, j;
 	/* pr->n > i here implies pr->cmds != NULL -- see prog_push()'s own
@@ -1173,7 +1217,8 @@ struct input_set {
 };
 
 static int input_push(struct input_set *in, const char *text, size_t len)
-	__attribute__((nonnull(1, 2)))
+	__attribute__((nonnull(1, 2)));
+static int input_push(struct input_set *in, const char *text, size_t len)
 {
 	char *copy;
 	if (in->n >= in->cap) {
@@ -1212,7 +1257,9 @@ static int read_all_input(FILE *f, struct input_set *in)
 	return 0;
 }
 
-static void free_input(struct input_set *in) __attribute__((nonnull(1)))
+static void free_input(struct input_set *in)
+	__attribute__((nonnull(1)));
+static void free_input(struct input_set *in)
 {
 	size_t i;
 	/* in->n > i here implies in->lines != NULL -- the same cross-call
@@ -1240,10 +1287,14 @@ struct sed_state {
 	const char *prog_name;
 };
 
-static void buf_assign(struct buf *b, const char *s, size_t n) __attribute__((nonnull(1, 2)))
+static void buf_assign(struct buf *b, const char *s, size_t n)
+	__attribute__((nonnull(1, 2)));
+static void buf_assign(struct buf *b, const char *s, size_t n)
 { b->len = 0; buf_append(b, s, n); }
 
-static int addr_matches(struct sed_state *st, struct sed_addr *a) __attribute__((nonnull(1, 2)))
+static int addr_matches(struct sed_state *st, struct sed_addr *a)
+	__attribute__((nonnull(1, 2)));
+static int addr_matches(struct sed_state *st, struct sed_addr *a)
 {
 	regex_t *re;
 	switch (a->kind) {
@@ -1258,7 +1309,9 @@ static int addr_matches(struct sed_state *st, struct sed_addr *a) __attribute__(
 	}
 }
 
-static int cmd_selected(struct sed_state *st, struct sed_cmd *cmd) __attribute__((nonnull(1, 2)))
+static int cmd_selected(struct sed_state *st, struct sed_cmd *cmd)
+	__attribute__((nonnull(1, 2)));
+static int cmd_selected(struct sed_state *st, struct sed_cmd *cmd)
 {
 	int sel;
 
@@ -1283,7 +1336,9 @@ static int cmd_selected(struct sed_state *st, struct sed_cmd *cmd) __attribute__
 
 static void expand_replacement(struct sed_cmd *cmd, const char *text, size_t pos,
                                 const regmatch_t *pm, struct buf *out)
-	__attribute__((nonnull(1, 2, 4, 5)))
+	__attribute__((nonnull(1, 2, 4, 5)));
+static void expand_replacement(struct sed_cmd *cmd, const char *text, size_t pos,
+                                const regmatch_t *pm, struct buf *out)
 {
 	size_t i;
 	/* cmd->nrepl > i here implies cmd->repl != NULL: parse_replacement()
@@ -1312,7 +1367,9 @@ static void expand_replacement(struct sed_cmd *cmd, const char *text, size_t pos
 /* Returns 1 if at least one substitution was made (result already
  * copied into st->pattern), 0 if the pattern never matched, -1 on a
  * fatal error (an empty // with no previous RE yet). */
-static int do_subst(struct sed_state *st, struct sed_cmd *cmd) __attribute__((nonnull(1, 2)))
+static int do_subst(struct sed_state *st, struct sed_cmd *cmd)
+	__attribute__((nonnull(1, 2)));
+static int do_subst(struct sed_state *st, struct sed_cmd *cmd)
 {
 	regex_t *re = cmd->reuse_last ? st->last_re : &cmd->re;
 	regmatch_t pm[SED_MAX_SUBGROUPS];
@@ -1373,7 +1430,9 @@ static int do_subst(struct sed_state *st, struct sed_cmd *cmd) __attribute__((no
  * at a fixed width -- XCU leaves the fold width itself "unspecified";
  * see this file's header comment for why 70 was picked. ==================== */
 
-static void do_list(const struct buf *ps) __attribute__((nonnull(1)))
+static void do_list(const struct buf *ps)
+	__attribute__((nonnull(1)));
+static void do_list(const struct buf *ps)
 {
 	size_t i, col = 0;
 	/* ps->len > i here implies ps->data != NULL: buf_reserve()'s own
@@ -1418,7 +1477,8 @@ static void do_list(const struct buf *ps) __attribute__((nonnull(1)))
 /* ==== the main per-line cycle ============================================== */
 
 static int run_program(struct sed_state *st, struct program *pr, int opt_n)
-	__attribute__((nonnull(1, 2)))
+	__attribute__((nonnull(1, 2)));
+static int run_program(struct sed_state *st, struct program *pr, int opt_n)
 {
 	int overall_quit = 0;
 
