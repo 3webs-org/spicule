@@ -3,9 +3,15 @@
 
 name: CI
 
+# A pushed PR branch used to run the whole suite twice, once per event,
+# on the same commit. Pushes to main run here (each main commit is its own
+# bisect point, see below); every other branch runs through its pull
+# request, or on demand through workflow_dispatch.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
