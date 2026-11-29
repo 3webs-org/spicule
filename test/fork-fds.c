@@ -48,12 +48,16 @@ static void test_child_keeps_descriptors(void)
 		c = (char)('0' + bad);
 		_exit(write(p[1], &c, 1) == 1 ? bad : 9);
 	}
+	/* Closed before reading: a child that dies before writing then
+	 * shows up as end-of-file and its exit status, not as a hang. */
+	close(p[1]);
 	CHECK(read(p[0], &c, 1) == 1);
 	CHECK(c == '0');
 	CHECK(waitpid(pid, &st, 0) == pid);
+	if (!(WIFEXITED(st) && WEXITSTATUS(st) == 0))
+		printf("child status %#x, sent '%c'\n", (unsigned)st, c ? c : '-');
 	CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
 	close(p[0]);
-	close(p[1]);
 }
 
 /* The close this guards against happened when waitpid() released the
