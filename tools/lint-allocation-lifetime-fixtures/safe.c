@@ -190,23 +190,6 @@ void use_word_vector(void)
 	free(wv.items);
 }
 
-/* The real, verified boundary of that same shape: nothing in this checker
- * can turn a caller's own missing release into a finding. checkPostCall
- * only ever mints a freshly tracked fact from a callee's own pointer-typed
- * return value (returnsOwnership) or an argument echoed back unchanged
- * (returnedArgument) -- never from an out-parameter's field populated as a
- * side effect of a call whose own return type is not the tracked family.
- * fill_word_vector() returns void, so this forgotten free(wv.items)
- * produces no diagnostic at all: this is the same reason
- * include/wordexp.h's wordexp()/wordfree() pairing cannot be proven at
- * src/sh/execute.c's real call sites, not a gap in this fixture. */
-void missing_release_is_not_caught(void)
-{
-	struct word_vector wv;
-	fill_word_vector(&wv);
-	(void)wv;
-}
-
 /* foreign_terminal_allocated has no implemented_by(...) -- there is no
  * further, more-primitive family for this body to route a release
  * through, so consume(...) on this function's own signature IS the

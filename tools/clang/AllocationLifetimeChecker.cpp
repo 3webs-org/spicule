@@ -36,6 +36,22 @@ REGISTER_MAP_WITH_PROGRAMSTATE(AllocationLifecycle, SymbolRef,
                                spicule::algebra::LifecycleState)
 REGISTER_MAP_WITH_PROGRAMSTATE(FreerObligation, SymbolRef, bool)
 REGISTER_MAP_WITH_PROGRAMSTATE(ReplacedBy, SymbolRef, SymbolRef)
+/* The local variable whose storage now holds an allocation that was
+ * assigned into one of its withtok(family) fields (or elements). Storing
+ * into a slot moves the obligation to the frame that owns the slot rather
+ * than ending it: a slot in a frame still on the stack is only storage,
+ * and that frame must release, return or hand on what it holds before it
+ * exits. Keyed to the slot's base region so an aggregate copy of the whole
+ * variable (`*out = local;`, `list[i] = local;`) can move the obligation
+ * on again. */
+REGISTER_MAP_WITH_PROGRAMSTATE(AllocationSlot, SymbolRef, const MemRegion *)
+/* Pointer values already passed to a consume(family) freer that were not
+ * tracked as an allocation of this analysis -- typically a value read back
+ * out of an aggregate after its obligation moved into the aggregate.
+ * Releasing the same value again is a double release however the value
+ * was obtained: the allocator handing the address back would have produced
+ * a new symbol. */
+REGISTER_SET_WITH_PROGRAMSTATE(ReleasedValue, SymbolRef)
 /* elements_withtok(family, extent)'s caller-side obligation: a call whose
  * callee parameter carries this annotation hands the caller an array whose
  * [0, extent) elements are each an independent dynamic-storage allocation,
@@ -493,7 +509,53 @@ class AllocationLifetimeChecker
         ->remove<AllocationFamily>(Symbol)
         ->remove<AllocationLifecycle>(Symbol)
         ->remove<FreerObligation>(Symbol)
-        ->remove<ReplacedBy>(Symbol);
+        ->remove<ReplacedBy>(Symbol)
+        ->remove<AllocationSlot>(Symbol);
+  }
+
+  /* The frame whose locals hold Region, or null when Region's storage
+   * outlives every frame on the stack (heap, globals, a caller's object
+   * reached through a parameter pointer). */
+  static const StackFrameContext *localStorageFrame(const MemRegion *Region) {
+    if (!Region)
+      return nullptr;
+    Region = Region->getBaseRegion();
+    if (const auto *Space =
+            dyn_cast<StackLocalsSpaceRegion>(Region->getMemorySpace()))
+      return Space->getStackFrame();
+    return nullptr;
+  }
+
+  /* Store Symbol's obligation into the slot at Destination: kept, owned by
+   * the frame that owns the slot, when that slot is a local of a live
+   * frame; otherwise handed out of the analysis as before. */
+  static ProgramStateRef moveIntoSlot(ProgramStateRef State, SymbolRef Symbol,
+                                      const MemRegion *Destination) {
+    const StackFrameContext *Frame = localStorageFrame(Destination);
+    if (!Frame)
+      return forget(State, Symbol);
+    return State->set<AllocationFrame>(Symbol, Frame)
+        ->set<AllocationSlot>(Symbol, Destination->getBaseRegion());
+  }
+
+  /* Move every obligation held in Source's storage to Destination's
+   * (an aggregate copy or a return by value of the whole variable). */
+  static ProgramStateRef moveSlotContents(ProgramStateRef State,
+                                          const MemRegion *Source,
+                                          const MemRegion *Destination) {
+    if (!Source)
+      return State;
+    Source = Source->getBaseRegion();
+    if (Destination && Destination->getBaseRegion() == Source)
+      return State;
+    llvm::SmallVector<SymbolRef, 4> Held;
+    for (const auto &Entry : State->get<AllocationSlot>())
+      if (Entry.second == Source)
+        Held.push_back(Entry.first);
+    for (SymbolRef Symbol : Held)
+      State = Destination ? moveIntoSlot(State, Symbol, Destination)
+                          : forget(State, Symbol);
+    return State;
   }
 
   static ProgramStateRef track(ProgramStateRef State, SymbolRef Symbol,
@@ -794,6 +856,18 @@ public:
       if (!Expected)
         continue;
       SymbolRef Symbol = Call.getArgSVal(Argument).getAsLocSymbol(true);
+      if (Symbol && !hasLifecycleFact(State, Symbol)) {
+        if (State->contains<ReleasedValue>(Symbol)) {
+          if (canBeNonNull(State, Symbol, C))
+            if (const Stmt *Statement = Call.getOriginExpr())
+              report("double release of a pointer value already released",
+                     Statement, State, C);
+        } else {
+          State = State->add<ReleasedValue>(Symbol);
+          Changed = true;
+        }
+        continue;
+      }
       if (!hasLifecycleFact(State, Symbol))
         continue;
       const bool *Freer = State->get<FreerObligation>(Symbol);
@@ -981,6 +1055,24 @@ public:
   void checkPostStmt(const BinaryOperator *Statement, CheckerContext &C) const {
     if (!Statement->isAssignmentOp())
       return;
+    /* `dst = src;` of a whole struct: whatever src's storage held moves to
+     * dst's. The copy leaves src's fields holding the same pointers, so a
+     * later release through src and again through dst is a double release
+     * (ReleasedValue catches it once the values are read back). */
+    if (Statement->getLHS()->getType()->isRecordType()) {
+      const MemRegion *To = C.getSVal(Statement->getLHS()).getAsRegion();
+      const MemRegion *From = nullptr;
+      SVal Copied = C.getSVal(Statement->getRHS());
+      if (auto Lazy = Copied.getAs<nonloc::LazyCompoundVal>())
+        From = Lazy->getRegion();
+      else
+        From = Copied.getAsRegion();
+      ProgramStateRef State = C.getState();
+      ProgramStateRef Moved = moveSlotContents(State, From, To);
+      if (Moved != State)
+        C.addTransition(Moved);
+      return;
+    }
     const ValueDecl *Destination = destinationDeclaration(Statement->getLHS());
     const IdentifierInfo *DestinationFamily =
         annotationFamily(Destination, "withtok:");
@@ -1009,7 +1101,8 @@ public:
     reportLifecycleEvents(Transfer.Events, Statement, State, C);
     if (!Transfer.permitted())
       return;
-    C.addTransition(forget(State, Source));
+    C.addTransition(
+        moveIntoSlot(State, Source, C.getSVal(Statement->getLHS()).getAsRegion()));
   }
 
   /* Mints one element's own allocation obligation the first time it is
@@ -1079,6 +1172,17 @@ public:
         Return && Return->getRetValue()
             ? C.getSVal(Return->getRetValue()).getAsLocSymbol(true)
             : nullptr;
+
+    if (Return && Return->getRetValue() &&
+        Return->getRetValue()->getType()->isRecordType()) {
+      SVal Value = C.getSVal(Return->getRetValue());
+      const MemRegion *From = nullptr;
+      if (auto Lazy = Value.getAs<nonloc::LazyCompoundVal>())
+        From = Lazy->getRegion();
+      else
+        From = Value.getAsRegion();
+      State = moveSlotContents(State, From, nullptr);
+    }
 
     if (Returned && belongsToFrame(State, Returned, C.getStackFrame())) {
       const Stmt *const *Origin = State->get<AllocationOrigin>(Returned);

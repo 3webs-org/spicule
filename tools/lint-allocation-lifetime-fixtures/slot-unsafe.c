@@ -1,0 +1,69 @@
+/* SPDX-FileCopyrightText: (C) 2026 Gavin John
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* Storing an allocation into an owning slot moves the obligation; it does
+ * not end it. These are the shapes the fuzzers found getting past a
+ * checker that forgot an allocation once it was stored. */
+
+#include "stubs.h"
+
+struct owned_text {
+	char *text withtok(heap_allocated);
+};
+
+/* src/util/sort.c's old -u pass: an element copied into another slot
+ * still holds the same allocation, so releasing both slots frees it
+ * twice. */
+void release_copied_slot(void)
+{
+	struct owned_text slots[2];
+	slots[0].text = malloc(8);
+	slots[1] = slots[0];
+	free(slots[0].text);
+	free(slots[1].text); /* allocation-lifetime-expect: double release through a copied slot */
+}
+
+/* src/util/patch.c's old parse_ed_cmd(): the callee fills its caller's
+ * local through an out-parameter and reports failure; the caller returns
+ * on that failure without releasing what its own local now owns. */
+static int fill_owned(struct owned_text *t, int fail)
+{
+	t->text = malloc(8);
+	if (fail)
+		return 0;
+	return 1;
+}
+
+void abandon_filled_local(int fail)
+{
+	struct owned_text t;
+	if (!fill_owned(&t, fail))
+		return; /* allocation-lifetime-expect: caller-local slot abandoned on failure */
+	free(t.text);
+}
+
+/* The same obligation with no callee: a local slot is only storage. */
+void abandon_local_slot(void)
+{
+	struct owned_text t;
+	t.text = malloc(8);
+} /* allocation-lifetime-expect: local slot dropped at exit */
+
+struct filled_words {
+	char **items withtok(heap_allocated);
+};
+
+static void fill_words(struct filled_words *out)
+{
+	out->items = malloc(8);
+}
+
+/* safe.c used to record this as the checker's boundary: a callee filling
+ * its caller's local through an out-parameter, and the caller never
+ * releasing it. The obligation now lands in the caller's frame. */
+void forget_filled_words(void)
+{
+	struct filled_words wv;
+	fill_words(&wv);
+	(void)wv;
+} /* allocation-lifetime-expect: out-parameter-filled local never released */
