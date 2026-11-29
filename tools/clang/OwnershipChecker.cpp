@@ -37,6 +37,10 @@ using namespace clang;
 using namespace ento;
 
 enum class OwnershipKind : unsigned char { Owned, Consumed };
+/* Element regions of elements_withtok(F, n) fields whose index was proven
+ * below the count where the subscript was evaluated. */
+REGISTER_SET_WITH_PROGRAMSTATE(FieldElementInBounds, const MemRegion *)
+
 REGISTER_MAP_WITH_PROGRAMSTATE(OwnershipMap, SymbolRef, OwnershipKind)
 
 REGISTER_MAP_WITH_PROGRAMSTATE(ConstructMap, const MemRegion *,
@@ -1725,6 +1729,77 @@ static SymbolRef aggregateBaseForExpr(const Expr *Expression,
   return Expression ? aggregateBaseSymbol(C.getSVal(Expression)) : nullptr;
 }
 
+/* A struct field `T **v elements_withtok(F, n)`: elements [0, s->n) of
+ * s->v carry token F, n being a sibling field. The field named by
+ * ArrayBase (s->v or s.v), its family and its extent field, or null. */
+static const FieldDecl *elementTokenField(const Expr *ArrayBase,
+                                          ASTContext &Context,
+                                          const IdentifierInfo *&Family,
+                                          const FieldDecl *&Extent) {
+  const auto *Member = dyn_cast_or_null<MemberExpr>(
+      ArrayBase ? ArrayBase->IgnoreParenImpCasts() : nullptr);
+  const auto *Field =
+      Member ? dyn_cast<FieldDecl>(Member->getMemberDecl()) : nullptr;
+  if (!Field)
+    return nullptr;
+  for (const AnnotateAttr *Attr : Field->specific_attrs<AnnotateAttr>()) {
+    StringRef Text = Attr->getAnnotation();
+    if (!Text.consume_front("elements_withtok:"))
+      continue;
+    auto [FamilyName, ExtentName] = Text.split(':');
+    if (FamilyName.empty() || ExtentName.empty() || ExtentName.contains(':'))
+      continue;
+    for (const FieldDecl *Sibling : Field->getParent()->fields())
+      if (Sibling->getName() == ExtentName) {
+        Family = &Context.Idents.get(FamilyName);
+        Extent = Sibling;
+        return Field;
+      }
+  }
+  return nullptr;
+}
+
+/* The current value of the extent field next to ArrayBase's field. */
+static SymbolRef elementTokenFieldExtent(const Expr *ArrayBase,
+                                         const FieldDecl *Extent,
+                                         CheckerContext &C) {
+  const auto *Member = cast<MemberExpr>(ArrayBase->IgnoreParenImpCasts());
+  ProgramStateRef State = C.getState();
+  if (const auto *Field =
+          dyn_cast_or_null<FieldRegion>(C.getSVal(Member).getAsRegion()))
+    return State
+        ->getSVal(C.getSValBuilder().getRegionManager().getFieldRegion(
+                      Extent, cast<SubRegion>(Field->getSuperRegion())),
+                  Extent->getType())
+        .getAsSymbol(true);
+  SVal Base = C.getSVal(Member->getBase());
+  /* At a store's location check the member's operands are already pruned;
+   * re-read the object through the variable that names it. */
+  if (Base.isUnknownOrUndef())
+    if (const auto *Reference = dyn_cast<DeclRefExpr>(
+            Member->getBase()->IgnoreParenImpCasts()))
+      if (const auto *Variable = dyn_cast<VarDecl>(Reference->getDecl())) {
+        Loc Where = State->getLValue(Variable, C.getLocationContext());
+        Base = Member->isArrow() ? State->getSVal(Where) : SVal(Where);
+      }
+  if (Base.isUnknownOrUndef())
+    return nullptr;
+  /* p->n names element 0 of *p, the way the engine itself does. */
+  if (Member->isArrow())
+    if (const auto *Pointee = dyn_cast_or_null<SubRegion>(Base.getAsRegion()))
+      if (isa<SymbolicRegion>(Pointee))
+        Base = loc::MemRegionVal(
+            C.getSValBuilder().getRegionManager().getElementRegion(
+                Member->getBase()->getType()->getPointeeType(),
+                C.getSValBuilder().makeZeroArrayIndex(), Pointee,
+                C.getASTContext()));
+  SVal Count = State->getLValue(Extent, Base);
+  const MemRegion *CountRegion = Count.getAsRegion();
+  if (!CountRegion)
+    return nullptr;
+  return State->getSVal(CountRegion, Extent->getType()).getAsSymbol(true);
+}
+
 static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
                                  SymbolRef Upper, ProgramStateRef State,
                                  CheckerContext &C) {
@@ -1971,6 +2046,25 @@ public:
       }
       Changed = true;
     }
+    const IdentifierInfo *FieldFamily = nullptr;
+    const FieldDecl *Extent = nullptr;
+    if (!Changed &&
+        elementTokenField(Access->getBase(), C.getASTContext(), FieldFamily,
+                          Extent)) {
+      SymbolRef Upper = elementTokenFieldExtent(Access->getBase(), Extent, C);
+      if (Upper && aggregateIndexProven(Access, Upper, State, C)) {
+        SVal Element = C.getSVal(Cast);
+        State = setUnderlyingToken(State, Element, FieldFamily,
+                                   CapabilityKind::Duplicable);
+        if (tokenImpliesNonNull(
+                findTokenSort(C.getASTContext(), FieldFamily->getName())))
+          if (std::optional<DefinedOrUnknownSVal> Defined =
+                  Element.getAs<DefinedOrUnknownSVal>())
+            if (ProgramStateRef NonNull = State->assume(*Defined, true))
+              State = NonNull;
+        Changed = true;
+      }
+    }
     if (Changed)
       C.addTransition(State);
   }
@@ -2025,7 +2119,7 @@ public:
 
 class CapabilityTokenChecker
     : public Checker<check::BeginFunction, check::PreCall, check::PostCall,
-                     check::EndFunction> {
+                     check::EndFunction, check::PreStmt<BinaryOperator>> {
   mutable std::unique_ptr<BugType> BT;
 
   static bool parameterAnnotation(
@@ -2570,6 +2664,31 @@ public:
       C.addTransition(transition(Succeeded, Call, Protocols, C));
     if (Failed)
       C.addTransition(Failed);
+  }
+
+  /* The other half of elementTokenField's read rule: a store into an
+   * element of an elements_withtok(F, n) field must supply a value that
+   * carries F (or the null pointer, used as an end marker). */
+  void checkPreStmt(const BinaryOperator *Statement, CheckerContext &C) const {
+    if (Statement->getOpcode() != BO_Assign)
+      return;
+    const auto *Access =
+        dyn_cast<ArraySubscriptExpr>(Statement->getLHS()->IgnoreParens());
+    const IdentifierInfo *Family = nullptr;
+    const FieldDecl *Extent = nullptr;
+    if (!Access || !elementTokenField(Access->getBase(), C.getASTContext(),
+                                      Family, Extent))
+      return;
+    const Expr *Source = Statement->getRHS();
+    if (Source->isNullPointerConstant(C.getASTContext(),
+                                      Expr::NPC_ValueDependentIsNull))
+      return;
+    ProgramStateRef State = C.getState();
+    CapabilityPresence Present = capabilityFor(
+        State, carrierRegion(Source, C), C.getSVal(Source), Family);
+    if (!Present.Kind)
+      report("required ownership capability token is not held", Statement,
+             State, C);
   }
 
   void checkEndFunction(const ReturnStmt *Return, CheckerContext &C) const {
@@ -3665,6 +3784,7 @@ static OwnershipZ3Engine &ownershipZ3Engine() {
 class ValidPointerChecker
     : public Checker<check::PreStmt<UnaryOperator>,
                      check::PreStmt<ArraySubscriptExpr>,
+                     check::PostStmt<ArraySubscriptExpr>,
                      check::PreStmt<MemberExpr>, check::Location,
                      check::PostCall, check::BeginFunction,
                      check::PostStmt<ImplicitCastExpr>> {
@@ -3906,6 +4026,17 @@ class ValidPointerChecker
         dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
     if (!Function)
       return false;
+    {
+      const IdentifierInfo *Family = nullptr;
+      const FieldDecl *Extent = nullptr;
+      if (elementTokenField(Access->getBase(), C.getASTContext(), Family,
+                            Extent) &&
+          tokenImpliesNonNull(
+              findTokenSort(C.getASTContext(), Family->getName()))) {
+        SymbolRef Upper = elementTokenFieldExtent(Access->getBase(), Extent, C);
+        return Upper && aggregateIndexProven(Access, Upper, C.getState(), C);
+      }
+    }
     const auto *Reference = dyn_cast<DeclRefExpr>(
         Access->getBase()->IgnoreParenImpCasts());
     const auto *Parameter =
@@ -4451,9 +4582,36 @@ public:
       checkPointerExpression(Unary->getSubExpr(), Unary, C);
   }
 
+  /* s->v[i] with v declared elements_withtok(F, n) and i proven below
+   * s->n: v is an array of at least n > i elements, so it is nonnull. */
+  static bool fieldArrayProvenNonNull(const ArraySubscriptExpr *Subscript,
+                                      CheckerContext &C) {
+    const IdentifierInfo *Family = nullptr;
+    const FieldDecl *Extent = nullptr;
+    if (!elementTokenField(Subscript->getBase(), C.getASTContext(), Family,
+                           Extent))
+      return false;
+    SymbolRef Upper = elementTokenFieldExtent(Subscript->getBase(), Extent, C);
+    return Upper && aggregateIndexProven(Subscript, Upper, C.getState(), C);
+  }
+
   void checkPreStmt(const ArraySubscriptExpr *Subscript,
                     CheckerContext &C) const {
+    if (fieldArrayProvenNonNull(Subscript, C))
+      if (std::optional<DefinedOrUnknownSVal> Base =
+              C.getSVal(Subscript->getBase()).getAs<DefinedOrUnknownSVal>())
+        if (ProgramStateRef NonNull = C.getState()->assume(*Base, true)) {
+          C.addTransition(NonNull);
+          return;
+        }
     checkPointerExpression(Subscript->getBase(), Subscript, C);
+  }
+
+  void checkPostStmt(const ArraySubscriptExpr *Subscript,
+                     CheckerContext &C) const {
+    const MemRegion *Element = C.getSVal(Subscript).getAsRegion();
+    if (Element && fieldArrayProvenNonNull(Subscript, C))
+      C.addTransition(C.getState()->add<FieldElementInBounds>(Element));
   }
 
   void checkPreStmt(const MemberExpr *Member, CheckerContext &C) const {
@@ -4746,6 +4904,11 @@ public:
       // the worked example. (Extent proof below has the matching
       // relaxation, for the same reason -- see the comment there.)
     }
+
+    /* An element of an elements_withtok(F, n) field below the count: the
+     * annotation itself says those n elements exist. */
+    if (State->contains<FieldElementInBounds>(Region))
+      return;
 
     QualType Type = accessType(Region, Statement);
     if (Type.isNull() || Type->isIncompleteType()) {
