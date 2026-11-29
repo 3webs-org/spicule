@@ -128,7 +128,8 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
 	size_t si = 0, wi = 0;
 	/* "sort" + up to 4 global flags + 2 args per -k token + the fixture
 	 * path + the NULL terminator. */
-	char *argv[4 + CAP_TOKENS * 2 + 2];
+	/* "sort", four flags, "-k" and a key per token, the fixture, NULL */
+	char *argv[1 + 4 + CAP_TOKENS * 2 + 1 + 1];
 	int argc = 0;
 	int rc, i;
 	char diagbuf[CAP_SCRATCH + 1];
