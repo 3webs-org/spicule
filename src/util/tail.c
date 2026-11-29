@@ -131,6 +131,7 @@ static int tail_one(int fd, enum tail_mode mode, int from_end, long long number,
 	if (len == (size_t)-1) {
 		int saved = errno;
 		__util_diagf("tail: %s: %s\n", label, strerror(saved));
+		free(buf);
 		return -1;
 	}
 	/* read_all() only ever returns a length other than (size_t)-1

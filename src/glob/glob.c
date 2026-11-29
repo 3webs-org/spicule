@@ -86,8 +86,8 @@ static int pv_push(struct pv *p, char *s)
 	return 0;
 }
 
-static void pv_free_from(struct pv *p, size_t from) __attribute__((nonnull(1)));
-static void pv_free_from(struct pv *p, size_t from)
+static void pv_free_from(struct pv *p consume(internal_heap_allocated), size_t from) __attribute__((nonnull(1)));
+static void pv_free_from(struct pv *p consume(internal_heap_allocated), size_t from)
 {
 	size_t i;
 	for (i = from; i < p->n; i++) __free(p->v[i]);
@@ -389,8 +389,8 @@ static int do_glob(char *prefix withtok(readable_span(prefixcap)),
 	}
 }
 
-static int finish(struct pv *out, int flags, glob_t *pglob) __attribute__((nonnull(1, 3)));
-static int finish(struct pv *out, int flags, glob_t *pglob)
+static int finish(struct pv *out consume(internal_heap_allocated), int flags, glob_t *pglob) __attribute__((nonnull(1, 3)));
+static int finish(struct pv *out consume(internal_heap_allocated), int flags, glob_t *pglob)
 {
 	size_t offs = (flags & GLOB_DOOFFS) ? pglob->gl_offs : 0;
 	size_t i, total;
@@ -659,7 +659,7 @@ static char *collapse_dotdot(const char *pat withtok(null_terminated), int flags
 	 * backstops it). */
 	if (!strstr(pat, "..")) return xstrdup(pat);
 
-	if (split_components(pat, flags, &src)) return 0;
+	if (split_components(pat, flags, &src)) { __free((void *)src.v); return 0; }
 
 	stk.v = 0;
 	stk.n = stk.cap = 0;

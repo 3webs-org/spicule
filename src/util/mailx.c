@@ -163,6 +163,7 @@ static int slurp_fd(int fd, char **outbuf withtok(heap_allocated), size_t *outle
 {
 	size_t cap = 65536, len = 0;
 	char *buf = malloc(cap);
+	*outbuf = NULL;
 	if (!buf) { errno = ENOMEM; return -1; }
 	for (;;) {
 		ssize_t n;
@@ -494,6 +495,7 @@ static int do_send(const struct passwd *me, const char *subject, char **rcpts, i
 
 	if (slurp_fd(STDIN_FILENO, &body, &bodylen) < 0) {
 		__util_diagf("mailx: standard input: %s\n", strerror(errno));
+		free(body);
 		return 1;
 	}
 
@@ -576,6 +578,7 @@ static int parse_mbox(const char *buf, size_t len, const char *label,
 	struct mbox_msg *msgs;
 	size_t k;
 
+	*out = NULL;
 	while (i < len) {
 		size_t linestart = i, j = i;
 		while (j < len && buf[j] != '\n') j++;
@@ -867,11 +870,13 @@ static int do_receive(const struct passwd *me, const char *path, int headers_onl
 
 	if (slurp_fd(fd, &buf, &len) < 0) {
 		__util_diagf("mailx: %s: %s\n", path, strerror(errno));
+		free(buf);
 		flock(fd, LOCK_UN);
 		(void)close(fd);
 		return 1;
 	}
 	if (parse_mbox(buf, len, path, &msgs, &n) < 0) {
+		free(msgs);
 		free(buf);
 		flock(fd, LOCK_UN);
 		(void)close(fd);

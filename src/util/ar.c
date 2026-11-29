@@ -433,9 +433,9 @@ static int read_all_headers(const char *path,
 			if (n == cap) {
 				size_t newcap;
 				struct rewrite_member *na;
-				if (!__util_array_capacity(cap, n, 1, 16, sizeof *arr, &newcap)) { (void)fclose(ar); free(arr); return -4; }
+				if (!__util_array_capacity(cap, n, 1, 16, sizeof *arr, &newcap)) { (void)fclose(ar); free(arr); *out = NULL; *nout = 0; return -4; }
 				na = __util_reallocarray(arr, newcap, sizeof *arr);
-				if (!na) { (void)fclose(ar); free(arr); return -4; }
+				if (!na) { (void)fclose(ar); free(arr); *out = NULL; *nout = 0; return -4; }
 				arr = na; cap = newcap;
 			}
 			arr[n++] = rm;
@@ -527,6 +527,7 @@ static int do_delete(const char *archive, char **files, int nfiles, int verbose)
 	rc = read_all_headers(archive, &arr, &n);
 	if (rc < 0) {
 		__util_diagf("ar: %s: %s\n", archive, rc == -1 ? strerror(errno) : "not a valid archive");
+		free(arr);
 		return 1;
 	}
 	src = fopen(archive, "rb");
@@ -598,6 +599,7 @@ static int do_append_or_replace(const char *archive, char **files, int nfiles,
 			__util_diagf("ar: creating %s\n", archive);
 	} else if (rc < 0) {
 		__util_diagf("ar: %s: not a valid archive\n", archive);
+		free(arr);
 		return 1;
 	}
 

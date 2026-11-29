@@ -134,7 +134,7 @@ static struct field *split_fields(const char *line, size_t len, int have_delim, 
 	return out;
 }
 
-static void free_jlines(struct jline *l, size_t n)
+static void free_jlines(struct jline *l consume(heap_allocated), size_t n)
 {
 	size_t i;
 	for (i = 0; i < n; i++) {

@@ -38,6 +38,7 @@ static int parse_delim_list(const char *spec, char **out withtok(heap_allocated)
 	size_t n = 0;
 	const char *p = spec;
 
+	*out = NULL;
 	if (!*spec) return -1;
 	buf = malloc(strlen(spec));
 	if (!buf) return -1;
@@ -161,9 +162,9 @@ int __util_paste_main(
 				spec = argv[++i];
 			}
 			free(delims);
-			delims = NULL; /* parse_delim_list() only writes *out on success */
 			if (parse_delim_list(spec, &delims, &ndelim) < 0) {
 				fprintf(stderr, "paste: %s: invalid delimiter list\n", spec);
+				free(delims);
 				return 2;
 			}
 			continue;
