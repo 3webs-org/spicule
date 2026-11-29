@@ -90,3 +90,16 @@ void compact_with_clearing(struct owned_text *v, size_t n, int (*same)(size_t, s
 	for (i = 0; i < keep; i++)
 		free(v[i].text);
 }
+
+/* The same shape once the path has proved the two names differ. */
+void move_through_one_name_release_through_another_distinct(
+	struct owned_text *a, struct owned_text *b)
+{
+	struct owned_text kept;
+	if (a == b)
+		return;
+	kept = a[0];
+	a[0].text = 0;
+	free(b[0].text);
+	free(kept.text);
+}

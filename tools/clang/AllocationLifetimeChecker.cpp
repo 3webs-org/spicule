@@ -59,6 +59,9 @@ REGISTER_SET_WITH_PROGRAMSTATE(ReleasedValue, SymbolRef)
  * as FieldRegions, cleared by any store into the field or an enclosing
  * region. */
 REGISTER_SET_WITH_PROGRAMSTATE(MovedOwner, const MemRegion *)
+/* Locals whose address has left the analysis's sight (passed to a call,
+ * stored into memory): a pointer value of unknown origin may name them. */
+REGISTER_SET_WITH_PROGRAMSTATE(EscapedLocal, const MemRegion *)
 /* elements_withtok(family, extent)'s caller-side obligation: a call whose
  * callee parameter carries this annotation hands the caller an array whose
  * [0, extent) elements are each an independent dynamic-storage allocation,
@@ -585,7 +588,29 @@ class AllocationLifetimeChecker
                        ProgramStateRef State, SValBuilder &Builder) {
     if (A == B)
       return true;
-    if (!A || !B || A->getKind() != B->getKind())
+    if (!A || !B)
+      return false;
+    /* Storage reached through two different pointer values (two
+     * parameters, a parameter and a loaded pointer, ...) is the same
+     * storage whenever the path allows the pointers to be equal. */
+    const auto *SymbolicA = dyn_cast<SymbolicRegion>(A);
+    const auto *SymbolicB = dyn_cast<SymbolicRegion>(B);
+    if (SymbolicA && SymbolicB) {
+      DefinedOrUnknownSVal Same = Builder.evalEQ(
+          State, loc::MemRegionVal(SymbolicA), loc::MemRegionVal(SymbolicB));
+      return static_cast<bool>(State->assume(Same, true));
+    }
+    /* A pointer can also name a global or static object, or a local whose
+     * address escaped (EscapedLocal). A local whose address never left the
+     * analysis is reached only through its own region. */
+    auto Reachable = [&](const MemRegion *Region) {
+      if (isa<GlobalsSpaceRegion>(Region->getMemorySpace()))
+        return true;
+      return State->contains<EscapedLocal>(Region->getBaseRegion());
+    };
+    if ((SymbolicA && Reachable(B)) || (SymbolicB && Reachable(A)))
+      return true;
+    if (A->getKind() != B->getKind())
       return false;
     if (const auto *FieldA = dyn_cast<FieldRegion>(A)) {
       const auto *FieldB = cast<FieldRegion>(B);
@@ -916,6 +941,14 @@ public:
   void checkPreCall(const CallEvent &Call, CheckerContext &C) const {
     ProgramStateRef State = C.getState();
     bool Changed = false;
+    for (unsigned Argument = 0; Argument < Call.getNumArgs(); ++Argument)
+      if (const MemRegion *Region = Call.getArgSVal(Argument).getAsRegion())
+        if (isa<StackLocalsSpaceRegion>(
+                Region->getBaseRegion()->getMemorySpace()) &&
+            !State->contains<EscapedLocal>(Region->getBaseRegion())) {
+          State = State->add<EscapedLocal>(Region->getBaseRegion());
+          Changed = true;
+        }
     const FunctionDecl *Function = functionOf(Call);
     for (unsigned Argument = 0; Argument < Call.getNumArgs(); ++Argument) {
       if (!Function || Argument >= Function->getNumParams())
@@ -1252,12 +1285,17 @@ public:
 
   /* A store into a moved-out owner (or anything enclosing it) clears it:
    * the code has replaced what the earlier copy moved away. */
-  void checkBind(SVal Location, SVal, const Stmt *, CheckerContext &C) const {
+  void checkBind(SVal Location, SVal Value, const Stmt *,
+                 CheckerContext &C) const {
     const MemRegion *Target = Location.getAsRegion();
     if (!Target)
       return;
     ProgramStateRef State = C.getState();
     ProgramStateRef Cleared = State;
+    if (const MemRegion *Stored = Value.getAsRegion())
+      if (isa<StackLocalsSpaceRegion>(Stored->getBaseRegion()->getMemorySpace()) &&
+          !isa<StackLocalsSpaceRegion>(Target->getBaseRegion()->getMemorySpace()))
+        Cleared = Cleared->add<EscapedLocal>(Stored->getBaseRegion());
     for (const MemRegion *Owner : State->get<MovedOwner>())
       if (isWithin(Owner, Target))
         Cleared = Cleared->remove<MovedOwner>(Owner);

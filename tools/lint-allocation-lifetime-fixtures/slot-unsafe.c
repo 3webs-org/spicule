@@ -84,3 +84,34 @@ void compact_without_clearing(struct owned_text *v, size_t n, int (*same)(size_t
 	for (i = 0; i < n; i++)
 		free(v[i].text); /* allocation-lifetime-expect: read of a moved-out owner */
 }
+
+/* Two pointer parameters may name the same array: a move out through one
+ * and a release through the other is the same double release when they
+ * do. Nothing on this path proves a != b. */
+void move_through_one_name_release_through_another(struct owned_text *a,
+                                                   struct owned_text *b)
+{
+	struct owned_text kept;
+	kept = a[0];
+	free(b[0].text); /* allocation-lifetime-expect: read of a possibly moved-out owner through another pointer */
+	free(kept.text);
+}
+
+void stash_slots(struct owned_text *slots);
+struct owned_text *fetch_slots(void);
+
+/* A local whose address escaped can come back as a pointer of unknown
+ * origin: a move out of the local and a release through that pointer may
+ * be the same double release. */
+void move_out_of_escaped_local(void)
+{
+	struct owned_text slots[1];
+	struct owned_text kept;
+	struct owned_text *again;
+	slots[0].text = malloc(8);
+	stash_slots(slots);
+	again = fetch_slots();
+	kept = slots[0];
+	free(again[0].text); /* allocation-lifetime-expect: read of a possibly moved-out owner through an escaped address */
+	free(kept.text);
+} /* allocation-lifetime-expect: the unannotated stash_slots() does not take the allocation, and after it the slot may hold anything, so the malloc is never proven released */
