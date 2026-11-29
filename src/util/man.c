@@ -993,9 +993,9 @@ static size_t man_skip_delim_arg(const char *s, size_t n, size_t i)
 enum man_reg_kind { MAN_REG_STRING, MAN_REG_NUMBER };
 
 struct man_reg {
-	char *name withtok(heap_allocated);             /* malloc'd */
+	char *name withtok(heap_allocated) withtok(null_terminated); /* malloc'd */
 	enum man_reg_kind kind;
-	char *str withtok(heap_allocated);               /* MAN_REG_STRING: malloc'd value */
+	char *str withtok(heap_allocated) withtok(null_terminated); /* MAN_REG_STRING: malloc'd value */
 	long num;                /* MAN_REG_NUMBER: current value */
 	long incr;                /* MAN_REG_NUMBER: \n+xx/\n-xx step, from .nr's optional third argument */
 };
@@ -1010,7 +1010,7 @@ static void man_regtab_free(struct man_regtab *t consume(heap_allocated))
 	t->v = 0; t->n = t->cap = 0;
 }
 
-static struct man_reg *man_reg_find(struct man_regtab *t, const char *name)
+static struct man_reg *man_reg_find(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	size_t i;
 	for (i = 0; i < t->n; i++)
@@ -1020,7 +1020,7 @@ static struct man_reg *man_reg_find(struct man_regtab *t, const char *name)
 
 /* Finds `name`'s existing slot, or grows the table and creates a
  * fresh (zeroed) one. Returns NULL only on allocation failure. */
-static struct man_reg *man_reg_get_or_create(struct man_regtab *t, const char *name)
+static struct man_reg *man_reg_get_or_create(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	struct man_reg *r = man_reg_find(t, name);
 	char *dup;
@@ -1043,7 +1043,7 @@ static struct man_reg *man_reg_get_or_create(struct man_regtab *t, const char *n
 	return r;
 }
 
-static int man_reg_set_string(struct man_regtab *t, const char *name, const char *value)
+static int man_reg_set_string(struct man_regtab *t, const char *name withtok(null_terminated), const char *value withtok(null_terminated))
 {
 	struct man_reg *r = man_reg_get_or_create(t, name);
 	char *dup;
@@ -1059,7 +1059,7 @@ static int man_reg_set_string(struct man_regtab *t, const char *name, const char
 /* set_incr false leaves an existing register's auto-increment step
  * untouched (real troff's own .nr: the increment argument is
  * optional, and omitting it does not reset a previously-set step). */
-static int man_reg_set_number(struct man_regtab *t, const char *name, long value, long incr, int set_incr)
+static int man_reg_set_number(struct man_regtab *t, const char *name withtok(null_terminated), long value, long incr, int set_incr)
 {
 	struct man_reg *r = man_reg_get_or_create(t, name);
 	if (!r) return 0;
@@ -1073,7 +1073,7 @@ static int man_reg_set_number(struct man_regtab *t, const char *name, long value
 /* Removes the register named `name`, if any (silent no-op if not
  * found) -- used by man_do_rn() so renaming onto an existing name
  * overwrites it, matching real troff's own .rn behaviour. */
-static void man_reg_remove(struct man_regtab *t, const char *name)
+static void man_reg_remove(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	size_t i, j;
 	for (i = 0; i < t->n; i++) {
@@ -1090,7 +1090,7 @@ static void man_reg_remove(struct man_regtab *t, const char *name)
  * see this file's own header comment for exactly which ones and why
  * each value was chosen. Returns 1 and sets *out if `name` is one of
  * them, 0 otherwise (falls through to the user-defined table). */
-static int man_builtin_number(const char *name, long *out)
+static int man_builtin_number(const char *name withtok(null_terminated), long *out)
 {
 	if (!strcmp(name, ".g")) { *out = 1; return 1; }
 	if (!strcmp(name, ".s")) { *out = 10; return 1; }
@@ -1107,7 +1107,7 @@ static int man_builtin_number(const char *name, long *out)
 	return 0;
 }
 
-static long man_lookup_number(struct man_regtab *t, const char *name)
+static long man_lookup_number(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	long v;
 	struct man_reg *r;
@@ -1117,7 +1117,7 @@ static long man_lookup_number(struct man_regtab *t, const char *name)
 	return r->num;
 }
 
-static const char *man_lookup_string(struct man_regtab *t, const char *name)
+static const char *man_lookup_string(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	struct man_reg *r = man_reg_find(t, name);
 	if (!r || r->kind != MAN_REG_STRING) return 0; /* undefined, or defined as the other kind: empty, same as real troff's undefined-register default */
@@ -1159,31 +1159,71 @@ static size_t man_read_reg_name(const char *s, size_t n, size_t i, char *name, s
  * so a page can never shadow a built-in by defining a same-named
  * macro. */
 
-struct man_macro {
-	char *name withtok(heap_allocated);   /* malloc'd */
-	char **lines withtok(heap_allocated); /* malloc'd array of malloc'd raw body lines */
+/* A growable list of raw source lines: a macro's body, and the lines a
+ * conditional block, table or equation collects before it is replayed. */
+struct man_lines {
+	char **v withtok(heap_allocated) elements_withtok(null_terminated, n) /* malloc'd array of malloc'd raw lines */
+		withtok(readable_elements(n)) withtok(writable_elements(cap));
 	size_t n, cap;
 };
 
-struct man_mactab { struct man_macro *v withtok(heap_allocated); size_t n, cap; };
-
-static void man_macro_free_lines(struct man_macro *m)
+static void man_lines_free(struct man_lines *l consume(heap_allocated))
 {
 	size_t i;
-	for (i = 0; i < m->n; i++) free(m->lines[i]);
-	free(m->lines);
-	m->lines = 0; m->n = m->cap = 0;
+	for (i = 0; i < l->n; i++) free(l->v[i]);
+	free(l->v);
+	l->v = 0; l->n = l->cap = 0;
 }
+
+static int man_lines_add(struct man_lines *l, const char *line withtok(null_terminated))
+{
+	char *dup;
+	if (l->n + 1 > l->cap) {
+		size_t newcap;
+		char **g;
+		if (!__util_array_capacity(l->cap, l->n, 1, 16, sizeof *l->v, &newcap)) return 0;
+		g = __util_reallocarray(l->v, newcap, sizeof *l->v);
+		if (!g) return 0;
+		l->v = g; l->cap = newcap;
+	}
+	dup = strdup(line);
+	if (!dup) return 0;
+	l->v[l->n++] = dup;
+	return 1;
+}
+
+/* An independent copy of src, appended to dst. */
+static int man_lines_copy(struct man_lines *dst, const struct man_lines *src)
+{
+	size_t i;
+	for (i = 0; i < src->n; i++)
+		if (!man_lines_add(dst, src->v[i])) return 0;
+	return 1;
+}
+
+struct man_macro {
+	char *name withtok(heap_allocated) withtok(null_terminated); /* malloc'd */
+	struct man_lines body;
+};
+
+static void man_macro_free(struct man_macro *m consume(heap_allocated))
+{
+	free(m->name);
+	m->name = 0;
+	man_lines_free(&m->body);
+}
+
+struct man_mactab { struct man_macro *v withtok(heap_allocated); size_t n, cap; };
 
 static void man_mactab_free(struct man_mactab *t consume(heap_allocated))
 {
 	size_t i;
-	for (i = 0; i < t->n; i++) { free(t->v[i].name); man_macro_free_lines(&t->v[i]); }
+	for (i = 0; i < t->n; i++) man_macro_free(&t->v[i]);
 	free(t->v);
 	t->v = 0; t->n = t->cap = 0;
 }
 
-static struct man_macro *man_mac_find(struct man_mactab *t, const char *name)
+static struct man_macro *man_mac_find(struct man_mactab *t, const char *name withtok(null_terminated))
 {
 	size_t i;
 	for (i = 0; i < t->n; i++)
@@ -1193,7 +1233,7 @@ static struct man_macro *man_mac_find(struct man_mactab *t, const char *name)
 
 /* Finds `name`'s existing macro slot, or grows the table and creates a
  * fresh (empty-bodied) one. Returns NULL only on allocation failure. */
-static struct man_macro *man_mac_get_or_create(struct man_mactab *t, const char *name)
+static struct man_macro *man_mac_get_or_create(struct man_mactab *t, const char *name withtok(null_terminated))
 {
 	struct man_macro *m = man_mac_find(t, name);
 	char *dup;
@@ -1216,34 +1256,17 @@ static struct man_macro *man_mac_get_or_create(struct man_mactab *t, const char 
 	return m;
 }
 
-static int man_macro_add_line(struct man_macro *m, const char *line)
-{
-	char *dup;
-	if (m->n + 1 > m->cap) {
-		size_t newcap;
-		char **g;
-		if (!__util_array_capacity(m->cap, m->n, 1, 16, sizeof *m->lines, &newcap)) return 0;
-		g = __util_reallocarray(m->lines, newcap, sizeof *m->lines);
-		if (!g) return 0;
-		m->lines = g; m->cap = newcap;
-	}
-	dup = strdup(line);
-	if (!dup) return 0;
-	m->lines[m->n++] = dup;
-	return 1;
-}
-
 /* Removes the macro named `name`, if any (silent no-op if not found) --
  * used by man_do_rm() and man_do_rn()'s own macro-rename overwrite,
  * same shape as man_reg_remove() above. */
-static void man_mac_remove(struct man_mactab *t, const char *name)
+static void man_mac_remove(struct man_mactab *t, const char *name withtok(null_terminated))
 {
 	size_t i, j;
 	for (i = 0; i < t->n; i++) {
 		if (strcmp(t->v[i].name, name) != 0) continue;
-		free(t->v[i].name);
-		man_macro_free_lines(&t->v[i]);
+		man_macro_free(&t->v[i]);
 		for (j = i; j + 1 < t->n; j++) t->v[j] = t->v[j + 1];
+		memset(&t->v[t->n - 1], 0, sizeof t->v[t->n - 1]);
 		t->n--;
 		return;
 	}
@@ -1730,7 +1753,11 @@ static int man_line_is_block_close(const char *line)
 
 /* ==== macro-argument tokenizer: whitespace-separated, "quoted strings" == */
 
-struct man_argv { char **v withtok(heap_allocated); size_t n, cap; };
+struct man_argv {
+	char **v withtok(heap_allocated) elements_withtok(null_terminated, n)
+		withtok(readable_elements(n)) withtok(writable_elements(cap));
+	size_t n, cap;
+};
 
 static void man_argv_free(struct man_argv *a consume(heap_allocated))
 {
@@ -1751,14 +1778,8 @@ static int man_argv_push(struct man_argv *a, const char *tok, size_t len)
 		if (!g) return 0;
 		a->v = g; a->cap = newcap;
 	}
-	{
-		size_t bytes;
-		if (!__util_size_add(len, 1, &bytes)) return 0;
-		dup = malloc(bytes);
-	}
+	dup = strndup(tok, len);
 	if (!dup) return 0;
-	for (size_t i = 0; i < len; i++) dup[i] = tok[i];
-	dup[len] = 0;
 	a->v[a->n++] = dup;
 	return 1;
 }
@@ -1855,13 +1876,13 @@ struct man_ctx {
 	int cond_active;          /* collecting a .if/.ie \{ ... \} block body right now */
 	int cond_depth;            /* nested \{ \} opens seen while collecting, below our own -- see "CONDITIONALS" */
 	int cond_result;           /* the block's already-evaluated condition, applied once collection finishes */
-	struct man_macro cond_body; /* raw lines collected for that block (struct man_macro reused as a plain growable line list -- .name is never set) */
+	struct man_lines cond_body; /* raw lines collected for that block */
 	int last_ie_result;        /* most recent .ie's outcome, for a following .el -- see "CONDITIONALS" */
 	int have_last_ie;          /* 0 until the first .ie runs, and after each .el consumes it */
 	int tbl_active;             /* collecting a .TS/.TE table body right now -- see "TABLES" */
-	struct man_macro tbl_body;  /* raw lines collected for that table (struct man_macro reused as a plain growable line list, same as cond_body above) */
+	struct man_lines tbl_body;  /* raw lines collected for that table */
 	int eqn_active;             /* collecting a .EQ/.EN equation body right now -- see "EQN" */
-	struct man_macro eqn_body;  /* raw lines collected for that equation (struct man_macro reused as a plain growable line list, same as tbl_body above) */
+	struct man_lines eqn_body;  /* raw lines collected for that equation */
 };
 
 static int man_ctx_init(struct man_ctx *c, int width)
@@ -1882,9 +1903,9 @@ static void man_ctx_free(struct man_ctx *c)
 	man_regtab_free(&c->regs);
 	man_mactab_free(&c->macros);
 	free(c->def_end);
-	man_macro_free_lines(&c->cond_body);
-	man_macro_free_lines(&c->tbl_body);
-	man_macro_free_lines(&c->eqn_body);
+	man_lines_free(&c->cond_body);
+	man_lines_free(&c->tbl_body);
+	man_lines_free(&c->eqn_body);
 }
 
 /* ==== HYPHENATION: a small, hand-curated Knuth-Liang pattern table =====
@@ -2326,7 +2347,7 @@ static int man_flush_as_tag(struct man_ctx *c, int width)
  * (single-font, space-joined-with-args) shape. A trailing \c in `text`
  * (real troff's own "no break here" escape) suppresses that join-space
  * for whatever gets appended next instead, via c->suppress_join. */
-static int man_acc_add_font(struct man_ctx *c, const char *text, int font)
+static int man_acc_add_font(struct man_ctx *c, const char *text withtok(null_terminated), int font)
 {
 	int had_c = 0;
 	if (c->acc.len > 0 && !c->suppress_join) { if (!mbuf_appendc(&c->acc, ' ')) return 0; }
@@ -2383,7 +2404,7 @@ static void man_th(struct man_ctx *c, struct man_argv *a,
 		if (!decode_text(&c->regs, slots[i], a->v[i], strlen(a->v[i]), 0)) return;
 }
 
-static int man_center3(struct man_buf *doc, int width, const char *l, const char *ctr, const char *r)
+static int man_center3(struct man_buf *doc, int width, const char *l withtok(null_terminated), const char *ctr withtok(null_terminated), const char *r withtok(null_terminated))
 {
 	int ll = (int)strlen(l), cl = (int)strlen(ctr), rl = (int)strlen(r);
 	int pad1, pad2;
@@ -2404,12 +2425,15 @@ static int man_center3(struct man_buf *doc, int width, const char *l, const char
 
 /* Splits one physical input line into a (possibly empty) macro name
  * and the raw remainder, for lines whose first byte is '.'. */
-static void man_split_request(const char *line, char *name, size_t namesz, const char **rest)
+static void man_split_request(const char *line withtok(null_terminated),
+                              char *name grant(null_terminated), size_t namesz,
+                              const char **rest)
 {
 	size_t i = 1, k = 0;
 	while (line[i] && line[i] != ' ' && line[i] != '\t' && k + 1 < namesz)
 		name[k++] = line[i++];
 	name[k] = 0;
+	unsafe_assume_string_terminated(name);
 	while (line[i] == ' ' || line[i] == '\t') i++;
 	*rest = line + i;
 }
@@ -2570,17 +2594,25 @@ static int man_do_rm(struct man_ctx *c, struct man_argv *a)
 static int man_do_als(struct man_ctx *c, struct man_argv *a)
 {
 	struct man_macro *old, *new;
-	size_t i;
+	struct man_lines copy;
+	int ok;
 
-	if (a->n < 2) return 1;
+	if (a->n < 2 || !strcmp(a->v[0], a->v[1])) return 1;
 	old = man_mac_find(&c->macros, a->v[1]);
 	if (!old) return 1;
+	/* Copied before NEW is created: creating it can grow the table and
+	 * move OLD. */
+	memset(&copy, 0, sizeof copy);
+	if (!man_lines_copy(&copy, &old->body)) { man_lines_free(&copy); return 0; }
 	new = man_mac_get_or_create(&c->macros, a->v[0]);
-	if (!new) return 0;
-	man_macro_free_lines(new);
-	for (i = 0; i < old->n; i++)
-		if (!man_macro_add_line(new, old->lines[i])) return 0;
-	return 1;
+	ok = new != 0;
+	if (ok) {
+		man_lines_free(&new->body);
+		new->body = copy;
+		memset(&copy, 0, sizeof copy);
+	}
+	man_lines_free(&copy);
+	return ok;
 }
 
 /* Argument-substitution escapes real troff recognises inside a macro
@@ -2589,7 +2621,7 @@ static int man_do_als(struct man_ctx *c, struct man_argv *a)
  * that line is tokenized/decoded like any other source line -- \$1
  * substitutes with `args`' raw (undecoded) text, decoded normally once
  * the whole substituted line is processed downstream. */
-static int man_macro_subst_args(const char *body, const char *macroname,
+static int man_macro_subst_args(const char *body withtok(null_terminated), const char *macroname,
     struct man_argv *args, struct man_buf *out)
 {
 	size_t n = strlen(body);
@@ -2630,7 +2662,7 @@ static int man_macro_subst_args(const char *body, const char *macroname,
  * default-vs-custom end-marker syntax. `.de`/`.am` replace/append to a
  * macro named by argv[0]; `.ig` has no macro-name argument at all
  * (argv[0], if present, is instead the custom end-marker). */
-static int man_begin_macro_def(struct man_ctx *c, const char *directive, struct man_argv *a)
+static int man_begin_macro_def(struct man_ctx *c, const char *directive withtok(null_terminated), struct man_argv *a)
 {
 	int append = !strcmp(directive, "am") || !strcmp(directive, "am1");
 	int discard = !strcmp(directive, "ig");
@@ -2645,7 +2677,7 @@ static int man_begin_macro_def(struct man_ctx *c, const char *directive, struct 
 		if (a->n < 1) return 1; /* .de/.am with no name: real troff errors; honest no-op here */
 		c->def_target = man_mac_get_or_create(&c->macros, a->v[0]);
 		if (!c->def_target) return 0;
-		if (!append) man_macro_free_lines(c->def_target);
+		if (!append) man_lines_free(&c->def_target->body);
 		if (a->n > 1) { c->def_end = strdup(a->v[1]); if (!c->def_end) return 0; }
 	}
 
@@ -2915,7 +2947,7 @@ static int man_tbl_emit_cell(struct man_buf *doc, const struct man_tbl_cell *cel
  * the same "silently skipped, rest of the page still renders"
  * precedent "UNKNOWN-MACRO DEGRADATION" documents elsewhere in this
  * file -- rather than a hard failure. */
-static int man_render_table(struct man_ctx *c, struct man_macro *body)
+static int man_render_table(struct man_ctx *c, const struct man_lines *body)
 {
 	size_t li = 0, i;
 	int have_box = 0, have_allbox = 0, have_center = 0;
@@ -2932,21 +2964,21 @@ static int man_render_table(struct man_ctx *c, struct man_macro *body)
 
 	while (li < body->n) {
 		size_t start, len;
-		man_tbl_trim_span(body->lines[li], &start, &len);
+		man_tbl_trim_span(body->v[li], &start, &len);
 		if (len > 0) break;
 		li++;
 	}
 
 	if (li < body->n) {
 		size_t start, len;
-		man_tbl_trim_span(body->lines[li], &start, &len);
-		if (len > 0 && body->lines[li][start + len - 1] == ';') {
+		man_tbl_trim_span(body->v[li], &start, &len);
+		if (len > 0 && body->v[li][start + len - 1] == ';') {
 			struct man_argv opts;
 			char optline[512];
 			size_t copylen = len - 1;
 			size_t k;
 			if (copylen >= sizeof optline) copylen = sizeof optline - 1;
-			for (k = 0; k < copylen; k++) optline[k] = body->lines[li][start + k];
+			for (k = 0; k < copylen; k++) optline[k] = body->v[li][start + k];
 			optline[copylen] = 0;
 			if (!man_tbl_split(optline, &opts)) { man_argv_free(&opts); return 0; }
 			for (i = 0; i < opts.n; i++) {
@@ -2971,22 +3003,22 @@ static int man_render_table(struct man_ctx *c, struct man_macro *body)
 		char tmp[512];
 		size_t clen;
 
-		man_tbl_trim_span(body->lines[li], &start, &len);
+		man_tbl_trim_span(body->v[li], &start, &len);
 		if (len == 0) { li++; continue; }
 
 		llen = len;
-		if (body->lines[li][start + llen - 1] == '.') {
+		if (body->v[li][start + llen - 1] == '.') {
 			done_here = 1;
 			llen--;
-			while (llen > 0 && (body->lines[li][start + llen - 1] == ' ' ||
-			    body->lines[li][start + llen - 1] == '\t')) llen--;
+			while (llen > 0 && (body->v[li][start + llen - 1] == ' ' ||
+			    body->v[li][start + llen - 1] == '\t')) llen--;
 		}
 
 		clen = llen;
 		if (clen >= sizeof tmp) clen = sizeof tmp - 1;
 		{
 			size_t k;
-			for (k = 0; k < clen; k++) tmp[k] = body->lines[li][start + k];
+			for (k = 0; k < clen; k++) tmp[k] = body->v[li][start + k];
 		}
 		tmp[clen] = 0;
 		if (!man_tbl_split(tmp, &toks)) { man_argv_free(&toks); man_tbl_fmt_free(&fmt); return 0; }
@@ -3022,14 +3054,14 @@ static int man_render_table(struct man_ctx *c, struct man_macro *body)
 		for (; li < body->n; li++) {
 			size_t start, len;
 			if (!ok) break;
-			man_tbl_trim_span(body->lines[li], &start, &len);
-			if (len == 1 && body->lines[li][start] == '_') {
+			man_tbl_trim_span(body->v[li], &start, &len);
+			if (len == 1 && body->v[li][start] == '_') {
 				struct man_tbl_row *rw = man_tbl_rows_new(&rows);
 				if (!rw) { ok = 0; break; }
 				rw->full_rule = 1;
 				continue;
 			}
-			if (len == 1 && body->lines[li][start] == '=') {
+			if (len == 1 && body->v[li][start] == '=') {
 				struct man_tbl_row *rw = man_tbl_rows_new(&rows);
 				if (!rw) { ok = 0; break; }
 				rw->full_rule = 2;
@@ -3040,7 +3072,7 @@ static int man_render_table(struct man_ctx *c, struct man_macro *body)
 			{
 				struct man_tbl_fmtrow *frow = &fmt.v[data_idx < fmt.n ? data_idx : fmt.n - 1];
 				struct man_tbl_row *rw = man_tbl_rows_new(&rows);
-				const char *raw = body->lines[li];
+				const char *raw = body->v[li];
 				size_t rn = strlen(raw), p = 0;
 
 				if (!rw) { ok = 0; break; }
@@ -3196,7 +3228,7 @@ static const struct { const char *name; const char *rep; } man_eqn_greek[] = {
 	{ "PSI", "\xCE\xA8" }, { "OMEGA", "\xCE\xA9" },
 };
 
-static const char *man_eqn_lookup_greek(const char *name)
+static const char *man_eqn_lookup_greek(const char *name withtok(null_terminated))
 {
 	size_t i;
 	for (i = 0; i < sizeof man_eqn_greek / sizeof *man_eqn_greek; i++)
@@ -3210,7 +3242,7 @@ static const char *man_eqn_lookup_greek(const char *name)
  * (`sub`/`sup`/`over`/`sqrt`) and Greek-letter-name recognition --
  * matching real eqn, where only a BARE word is ever looked up as a
  * keyword or a named letter. */
-struct man_eqn_tok { char *text withtok(heap_allocated); int quoted; };
+struct man_eqn_tok { char *text withtok(heap_allocated) withtok(null_terminated); int quoted; };
 struct man_eqn_toks { struct man_eqn_tok *v withtok(heap_allocated); size_t n, cap; };
 
 static void man_eqn_toks_free(struct man_eqn_toks *t consume(heap_allocated))
@@ -3246,7 +3278,7 @@ static int man_eqn_toks_push(struct man_eqn_toks *t, const char *s, size_t n, in
 	return 1;
 }
 
-static int man_eqn_tokenize(const char *s, struct man_eqn_toks *out out_only)
+static int man_eqn_tokenize(const char *s withtok(null_terminated), struct man_eqn_toks *out out_only)
 {
 	size_t i = 0, n = strlen(s);
 	memset(out, 0, sizeof *out);
@@ -3282,11 +3314,11 @@ static int man_eqn_tokenize(const char *s, struct man_eqn_toks *out out_only)
  * sub/sup/over operand needs an extra disambiguating delimiter around
  * it, instead of always adding one (`x sub i` should read "x_i", not
  * the noisier "x_{i}"). */
-struct man_eqn_val { char *text withtok(heap_allocated); int compound; };
+struct man_eqn_val { char *text withtok(heap_allocated) withtok(null_terminated); int compound; };
 
 static void man_eqn_val_free(struct man_eqn_val *v consume(heap_allocated)) { free(v->text); v->text = 0; }
 
-static int man_eqn_val_set(struct man_eqn_val *v out_only, const char *text, int compound)
+static int man_eqn_val_set(struct man_eqn_val *v out_only, const char *text withtok(null_terminated), int compound)
 {
 	v->text = strdup(text);
 	v->compound = compound;
@@ -3328,7 +3360,7 @@ static const struct man_eqn_tok *man_eqn_advance(struct man_eqn_parser *p)
 	return p->pos < p->toks->n ? &p->toks->v[p->pos++] : 0;
 }
 
-static int man_eqn_is_kw(const struct man_eqn_tok *t, const char *kw)
+static int man_eqn_is_kw(const struct man_eqn_tok *t, const char *kw withtok(null_terminated))
 {
 	return t && !t->quoted && !strcmp(t->text, kw);
 }
@@ -3603,7 +3635,7 @@ static int man_eqn_render_line(const char *s, char **out withtok(heap_allocated)
  * NOT implemented) is recognised and consumed rather than parsed as
  * math -- otherwise its keyword and argument would render as
  * meaningless literal text, worse than a clean skip. */
-static int man_render_eqn(struct man_ctx *c, struct man_macro *body)
+static int man_render_eqn(struct man_ctx *c, const struct man_lines *body)
 {
 	size_t li;
 	int ok = 1, started = 0;
@@ -3613,7 +3645,7 @@ static int man_render_eqn(struct man_ctx *c, struct man_macro *body)
 		char *rendered;
 
 		if (!ok) break;
-		man_tbl_trim_span(body->lines[li], &start, &len); /* generic trim helper, not table-specific despite the name */
+		man_tbl_trim_span(body->v[li], &start, &len); /* generic trim helper, not table-specific despite the name */
 		if (len == 0) continue;
 
 		{
@@ -3627,7 +3659,7 @@ static int man_render_eqn(struct man_ctx *c, struct man_macro *body)
 				decoded_src = malloc(bytes);
 			}
 			if (!decoded_src) { ok = 0; break; }
-			memcpy(decoded_src, body->lines[li] + start, len);
+			memcpy(decoded_src, body->v[li] + start, len);
 			decoded_src[len] = 0;
 
 			is_directive =
@@ -3672,13 +3704,14 @@ static int man_render_eqn(struct man_ctx *c, struct man_macro *body)
  * line-processing function top-level source lines go through -- see
  * this file's own header comment ("MACROS") -- so man_invoke_macro()
  * below needs to call it before its own later definition. */
-static int man_process_line(struct man_ctx *c, struct man_render *r, char *line);
+static int man_process_line(struct man_ctx *c, struct man_render *r, char *line withtok(null_terminated));
 
 static int man_invoke_macro(struct man_ctx *c, struct man_render *r,
     struct man_macro *m, const char *macroname, struct man_argv *args)
 {
 	size_t i;
 	int ok = 1;
+	struct man_lines body;
 
 	if (c->macro_depth >= MAN_MAX_MACRO_DEPTH) {
 		__util_diagf("man: macro '%s' nested too deeply (>%d), aborting expansion\n",
@@ -3686,13 +3719,17 @@ static int man_invoke_macro(struct man_ctx *c, struct man_render *r,
 		return 1; /* loud diagnostic, not a hard failure -- MAN_MAX_RS_DEPTH's own precedent */
 	}
 
+	/* Replays a copy: a line of the body can define, rename or remove
+	 * macros, which can move or free m. */
+	memset(&body, 0, sizeof body);
+	if (!man_lines_copy(&body, &m->body)) { man_lines_free(&body); return 0; }
 	c->macro_depth++;
-	for (i = 0; i < m->n; i++) {
+	for (i = 0; i < body.n; i++) {
 		struct man_buf expanded;
 		char *lc;
 		if (!ok) break;
 		memset(&expanded, 0, sizeof expanded);
-		ok = man_macro_subst_args(m->lines[i], macroname, args, &expanded);
+		ok = man_macro_subst_args(body.v[i], macroname, args, &expanded);
 		if (ok) {
 			lc = strdup(expanded.data ? expanded.data : "");
 			if (!lc) { ok = 0; }
@@ -3704,10 +3741,11 @@ static int man_invoke_macro(struct man_ctx *c, struct man_render *r,
 		mbuf_free(&expanded);
 	}
 	c->macro_depth--;
+	man_lines_free(&body);
 	return ok;
 }
 
-static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
+static int man_process_line(struct man_ctx *c, struct man_render *r, char *line withtok(null_terminated))
 {
 	man_strip_comment(line);
 
@@ -3732,7 +3770,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			c->def_target = 0;
 			return 1;
 		}
-		if (!c->def_discard && c->def_target && !man_macro_add_line(c->def_target, line)) return 0;
+		if (!c->def_discard && c->def_target && !man_lines_add(&c->def_target->body, line)) return 0;
 		return 1;
 	}
 
@@ -3747,9 +3785,9 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			 * this shape) re-enters this same dispatch during replay
 			 * and reuses c->cond_body for ITS OWN collection -- iterating
 			 * the shared field directly here would have that nested
-			 * collection's man_macro_free_lines() clear the array out
+			 * collection's man_lines_free() clear the array out
 			 * from under this loop mid-replay, truncating it. */
-			struct man_macro body = c->cond_body;
+			struct man_lines body = c->cond_body;
 			int result = c->cond_result;
 			int ok = 1;
 			memset(&c->cond_body, 0, sizeof c->cond_body);
@@ -3759,18 +3797,18 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 				for (i = 0; i < body.n; i++) {
 					char *lc;
 					if (!ok) break;
-					lc = strdup(body.lines[i]);
+					lc = strdup(body.v[i]);
 					if (!lc) { ok = 0; break; }
 					ok = man_process_line(c, r, lc);
 					free(lc);
 				}
 			}
-			man_macro_free_lines(&body);
+			man_lines_free(&body);
 			return ok;
 		}
 		if (closes) c->cond_depth--;
 		else if (opens) c->cond_depth++;
-		if (!man_macro_add_line(&c->cond_body, line)) return 0;
+		if (!man_lines_add(&c->cond_body, line)) return 0;
 		return 1;
 	}
 
@@ -3790,15 +3828,15 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			terminated = !strcmp(ename, "TE");
 		}
 		if (terminated) {
-			struct man_macro tbody = c->tbl_body;
+			struct man_lines tbody = c->tbl_body;
 			int ok;
 			memset(&c->tbl_body, 0, sizeof c->tbl_body);
 			c->tbl_active = 0;
 			ok = man_render_table(c, &tbody);
-			man_macro_free_lines(&tbody);
+			man_lines_free(&tbody);
 			return ok;
 		}
-		if (!man_macro_add_line(&c->tbl_body, line)) return 0;
+		if (!man_lines_add(&c->tbl_body, line)) return 0;
 		return 1;
 	}
 
@@ -3817,15 +3855,15 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			terminated = !strcmp(ename, "EN");
 		}
 		if (terminated) {
-			struct man_macro ebody = c->eqn_body;
+			struct man_lines ebody = c->eqn_body;
 			int ok;
 			memset(&c->eqn_body, 0, sizeof c->eqn_body);
 			c->eqn_active = 0;
 			ok = man_render_eqn(c, &ebody);
-			man_macro_free_lines(&ebody);
+			man_lines_free(&ebody);
 			return ok;
 		}
-		if (!man_macro_add_line(&c->eqn_body, line)) return 0;
+		if (!man_lines_add(&c->eqn_body, line)) return 0;
 		return 1;
 	}
 
@@ -3908,7 +3946,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 				c->cond_active = 1;
 				c->cond_depth = 0;
 				c->cond_result = result;
-				man_macro_free_lines(&c->cond_body);
+				man_lines_free(&c->cond_body);
 				return 1;
 			}
 
@@ -3929,7 +3967,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			 * breaks); ignored, same as \n(mo's neighbours -- no real
 			 * pagination exists here for it to act on. */
 			c->tbl_active = 1;
-			man_macro_free_lines(&c->tbl_body);
+			man_lines_free(&c->tbl_body);
 			return 1;
 		}
 
@@ -3943,7 +3981,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			 * argument, no real per-page effect" precedent `.TS`'s own
 			 * `H` argument sets above. */
 			c->eqn_active = 1;
-			man_macro_free_lines(&c->eqn_body);
+			man_lines_free(&c->eqn_body);
 			return 1;
 		}
 
@@ -4336,7 +4374,7 @@ static int man_format(const char *text, size_t len, int width, struct man_buf *o
 
 /* ==== terminal geometry ================================================ */
 
-static int man_env_positive(const char *name, int fallback)
+static int man_env_positive(const char *name withtok(null_terminated), int fallback)
 {
 	const char *v = getenv(name);
 	char *end;
@@ -4589,7 +4627,7 @@ static char *man_find_page(char **manpath, char **sections, const char *name, ch
 /* Reads a whole file into a malloc'd buffer (bounded, see
  * MAN_MAX_PAGE_SIZE). Returns 1/0; out and outlen are both valid on
  * success. */
-static int man_read_file(const char *path, char **out withtok(heap_allocated) out_only, size_t *outlen)
+static int man_read_file(const char *path withtok(null_terminated), char **out withtok(heap_allocated) out_only, size_t *outlen)
 {
 	FILE *f = fopen(path, "rb");
 	struct man_buf b;
@@ -4624,7 +4662,7 @@ static int man_read_file(const char *path, char **out withtok(heap_allocated) ou
 /* True iff `path` itself ends in ".gz" (case-sensitive, matching real
  * gzip(1)'s own default suffix -- the only one this project's own
  * man_find_one() ever appends). */
-static int man_path_has_gz_suffix(const char *path)
+static int man_path_has_gz_suffix(const char *path withtok(null_terminated))
 {
 	size_t n = strlen(path);
 	return n >= 3 && !strcmp(path + n - 3, ".gz");
@@ -4643,7 +4681,7 @@ static int man_path_has_gz_suffix(const char *path)
  * both outcomes into one "diagnose here, caller just checks the
  * return" contract avoids the caller needing to know which kind of
  * failure it was. */
-static int man_read_page(const char *path, char **out withtok(heap_allocated) out_only, size_t *outlen)
+static int man_read_page(const char *path withtok(null_terminated), char **out withtok(heap_allocated) out_only, size_t *outlen)
 {
 	char *raw;
 	size_t rawlen;
