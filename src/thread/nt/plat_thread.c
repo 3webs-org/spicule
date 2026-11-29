@@ -305,7 +305,7 @@ void __plat_thread_tls_fixup(void)
 	 * src/internal/pe.c uses to refuse to compile natively (see that file,
 	 * and src/internal/rpath.c for why the ASan terms are spelled out
 	 * alongside _SPICULE_NATIVE_BUILD instead of either standing in for
-	 * the other). It has to be: that script compiles every src/*.c and
+	 * the other). It has to be: that script compiles every .c file under src/ and
 	 * keeps whichever compiles, so where pe.c refuses,
 	 * spicule_pe_tls_directory() has no definition in the link at all --
 	 * and the script links every kept object into every test binary, so

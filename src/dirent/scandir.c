@@ -101,7 +101,7 @@ fail:
 
 int alphasort(const struct dirent **a, const struct dirent **b)
 {
-	/* *a/*b are always live dirent entries from scandir()'s own list,
+	/* *a and *b are always live dirent entries from scandir()'s own list,
 	 * never NULL; qsort_r never calls a comparator outside that array
 	 * (see include/dirent.h's own comment on this pair). */
 	unsafe_assume_pointer_nonnull(*a);

@@ -456,7 +456,9 @@ static void out_put(struct m4_state *st, struct m4_strbuf *buf, const char *data
 
 /* ==== small parsing helpers =================================================== */
 
-static const char *argn(char **args, int nargs, int i) __attribute__((returns_nonnull))
+static const char *argn(char **args, int nargs, int i)
+	__attribute__((returns_nonnull));
+static const char *argn(char **args, int nargs, int i)
 {
 	return (i < nargs && args[i]) ? args[i] : "";
 }
@@ -786,7 +788,9 @@ static int is_traced(struct m4_state *st, const char *name)
 	return 0;
 }
 
-static void trace_add(struct m4_state *st, const char *name) __attribute__((nonnull(1)))
+static void trace_add(struct m4_state *st, const char *name)
+	__attribute__((nonnull(1)));
+static void trace_add(struct m4_state *st, const char *name)
 {
 	struct m4_trace *t = malloc(sizeof *t);
 	if (!t) { st->had_error = 1; return; }
@@ -795,7 +799,9 @@ static void trace_add(struct m4_state *st, const char *name) __attribute__((nonn
 	t->next = st->traced; st->traced = t;
 }
 
-static void trace_remove_all(struct m4_state *st) __attribute__((nonnull(1)))
+static void trace_remove_all(struct m4_state *st)
+	__attribute__((nonnull(1)));
+static void trace_remove_all(struct m4_state *st)
 {
 	while (st->traced) {
 		struct m4_trace *n = st->traced->next;
@@ -804,7 +810,9 @@ static void trace_remove_all(struct m4_state *st) __attribute__((nonnull(1)))
 	}
 }
 
-static void trace_remove(struct m4_state *st, const char *name) __attribute__((nonnull(1)))
+static void trace_remove(struct m4_state *st, const char *name)
+	__attribute__((nonnull(1)));
+static void trace_remove(struct m4_state *st, const char *name)
 {
 	struct m4_trace **pp = &st->traced;
 	while (*pp) {
@@ -1109,7 +1117,9 @@ static char *bi_translit(const char *s, const char *from, const char *to)
 	return strbuf_finalize(&b);
 }
 
-static void dump_one(struct m4_macro *m) __attribute__((nonnull(1)))
+static void dump_one(struct m4_macro *m)
+	__attribute__((nonnull(1)));
+static void dump_one(struct m4_macro *m)
 {
 	if (!m->top) return;
 	if (m->top->is_builtin) fprintf(stderr, "%s:\t<builtin>\n", m->name);
@@ -1262,7 +1272,9 @@ static char *bi_m4exit(struct m4_state *st, char **args, int nargs)
 }
 
 withtok(heap_allocated)
-static char *bi_m4wrap(struct m4_state *st, char **args, int nargs) __attribute__((nonnull(1)))
+static char *bi_m4wrap(struct m4_state *st, char **args, int nargs)
+	__attribute__((nonnull(1)));
+static char *bi_m4wrap(struct m4_state *st, char **args, int nargs)
 {
 	char *copy = strdup(argn(args, nargs, 0));
 	if (!copy) { st->had_error = 1; return strdup(""); }
