@@ -505,7 +505,7 @@ int man_looks_gzipped(const char *data, size_t len)
 #define GZ_FNAME    0x08
 #define GZ_FCOMMENT 0x10
 
-int man_gunzip(const char *in_, size_t inlen, char **out, size_t *outlen, const char **errmsg)
+int man_gunzip(const char *in_, size_t inlen, char **out withtok(heap_allocated) out_only, size_t *outlen, const char **errmsg)
 {
 	const unsigned char *in = (const unsigned char *)in_;
 	size_t pos;
@@ -514,6 +514,7 @@ int man_gunzip(const char *in_, size_t inlen, char **out, size_t *outlen, const 
 	struct gzbuf ob;
 	uint32_t stored_crc, stored_isize, real_crc;
 
+	*out = 0;
 	*errmsg = 0;
 
 	if (inlen < 10 || in[0] != 0x1f || in[1] != 0x8b) {

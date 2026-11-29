@@ -928,7 +928,7 @@ static int mbuf_appendn(struct man_buf *b, int n, char c)
 	while (n-- > 0) if (!mbuf_appendc(b, c)) return 0;
 	return 1;
 }
-static void mbuf_free(struct man_buf *b) { free(b->data); b->data = 0; b->len = b->cap = 0; }
+static void mbuf_free(struct man_buf *b consume(heap_allocated)) { free(b->data); b->data = 0; b->len = b->cap = 0; }
 static void mbuf_reset(struct man_buf *b) { b->len = 0; if (b->data) b->data[0] = 0; }
 
 /* ==== \(xx named-glyph table: the commonest subset, ASCII source only == */
@@ -1002,7 +1002,7 @@ struct man_reg {
 
 struct man_regtab { struct man_reg *v withtok(heap_allocated); size_t n, cap; };
 
-static void man_regtab_free(struct man_regtab *t)
+static void man_regtab_free(struct man_regtab *t consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < t->n; i++) { free(t->v[i].name); free(t->v[i].str); }
@@ -1175,7 +1175,7 @@ static void man_macro_free_lines(struct man_macro *m)
 	m->lines = 0; m->n = m->cap = 0;
 }
 
-static void man_mactab_free(struct man_mactab *t)
+static void man_mactab_free(struct man_mactab *t consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < t->n; i++) { free(t->v[i].name); man_macro_free_lines(&t->v[i]); }
@@ -1732,7 +1732,7 @@ static int man_line_is_block_close(const char *line)
 
 struct man_argv { char **v withtok(heap_allocated); size_t n, cap; };
 
-static void man_argv_free(struct man_argv *a)
+static void man_argv_free(struct man_argv *a consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < a->n; i++) free(a->v[i]);
@@ -1768,7 +1768,7 @@ static int man_argv_push(struct man_argv *a, const char *tok, size_t len)
  * any, applies) tokens. A token beginning with `"` runs to the next
  * `"` or end of line -- doubled `""`-inside-a-quote escaping is not
  * implemented, a small, honest simplification. */
-static int man_tokenize(const char *s, struct man_argv *out)
+static int man_tokenize(const char *s, struct man_argv *out out_only)
 {
 	size_t i = 0, n = strlen(s);
 	memset(out, 0, sizeof *out);
@@ -2758,7 +2758,7 @@ static struct man_tbl_row *man_tbl_rows_new(struct man_tbl_rows *rs)
  * man_argv purely as a generic growable char* array, the same way
  * struct man_macro is reused as a plain line list for cond_body/
  * tbl_body above. */
-static int man_tbl_split(const char *s, struct man_argv *out)
+static int man_tbl_split(const char *s, struct man_argv *out out_only)
 {
 	size_t i = 0, n = strlen(s);
 	memset(out, 0, sizeof *out);
@@ -2948,7 +2948,7 @@ static int man_render_table(struct man_ctx *c, struct man_macro *body)
 			if (copylen >= sizeof optline) copylen = sizeof optline - 1;
 			for (k = 0; k < copylen; k++) optline[k] = body->lines[li][start + k];
 			optline[copylen] = 0;
-			if (!man_tbl_split(optline, &opts)) return 0;
+			if (!man_tbl_split(optline, &opts)) { man_argv_free(&opts); return 0; }
 			for (i = 0; i < opts.n; i++) {
 				const char *kw = opts.v[i];
 				if (!strncasecmp(kw, "tab(", 4) && strlen(kw) >= 6) tabch = kw[4];
@@ -2989,7 +2989,7 @@ static int man_render_table(struct man_ctx *c, struct man_macro *body)
 			for (k = 0; k < clen; k++) tmp[k] = body->lines[li][start + k];
 		}
 		tmp[clen] = 0;
-		if (!man_tbl_split(tmp, &toks)) { man_tbl_fmt_free(&fmt); return 0; }
+		if (!man_tbl_split(tmp, &toks)) { man_argv_free(&toks); man_tbl_fmt_free(&fmt); return 0; }
 
 		row = man_tbl_fmt_new_row(&fmt);
 		if (!row) { man_argv_free(&toks); man_tbl_fmt_free(&fmt); return 0; }
@@ -3213,7 +3213,7 @@ static const char *man_eqn_lookup_greek(const char *name)
 struct man_eqn_tok { char *text withtok(heap_allocated); int quoted; };
 struct man_eqn_toks { struct man_eqn_tok *v withtok(heap_allocated); size_t n, cap; };
 
-static void man_eqn_toks_free(struct man_eqn_toks *t)
+static void man_eqn_toks_free(struct man_eqn_toks *t consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < t->n; i++) free(t->v[i].text);
@@ -3246,7 +3246,7 @@ static int man_eqn_toks_push(struct man_eqn_toks *t, const char *s, size_t n, in
 	return 1;
 }
 
-static int man_eqn_tokenize(const char *s, struct man_eqn_toks *out)
+static int man_eqn_tokenize(const char *s, struct man_eqn_toks *out out_only)
 {
 	size_t i = 0, n = strlen(s);
 	memset(out, 0, sizeof *out);
@@ -3284,9 +3284,9 @@ static int man_eqn_tokenize(const char *s, struct man_eqn_toks *out)
  * the noisier "x_{i}"). */
 struct man_eqn_val { char *text withtok(heap_allocated); int compound; };
 
-static void man_eqn_val_free(struct man_eqn_val *v) { free(v->text); v->text = 0; }
+static void man_eqn_val_free(struct man_eqn_val *v consume(heap_allocated)) { free(v->text); v->text = 0; }
 
-static int man_eqn_val_set(struct man_eqn_val *v, const char *text, int compound)
+static int man_eqn_val_set(struct man_eqn_val *v out_only, const char *text, int compound)
 {
 	v->text = strdup(text);
 	v->compound = compound;
@@ -3333,7 +3333,7 @@ static int man_eqn_is_kw(const struct man_eqn_tok *t, const char *kw)
 	return t && !t->quoted && !strcmp(t->text, kw);
 }
 
-static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out);
+static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out out_only);
 
 /* primary := WORD | QUOTED-STRING | '{' expr '}' | 'sqrt' primary
  *
@@ -3347,10 +3347,12 @@ static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out)
  * ordinary literal text -- the same forgiving "malformed input degrades
  * honestly, never crashes" precedent this file gives elsewhere (see
  * e.g. "UNKNOWN-MACRO DEGRADATION" in this file's own header comment). */
-static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *out)
+static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *out out_only)
 {
 	const struct man_eqn_tok *t = man_eqn_peek(p);
 
+	out->text = 0;
+	out->compound = 0;
 	if (!t) return man_eqn_val_set(out, "", 0);
 
 	if (man_eqn_is_kw(t, "{")) {
@@ -3368,7 +3370,7 @@ static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *o
 		p->depth++;
 		ok = man_eqn_parse_expr(p, &inner);
 		p->depth--;
-		if (!ok) return 0;
+		if (!ok) { man_eqn_val_free(&inner); return 0; }
 		t = man_eqn_peek(p);
 		if (man_eqn_is_kw(t, "}")) man_eqn_advance(p);
 		*out = inner;
@@ -3381,7 +3383,7 @@ static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *o
 		struct man_eqn_val operand;
 		struct man_buf b;
 		man_eqn_advance(p);
-		if (!man_eqn_parse_primary(p, &operand)) return 0;
+		if (!man_eqn_parse_primary(p, &operand)) { man_eqn_val_free(&operand); return 0; }
 		memset(&b, 0, sizeof b);
 		if (!mbuf_appendstr(&b, "sqrt(") || !mbuf_appendstr(&b, operand.text ? operand.text : "") ||
 		    !mbuf_appendc(&b, ')')) { mbuf_free(&b); man_eqn_val_free(&operand); return 0; }
@@ -3414,22 +3416,30 @@ static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *o
  * ATOMIC (compound = 0): `x sub i over y` should read "x_i/y", not the
  * noisier "{x_i}/y" -- a subscripted/superscripted quantity already
  * reads as one visual unit without an extra delimiter. */
-static int man_eqn_parse_postfix(struct man_eqn_parser *p, struct man_eqn_val *out)
+static int man_eqn_parse_postfix(struct man_eqn_parser *p, struct man_eqn_val *out out_only)
 {
 	struct man_eqn_val base, subv, supv;
 	int have_sub = 0, have_sup = 0, tries;
 
-	if (!man_eqn_parse_primary(p, &base)) return 0;
+	out->text = 0;
+	out->compound = 0;
+	if (!man_eqn_parse_primary(p, &base)) { man_eqn_val_free(&base); return 0; }
 
 	for (tries = 0; tries < 2; tries++) {
 		const struct man_eqn_tok *t = man_eqn_peek(p);
 		if (!have_sub && man_eqn_is_kw(t, "sub")) {
 			man_eqn_advance(p);
-			if (!man_eqn_parse_primary(p, &subv)) { man_eqn_val_free(&base); return 0; }
+			if (!man_eqn_parse_primary(p, &subv)) {
+				man_eqn_val_free(&subv);
+				man_eqn_val_free(&base);
+				if (have_sup) man_eqn_val_free(&supv);
+				return 0;
+			}
 			have_sub = 1;
 		} else if (!have_sup && man_eqn_is_kw(t, "sup")) {
 			man_eqn_advance(p);
 			if (!man_eqn_parse_primary(p, &supv)) {
+				man_eqn_val_free(&supv);
 				man_eqn_val_free(&base);
 				if (have_sub) man_eqn_val_free(&subv);
 				return 0;
@@ -3479,10 +3489,12 @@ static int man_eqn_parse_postfix(struct man_eqn_parser *p, struct man_eqn_val *o
  * man_eqn_wrap() parenthesizes it when it becomes the next numerator,
  * exactly the disambiguation a human writing plain-text math by hand
  * would add. */
-static int man_eqn_parse_over(struct man_eqn_parser *p, struct man_eqn_val *out)
+static int man_eqn_parse_over(struct man_eqn_parser *p, struct man_eqn_val *out out_only)
 {
 	struct man_eqn_val val;
-	if (!man_eqn_parse_postfix(p, &val)) return 0;
+	out->text = 0;
+	out->compound = 0;
+	if (!man_eqn_parse_postfix(p, &val)) { man_eqn_val_free(&val); return 0; }
 
 	for (;;) {
 		const struct man_eqn_tok *t = man_eqn_peek(p);
@@ -3493,7 +3505,7 @@ static int man_eqn_parse_over(struct man_eqn_parser *p, struct man_eqn_val *out)
 
 		if (!man_eqn_is_kw(t, "over")) break;
 		man_eqn_advance(p);
-		if (!man_eqn_parse_postfix(p, &rhs)) { man_eqn_val_free(&val); return 0; }
+		if (!man_eqn_parse_postfix(p, &rhs)) { man_eqn_val_free(&rhs); man_eqn_val_free(&val); return 0; }
 
 		ok = man_eqn_wrap(&val, '(', ')', &lp);
 		if (ok) ok = man_eqn_wrap(&rhs, '(', ')', &rp);
@@ -3527,17 +3539,19 @@ static int man_eqn_parse_over(struct man_eqn_parser *p, struct man_eqn_val *out)
  * instance), and losing that flag here would drop the delimiter
  * man_eqn_wrap() needs to add around it later (`x sub {2 a}` must still
  * render "x_{2 a}", not the ambiguous "x_2 a"). */
-static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out)
+static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out out_only)
 {
 	struct man_buf b;
 	size_t count = 0;
 	int ok = 1, last_compound = 0;
+	out->text = 0;
+	out->compound = 0;
 	memset(&b, 0, sizeof b);
 	for (;;) {
 		const struct man_eqn_tok *t = man_eqn_peek(p);
 		struct man_eqn_val piece;
 		if (!t || man_eqn_is_kw(t, "}")) break;
-		if (!man_eqn_parse_over(p, &piece)) { ok = 0; break; }
+		if (!man_eqn_parse_over(p, &piece)) { man_eqn_val_free(&piece); ok = 0; break; }
 		if (count && !mbuf_appendc(&b, ' ')) { man_eqn_val_free(&piece); ok = 0; break; }
 		if (!mbuf_appendstr(&b, piece.text ? piece.text : "")) { man_eqn_val_free(&piece); ok = 0; break; }
 		last_compound = piece.compound;
@@ -3554,19 +3568,20 @@ static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out)
  * linear-approximation text (malloc'd, caller frees). See this file's
  * own header comment ("EQN") for the grammar this implements and every
  * construct it does NOT. */
-static int man_eqn_render_line(const char *s, char **out)
+static int man_eqn_render_line(const char *s, char **out withtok(heap_allocated) out_only)
 {
 	struct man_eqn_toks toks;
 	struct man_eqn_parser parser;
 	struct man_eqn_val result;
 	int ok;
 
-	if (!man_eqn_tokenize(s, &toks)) return 0;
+	if (!man_eqn_tokenize(s, &toks)) { man_eqn_toks_free(&toks); return 0; }
 	memset(&parser, 0, sizeof parser);
 	parser.toks = &toks;
 	ok = man_eqn_parse_expr(&parser, &result);
 	man_eqn_toks_free(&toks);
-	if (!ok) return 0;
+	*out = 0;
+	if (!ok) { man_eqn_val_free(&result); return 0; }
 	*out = result.text;
 	return 1;
 }
@@ -3862,7 +3877,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 		if (!strcmp(name, "de") || !strcmp(name, "de1") ||
 		    !strcmp(name, "am") || !strcmp(name, "am1") || !strcmp(name, "ig")) {
 			struct man_argv da;
-			if (!man_tokenize(rest, &da)) return 0;
+			if (!man_tokenize(rest, &da)) { man_argv_free(&da); return 0; }
 			ok = man_begin_macro_def(c, name, &da);
 			man_argv_free(&da);
 			return ok;
@@ -3932,7 +3947,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			return 1;
 		}
 
-		if (!man_tokenize(rest, &a)) return 0;
+		if (!man_tokenize(rest, &a)) { man_argv_free(&a); return 0; }
 
 		if (!strcmp(name, "TH")) {
 			man_th(c, &a, &r->title, &r->section, &r->date, &r->source, &r->manual);
@@ -4574,13 +4589,14 @@ static char *man_find_page(char **manpath, char **sections, const char *name, ch
 /* Reads a whole file into a malloc'd buffer (bounded, see
  * MAN_MAX_PAGE_SIZE). Returns 1/0; out and outlen are both valid on
  * success. */
-static int man_read_file(const char *path, char **out, size_t *outlen)
+static int man_read_file(const char *path, char **out withtok(heap_allocated) out_only, size_t *outlen)
 {
 	FILE *f = fopen(path, "rb");
 	struct man_buf b;
 	char chunk[65536];
 	size_t r;
 
+	*out = 0;
 	if (!f) return 0;
 	memset(&b, 0, sizeof b);
 	while ((r = fread(chunk, 1, sizeof chunk, f)) > 0) {
@@ -4627,13 +4643,15 @@ static int man_path_has_gz_suffix(const char *path)
  * both outcomes into one "diagnose here, caller just checks the
  * return" contract avoids the caller needing to know which kind of
  * failure it was. */
-static int man_read_page(const char *path, char **out, size_t *outlen)
+static int man_read_page(const char *path, char **out withtok(heap_allocated) out_only, size_t *outlen)
 {
 	char *raw;
 	size_t rawlen;
 
+	*out = 0;
 	if (!man_read_file(path, &raw, &rawlen)) {
 		__util_diagf("man: %s: %s\n", path, strerror(errno));
+		free(raw);
 		return 0;
 	}
 
@@ -4644,6 +4662,7 @@ static int man_read_page(const char *path, char **out, size_t *outlen)
 		int ok = man_gunzip(raw, rawlen, &dec, &declen, &err);
 		free(raw);
 		if (!ok) {
+			free(dec);
 			__util_diagf("man: %s: gzip: %s\n", path, err ? err : "corrupt data");
 			return 0;
 		}
@@ -4719,7 +4738,7 @@ static void man_apropos_name_description(const char *text, size_t tlen, struct m
 	if (!lineend) lineend = end;
 
 	memset(&decoded, 0, sizeof decoded);
-	if (!decode_text(&no_regs, &decoded, line, (size_t)(lineend - line), 0)) { mbuf_free(&decoded); return; }
+	if (!decode_text(&no_regs, &decoded, line, (size_t)(lineend - line), 0)) { mbuf_free(&decoded); man_regtab_free(&no_regs); return; }
 
 	man_apropos_split_description(decoded.data ? decoded.data : "", decoded.len, &desc, &desclen);
 
@@ -4735,6 +4754,7 @@ static void man_apropos_name_description(const char *text, size_t tlen, struct m
 		if (!mbuf_appendc(out, c)) break;
 	}
 	mbuf_free(&decoded);
+	man_regtab_free(&no_regs);
 }
 
 static int man_apropos(char **manpath, char **keywords, size_t nkeywords)
@@ -4761,7 +4781,7 @@ static int man_apropos(char **manpath, char **keywords, size_t nkeywords)
 				if (nl < 3 || de->d_name[nl - 2] != '.') continue; /* need "<base>.<digit>" */
 				n = snprintf(path, sizeof path, "%s/%s", secdir, de->d_name);
 				if (n < 0 || (size_t)n >= sizeof path) continue;
-				if (!man_read_file(path, &text, &tlen)) continue;
+				if (!man_read_file(path, &text, &tlen)) { free(text); continue; }
 
 				memset(&desc, 0, sizeof desc);
 				man_apropos_name_description(text, tlen, &desc);
@@ -4874,6 +4894,7 @@ int __util_man_main(
 				continue;
 			}
 			if (!man_read_page(path, &text, &tlen)) {
+				free(text);
 				free(path);
 				had_error = 1;
 				continue;
