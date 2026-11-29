@@ -913,9 +913,12 @@ static int mbuf_append(struct man_buf *restrict b,
 	 * terminator, so data is only NULL here if the buffer was never
 	 * allocated; data[0..n) is this function's contract with callers. */
 	if (!b->data) return 0;
-	unsafe_assume_writable_span(b->data + b->len, n);
-	unsafe_assume_readable_span(data, n);
-	memcpy(b->data + b->len, data, n);
+	{
+		char *dst = b->data + b->len;
+		unsafe_assume_writable_span(dst, n);
+		unsafe_assume_readable_span(data, n);
+		memcpy(dst, data, n);
+	}
 	b->len += n;
 	b->data[b->len] = 0;
 	return 1;
