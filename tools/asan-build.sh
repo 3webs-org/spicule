@@ -384,7 +384,8 @@ mkdir -p "$OBJ/obj" "$OBJ/test"
 #
 # Excluded by hand, with a reason each:
 #   src/*/<other-arch>/*  -- wrong architecture, not an NT dependency
-#   src/*/linux/*         -- this native harness exercises the NT backend
+#   src/*/linux/*, src/*/darwin/*
+#                         -- this native harness exercises the NT backend
 #                           through fuzz/ntstubs.c
 #   src/dlfcn/dlfcn.c     -- the native harness's allocator bootstrap uses
 #                           the host dlopen/dlsym; linking spicule's front
@@ -442,7 +443,7 @@ for f in $(cd "$srcdir" && { find src -name '*.c';
 			printf '%06d\t%s\tskip\t(other architecture)\n' "$cidx" "$f" >> "$cwork"
 			continue
 		fi ;;
-	linux)
+	linux|darwin)
 		printf '%06d\t%s\tskip\t(other platform; native harness exercises NT through ntstubs.c)\n' \
 			"$cidx" "$f" >> "$cwork"
 		continue ;;

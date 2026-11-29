@@ -105,7 +105,7 @@ static void statvfs_from_darwin(const struct dw_statfs *sf, struct statvfs *buf)
 static void statvfs_from_darwin(const struct dw_statfs *sf, struct statvfs *buf)
 {
 	memset(buf, 0, sizeof *buf);
-	buf->f_bsize = (unsigned long)(sf->f_iosize > 0 ? (unsigned)sf->f_iosize : sf->f_bsize);
+	buf->f_bsize = sf->f_bsize;
 	buf->f_frsize = sf->f_bsize;
 	buf->f_blocks = (fsblkcnt_t)sf->f_blocks;
 	buf->f_bfree = (fsblkcnt_t)sf->f_bfree;
