@@ -25,7 +25,10 @@ DIAGNOSTIC = re.compile(
     r"allocation is already released|"
     r"allocation family does not match operation|"
     r"allocation family morphism is not proven|"
-    r"allocation family morphism does not match operation); "
+    r"allocation family morphism does not match operation|"
+    r"double release of a pointer value already released|"
+    r"read of an owner moved out by an earlier struct copy|"
+    r"copy of an owner already moved out by an earlier struct copy); "
     r"context '(.*)'; allocation '(.*)' \[spicule\.AllocationLifetime\]$"
 )
 CONTRACT = re.compile(

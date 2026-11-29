@@ -52,6 +52,13 @@ REGISTER_MAP_WITH_PROGRAMSTATE(AllocationSlot, SymbolRef, const MemRegion *)
  * was obtained: the allocator handing the address back would have produced
  * a new symbol. */
 REGISTER_SET_WITH_PROGRAMSTATE(ReleasedValue, SymbolRef)
+/* Owning fields (withtok/elements_withtok of a dynamic-storage family) of
+ * storage that an aggregate copy has moved out of. A copy of an owning
+ * struct is a move: the source still names the allocation its copy now
+ * owns, so reading it again before it is overwritten is reported. Stored
+ * as FieldRegions, cleared by any store into the field or an enclosing
+ * region. */
+REGISTER_SET_WITH_PROGRAMSTATE(MovedOwner, const MemRegion *)
 /* elements_withtok(family, extent)'s caller-side obligation: a call whose
  * callee parameter carries this annotation hands the caller an array whose
  * [0, extent) elements are each an independent dynamic-storage allocation,
@@ -395,7 +402,7 @@ class AllocationLifetimeChecker
                      check::PreCall, check::PostCall,
                      check::PostStmt<BinaryOperator>,
                      check::PostStmt<ImplicitCastExpr>, check::LiveSymbols,
-                     check::EndFunction> {
+                     check::EndFunction, check::Bind, check::Location> {
   mutable std::unique_ptr<BugType> BT;
   mutable const ASTContext *SingletonContext = nullptr;
   mutable llvm::SmallVector<const VarDecl *, 4> Singletons;
@@ -536,6 +543,68 @@ class AllocationLifetimeChecker
       return forget(State, Symbol);
     return State->set<AllocationFrame>(Symbol, Frame)
         ->set<AllocationSlot>(Symbol, Destination->getBaseRegion());
+  }
+
+  /* Every owning field of an object of Type stored at Base, including the
+   * owning fields of nested struct members. */
+  static void collectOwningFields(const SubRegion *Base, QualType Type,
+                                  MemRegionManager &Regions,
+                                  llvm::SmallVectorImpl<const MemRegion *> &Out,
+                                  unsigned Depth = 0) {
+    const RecordType *Record = Type->getAsStructureType();
+    if (!Record || Depth > 8)
+      return;
+    const RecordDecl *Definition = Record->getDecl()->getDefinition();
+    if (!Definition)
+      return;
+    for (const FieldDecl *Field : Definition->fields()) {
+      const FieldRegion *Slot = Regions.getFieldRegion(Field, Base);
+      if (annotationFamily(Field, "withtok:") || elementDestinationFamily(Field))
+        Out.push_back(Slot);
+      else if (Field->getType()->isStructureType())
+        collectOwningFields(Slot, Field->getType(), Regions, Out, Depth + 1);
+    }
+  }
+
+  static bool isWithin(const MemRegion *Inner, const MemRegion *Outer) {
+    while (Inner) {
+      if (Inner == Outer)
+        return true;
+      const auto *Sub = dyn_cast<SubRegion>(Inner);
+      if (!Sub)
+        return false;
+      Inner = Sub->getSuperRegion();
+    }
+    return false;
+  }
+
+  /* Whether A and B may be the same storage on this path. Array elements
+   * of one array are the same unless the path proves their indices differ
+   * -- a proof cannot assume two symbolic indices are distinct. */
+  static bool mayAlias(const MemRegion *A, const MemRegion *B,
+                       ProgramStateRef State, SValBuilder &Builder) {
+    if (A == B)
+      return true;
+    if (!A || !B || A->getKind() != B->getKind())
+      return false;
+    if (const auto *FieldA = dyn_cast<FieldRegion>(A)) {
+      const auto *FieldB = cast<FieldRegion>(B);
+      return FieldA->getDecl() == FieldB->getDecl() &&
+             mayAlias(FieldA->getSuperRegion(), FieldB->getSuperRegion(), State,
+                      Builder);
+    }
+    if (const auto *ElementA = dyn_cast<ElementRegion>(A)) {
+      const auto *ElementB = cast<ElementRegion>(B);
+      if (!mayAlias(ElementA->getSuperRegion(), ElementB->getSuperRegion(),
+                    State, Builder))
+        return false;
+      if (ElementA->getElementType() != ElementB->getElementType())
+        return true;
+      DefinedOrUnknownSVal Same =
+          Builder.evalEQ(State, ElementA->getIndex(), ElementB->getIndex());
+      return static_cast<bool>(State->assume(Same, true));
+    }
+    return false;
   }
 
   /* Move every obligation held in Source's storage to Destination's
@@ -1069,6 +1138,24 @@ public:
         From = Copied.getAsRegion();
       ProgramStateRef State = C.getState();
       ProgramStateRef Moved = moveSlotContents(State, From, To);
+      if (From && To != From && !isa<CompoundLiteralRegion>(From)) {
+        SValBuilder &Builder = C.getSValBuilder();
+        for (const MemRegion *Owner : Moved->get<MovedOwner>()) {
+          const auto *Field = dyn_cast<FieldRegion>(Owner);
+          if (Field && mayAlias(Field->getSuperRegion(), From, Moved, Builder)) {
+            report("copy of an owner already moved out by an earlier struct copy",
+                   Statement, Moved, C);
+            break;
+          }
+        }
+        if (const auto *Source = dyn_cast<SubRegion>(From)) {
+          llvm::SmallVector<const MemRegion *, 4> Owners;
+          collectOwningFields(Source, Statement->getRHS()->getType(),
+                              C.getSValBuilder().getRegionManager(), Owners);
+          for (const MemRegion *Owner : Owners)
+            Moved = Moved->add<MovedOwner>(Owner);
+        }
+      }
       if (Moved != State)
         C.addTransition(Moved);
       return;
@@ -1160,6 +1247,40 @@ public:
       if (SymbolRef Extent = Entry.second)
         for (const SymExpr *Leaf : Extent->symbols())
           SR.markLive(Leaf);
+    }
+  }
+
+  /* A store into a moved-out owner (or anything enclosing it) clears it:
+   * the code has replaced what the earlier copy moved away. */
+  void checkBind(SVal Location, SVal, const Stmt *, CheckerContext &C) const {
+    const MemRegion *Target = Location.getAsRegion();
+    if (!Target)
+      return;
+    ProgramStateRef State = C.getState();
+    ProgramStateRef Cleared = State;
+    for (const MemRegion *Owner : State->get<MovedOwner>())
+      if (isWithin(Owner, Target))
+        Cleared = Cleared->remove<MovedOwner>(Owner);
+    if (Cleared != State)
+      C.addTransition(Cleared);
+  }
+
+  /* Reading an owner that an earlier struct copy moved out of. */
+  void checkLocation(SVal Location, bool IsLoad, const Stmt *Statement,
+                     CheckerContext &C) const {
+    if (!IsLoad || !Statement)
+      return;
+    const MemRegion *Read = Location.getAsRegion();
+    if (!Read)
+      return;
+    ProgramStateRef State = C.getState();
+    SValBuilder &Builder = C.getSValBuilder();
+    for (const MemRegion *Owner : State->get<MovedOwner>()) {
+      if (!mayAlias(Read, Owner, State, Builder))
+        continue;
+      report("read of an owner moved out by an earlier struct copy", Statement,
+             State->remove<MovedOwner>(Owner), C);
+      return;
     }
   }
 

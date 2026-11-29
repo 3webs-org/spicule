@@ -69,3 +69,24 @@ void move_local_into_parameter(struct owned_list *list)
 	t.text = malloc(8);
 	list->items[0] = t;
 }
+
+/* The same compaction with every moved-from slot cleared, and dropped
+ * duplicates released where they are dropped: each owner is read once. */
+void compact_with_clearing(struct owned_text *v, size_t n, int (*same)(size_t, size_t))
+{
+	size_t keep = 0, i;
+	for (i = 0; i < n; i++) {
+		if (keep > 0 && same(keep - 1, i)) {
+			free(v[i].text);
+			v[i].text = 0;
+			continue;
+		}
+		if (keep != i) {
+			v[keep] = v[i];
+			v[i].text = 0;
+		}
+		keep++;
+	}
+	for (i = 0; i < keep; i++)
+		free(v[i].text);
+}

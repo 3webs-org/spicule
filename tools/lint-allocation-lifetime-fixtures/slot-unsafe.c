@@ -19,7 +19,7 @@ void release_copied_slot(void)
 	struct owned_text slots[2];
 	slots[0].text = malloc(8);
 	slots[1] = slots[0];
-	free(slots[0].text);
+	free(slots[0].text); /* allocation-lifetime-expect: read of a moved-out owner */
 	free(slots[1].text); /* allocation-lifetime-expect: double release through a copied slot */
 }
 
@@ -67,3 +67,20 @@ void forget_filled_words(void)
 	fill_words(&wv);
 	(void)wv;
 } /* allocation-lifetime-expect: out-parameter-filled local never released */
+
+/* src/util/sort.c's old -u pass with symbolic indices: compacting an
+ * array of owners in place leaves each moved-from slot still naming the
+ * allocation its copy now owns, so releasing every slot reads moved-out
+ * owners. A copy of an owning struct is a move; its source must be
+ * cleared before it is read again. */
+void compact_without_clearing(struct owned_text *v, size_t n, int (*same)(size_t, size_t))
+{
+	size_t keep = 0, i;
+	for (i = 0; i < n; i++) {
+		if (keep > 0 && same(keep - 1, i))
+			continue;
+		v[keep++] = v[i];
+	}
+	for (i = 0; i < n; i++)
+		free(v[i].text); /* allocation-lifetime-expect: read of a moved-out owner */
+}
