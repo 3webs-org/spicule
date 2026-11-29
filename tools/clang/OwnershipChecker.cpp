@@ -606,6 +606,14 @@ static std::string diagnosticMessage(StringRef Reason, const Stmt *Statement,
       .str();
 }
 
+/* consume(F) on a struct pointer releases that struct's owning fields
+ * (AllocationLifetimeChecker checks both sides of that contract); the
+ * pointer itself is not a dynamic-storage argument being freed. */
+static bool consumesStructFields(const ParmVarDecl *Parameter) {
+  QualType Type = Parameter->getType();
+  return Type->isPointerType() && Type->getPointeeType()->isStructureType();
+}
+
 static bool insideDynamicStorageConsumer(CheckerContext &C) {
   const auto *Function =
       dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
@@ -614,6 +622,8 @@ static bool insideDynamicStorageConsumer(CheckerContext &C) {
   for (const ParmVarDecl *Parameter : Function->parameters())
     for (const AnnotateAttr *Attribute :
          Parameter->specific_attrs<AnnotateAttr>()) {
+      if (consumesStructFields(Parameter))
+        continue;
       StringRef Text = Attribute->getAnnotation();
       bool Consumer = Text.consume_front("consume:");
       if (!Consumer) {
@@ -713,7 +723,8 @@ class OwnershipChecker
       for (const AnnotateAttr *Attribute :
            Parameter->specific_attrs<AnnotateAttr>()) {
         StringRef Text = Attribute->getAnnotation();
-        if (Text.consume_front("consume:") && !Text.empty() &&
+        if (!consumesStructFields(Parameter) &&
+            Text.consume_front("consume:") && !Text.empty() &&
             !Text.contains(':') &&
             hasQualifier(findTokenSort(Function->getASTContext(), Text),
                          "qual:dynamic_storage"))
