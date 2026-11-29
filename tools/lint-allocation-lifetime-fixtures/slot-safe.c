@@ -103,3 +103,39 @@ void move_through_one_name_release_through_another_distinct(
 	free(b[0].text);
 	free(kept.text);
 }
+
+/* An owning out-parameter: the callee's contract owns *buf. Whether the
+ * analysis inlines a call or not, what *buf held passes to the callee and
+ * what it holds afterwards belongs to the caller, which returns it. */
+_Noreturn void out_of_memory(void);
+size_t next_chunk(char *chunk, size_t n);
+static void grow_text(char **buf withtok(heap_allocated), size_t *len, size_t *cap,
+                      const char *s, size_t n)
+{
+	size_t need = *len + n + 1;
+	if (need > *cap) {
+		size_t newcap = *cap ? *cap : 256;
+		while (newcap < need) newcap *= 2;
+		*buf = realloc(*buf, newcap);
+		if (!*buf) out_of_memory();
+		*cap = newcap;
+	}
+	unsafe_assume_pointer_nonnull(*buf);
+	for (size_t i = 0; i < n; i++) (*buf)[*len + i] = s[i];
+	*len += n;
+	(*buf)[*len] = 0;
+}
+
+withtok(heap_allocated)
+char *load_all_chunks(void)
+{
+	char *buf = 0;
+	size_t len = 0, cap = 0, n;
+	char chunk[4096];
+	while ((n = next_chunk(chunk, sizeof chunk)) > 0)
+		grow_text(&buf, &len, &cap, chunk, n);
+	if (len == 0)
+		grow_text(&buf, &len, &cap, "\n", 1);
+	if (!buf) buf = malloc(1);
+	return buf;
+}

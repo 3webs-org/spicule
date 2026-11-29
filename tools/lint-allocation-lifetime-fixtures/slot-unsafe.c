@@ -115,3 +115,12 @@ void move_out_of_escaped_local(void)
 	free(again[0].text); /* allocation-lifetime-expect: read of a possibly moved-out owner through an escaped address */
 	free(kept.text);
 } /* allocation-lifetime-expect: the unannotated stash_slots() does not take the allocation, and after it the slot may hold anything, so the malloc is never proven released */
+
+/* What an owning out-parameter hands back belongs to the caller, inlined
+ * or not: dropping it is a leak. */
+void fill_owned_text(char **out withtok(heap_allocated));
+void drop_out_parameter_result(void)
+{
+	char *text = 0;
+	fill_owned_text(&text);
+} /* allocation-lifetime-expect: out-parameter result dropped */

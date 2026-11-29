@@ -62,6 +62,11 @@ REGISTER_SET_WITH_PROGRAMSTATE(MovedOwner, const MemRegion *)
 /* Locals whose address has left the analysis's sight (passed to a call,
  * stored into memory): a pointer value of unknown origin may name them. */
 REGISTER_SET_WITH_PROGRAMSTATE(EscapedLocal, const MemRegion *)
+/* An owning out-parameter (`T **p withtok(F)`) in flight: the pointee
+ * region passed to a call, so that a call the analysis does not inline
+ * can apply the parameter's contract instead of losing the obligation. */
+REGISTER_SET_WITH_PROGRAMSTATE(OwningOutParameter, const MemRegion *)
+REGISTER_MAP_WITH_PROGRAMSTATE(OwningOutPrevious, const MemRegion *, SymbolRef)
 /* elements_withtok(family, extent)'s caller-side obligation: a call whose
  * callee parameter carries this annotation hands the caller an array whose
  * [0, extent) elements are each an independent dynamic-storage allocation,
@@ -938,9 +943,71 @@ public:
         C.addTransition(State);
   }
 
+  /* The family of Parameter when it is an owning out-parameter: a pointer
+   * to a pointer, annotated withtok of a dynamic-storage family. */
+  static const IdentifierInfo *owningOutFamily(const ParmVarDecl *Parameter) {
+    if (!Parameter)
+      return nullptr;
+    QualType Type = Parameter->getType();
+    if (!Type->isPointerType() || !Type->getPointeeType()->isPointerType())
+      return nullptr;
+    return annotationFamily(Parameter, "withtok:");
+  }
+
+  /* After a call the analysis evaluated without its body, apply each owning
+   * out-parameter's contract: whatever *p held passed to the callee (whose
+   * own analysis proves it kept or released it), and whatever *p holds now
+   * is a live allocation of that family owned by this frame. */
+  ProgramStateRef applyOwningOutParameters(const CallEvent &Call,
+                                           ProgramStateRef State,
+                                           CheckerContext &C) const {
+    const FunctionDecl *Function = functionOf(Call);
+    if (!Function)
+      return State;
+    for (unsigned Argument = 0;
+         Argument < Call.getNumArgs() && Argument < Function->getNumParams();
+         ++Argument) {
+      const IdentifierInfo *Family =
+          owningOutFamily(Function->getParamDecl(Argument));
+      const MemRegion *Slot = Call.getArgSVal(Argument).getAsRegion();
+      if (!Family || !Slot || !State->contains<OwningOutParameter>(Slot))
+        continue;
+      const SymbolRef *Previous = State->get<OwningOutPrevious>(Slot);
+      SymbolRef Handed = Previous ? *Previous : nullptr;
+      State = State->remove<OwningOutParameter>(Slot)
+                  ->remove<OwningOutPrevious>(Slot);
+      if (C.wasInlined)
+        continue;
+      QualType Pointee =
+          Function->getParamDecl(Argument)->getType()->getPointeeType();
+      if (Handed && hasLifecycleFact(State, Handed))
+        State = forget(State, Handed);
+      SymbolRef Now = State->getSVal(Slot, Pointee).getAsLocSymbol(true);
+      if (!Now || hasLifecycleFact(State, Now))
+        continue;
+      State = track(State, Now, Call.getOriginExpr(), C.getStackFrame(), Family,
+                    false);
+      State = moveIntoSlot(State, Now, Slot);
+    }
+    return State;
+  }
+
   void checkPreCall(const CallEvent &Call, CheckerContext &C) const {
     ProgramStateRef State = C.getState();
     bool Changed = false;
+    if (const FunctionDecl *Callee = functionOf(Call))
+      for (unsigned Argument = 0;
+           Argument < Call.getNumArgs() && Argument < Callee->getNumParams();
+           ++Argument)
+        if (owningOutFamily(Callee->getParamDecl(Argument)))
+          if (const MemRegion *Slot = Call.getArgSVal(Argument).getAsRegion()) {
+            QualType Pointee =
+                Callee->getParamDecl(Argument)->getType()->getPointeeType();
+            State = State->add<OwningOutParameter>(Slot);
+            if (SymbolRef Held = State->getSVal(Slot, Pointee).getAsLocSymbol(true))
+              State = State->set<OwningOutPrevious>(Slot, Held);
+            Changed = true;
+          }
     for (unsigned Argument = 0; Argument < Call.getNumArgs(); ++Argument)
       if (const MemRegion *Region = Call.getArgSVal(Argument).getAsRegion())
         if (isa<StackLocalsSpaceRegion>(
@@ -1042,7 +1109,8 @@ public:
   }
 
   void checkPostCall(const CallEvent &Call, CheckerContext &C) const {
-    ProgramStateRef State = trackAggregateObligations(Call, C.getState());
+    ProgramStateRef State = trackAggregateObligations(
+        Call, applyOwningOutParameters(Call, C.getState(), C));
     const FunctionDecl *Function = functionOf(Call);
     std::optional<TokenContract> Returns = returnsOwnership(Function);
     if (!Returns) {
@@ -1274,6 +1342,11 @@ public:
    * entry at all, and reaping the symbol's range would make the bound
    * itself unprovable again exactly as observed without this. */
   void checkLiveSymbols(ProgramStateRef State, SymbolReaper &SR) const {
+    /* A tracked allocation's constraints (a path's "this is null") must
+     * outlive the last variable that held it, or the exit check cannot
+     * tell a null result from a leaked one. */
+    for (const auto &Entry : State->get<AllocationLifecycle>())
+      SR.markLive(Entry.first);
     for (const auto &Entry : State->get<AggregateObligationExtent>()) {
       if (const MemRegion *Aggregate = Entry.first.first)
         SR.markLive(Aggregate);
