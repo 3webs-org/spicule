@@ -916,6 +916,7 @@ static int parse_s(struct parser *ps, struct sed_cmd *cmd)
 
 /* Forward-declared: label resolution needs every ':' command's name,
  * gathered during the same pass that builds prog[]. */
+static void free_addr(struct sed_addr *a) __attribute__((nonnull(1)));
 static int parse_script(struct parser *ps, struct program *pr)
 	__attribute__((nonnull(1, 2)));
 static int parse_script(struct parser *ps, struct program *pr)
@@ -951,17 +952,27 @@ static int parse_script(struct parser *ps, struct program *pr)
 				ps->p++;
 				skip_blank(ps);
 				r = parse_one_address(ps, &a2);
-				if (r <= 0) { perr(ps, "expected address after ','"); return -1; }
+				if (r <= 0) { perr(ps, "expected address after ','"); free_addr(&a1); return -1; }
 				have2 = 1;
 			}
 		}
 		skip_blank(ps);
 		while (*ps->p == '!') { negate = 1; ps->p++; skip_blank(ps); }
 
-		if (!*ps->p) { perr(ps, "missing command"); return -1; }
+		if (!*ps->p) {
+			perr(ps, "missing command");
+			if (have1) free_addr(&a1);
+			if (have2) free_addr(&a2);
+			return -1;
+		}
 
 		cmd = prog_push(pr);
-		if (!cmd) { perr(ps, "out of memory"); return -1; }
+		if (!cmd) {
+			perr(ps, "out of memory");
+			if (have1) free_addr(&a1);
+			if (have2) free_addr(&a2);
+			return -1;
+		}
 		if (have1) cmd->a1 = a1;
 		if (have2) cmd->a2 = a2;
 		if (have2) cmd->naddr = 2;
