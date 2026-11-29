@@ -154,10 +154,10 @@ static long resolv_udp_send(long fd, const void *buf, long len)
 	return raw_syscall(SYS_sendto, fd, (long)buf, len, 0, 0, 0);
 }
 
-static long resolv_udp_recv(long fd, void *buf, long len)
-{
-	return raw_syscall(SYS_recvfrom, fd, (long)buf, len, 0, 0, 0);
-}
+/* A macro, not a function: tools/clang/InitializationChecker.cpp
+ * credits raw_syscall() with filling a buffer only when the argument is
+ * the local array itself, so the call has to stay at the caller. */
+#define resolv_udp_recv(fd, buf, len) raw_syscall(SYS_recvfrom, (fd), (long)(buf), (len), 0, 0, 0)
 
 static void resolv_udp_close(long fd)
 {
