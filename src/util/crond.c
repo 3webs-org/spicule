@@ -216,9 +216,7 @@ static void split_percent(const char *raw, char **cmd_out, char **stdin_out)
 
 	*cmd_out = *stdin_out = 0;
 	if (!__util_size_add(len, 1, &bytes)) return;
-	cmd = malloc(bytes);
-	body = malloc(bytes);
-	if (!cmd || !body) { free(cmd); free(body); return; }
+	if (!__util_malloc2(cmd, bytes, body, bytes)) return;
 
 	for (i = 0; i < len; i++) {
 		if (raw[i] == '\\' && raw[i + 1] == '%') {

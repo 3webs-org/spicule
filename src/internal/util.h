@@ -146,6 +146,15 @@ static inline void *__util_reallocarray(
 	return realloc(ptr, bytes);
 }
 
+/* Allocates two separate blocks, all or nothing: evaluates to 1 with
+ * both allocated, or to 0 with neither (each lvalue null, errno ENOMEM
+ * from malloc). Each block is its own malloc() and is freed on its own.
+ * A macro so typed pointers receive malloc()'s void * directly; a and b
+ * are assigned more than once, so pass plain lvalues. */
+#define __util_malloc2(a, asize, b, bsize) \
+	((a) = malloc(asize), (b) = malloc(bsize), \
+	 ((a) && (b)) ? 1 : (free(a), free(b), (a) = NULL, (b) = NULL, 0))
+
 /* Every real call site (src/util/{admin,ar,get,grep,tsort,...}.c and
  * more) uses this exactly the way __util_mallocarray()/
  * __util_reallocarray() above are used -- "grow this array, and if you
