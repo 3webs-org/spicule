@@ -22,6 +22,7 @@ DIAGNOSTIC = re.compile(
     r"owned construct is already initialized|owned construct is already destroyed|"
     r"operation accesses a destroyed owned construct|"
     r"owned construct ownership class does not match operation|"
+    r"owned construct is still initialized when its storage goes out of scope|"
     r"required ownership capability token is not held|"
     r"none of the required ownership capability tokens is held|"
     r"linear ownership capability token would be duplicated|"

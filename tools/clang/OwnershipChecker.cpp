@@ -43,6 +43,11 @@ REGISTER_MAP_WITH_PROGRAMSTATE(ConstructMap, const MemRegion *,
                                spicule::algebra::LifecycleState)
 REGISTER_MAP_WITH_PROGRAMSTATE(ConstructFamilyMap, const MemRegion *,
                                const IdentifierInfo *)
+/* Constructs whose destroy(...) call has run on this path, whatever it
+ * returned. The leak-at-scope-exit obligation is discharged by attempting
+ * the destroy: a destroy that reports failure (pthread_mutex_destroy's
+ * EBUSY) leaves nothing more the caller could do about the storage. */
+REGISTER_SET_WITH_PROGRAMSTATE(ConstructDestroyAttempted, const MemRegion *)
 
 enum class CapabilityKind : unsigned char { Linear, Duplicable };
 using CapabilityKey = std::pair<const MemRegion *, const IdentifierInfo *>;
@@ -1155,7 +1160,9 @@ struct ConstructCall {
   bool StaticInitialization;
 };
 
-class OwnedConstructChecker : public Checker<check::PreCall, check::PostCall> {
+class OwnedConstructChecker
+    : public Checker<check::PreCall, check::PostCall,
+                     check::PostStmt<BinaryOperator>, check::EndFunction> {
   mutable std::unique_ptr<BugType> BT;
 
   static LifecycleFamilyId familyId(const IdentifierInfo *Family) {
@@ -1356,7 +1363,128 @@ class OwnedConstructChecker : public Checker<check::PreCall, check::PostCall> {
                       C);
   }
 
+  /* The frame whose locals hold Region, or null for storage that outlives
+   * every frame on the stack (heap, globals, an object reached through a
+   * parameter pointer). */
+  static const StackFrameContext *localStorageFrame(const MemRegion *Region) {
+    if (!Region)
+      return nullptr;
+    if (const auto *Space = dyn_cast<StackLocalsSpaceRegion>(
+            Region->getBaseRegion()->getMemorySpace()))
+      return Space->getStackFrame();
+    return nullptr;
+  }
+
+  static bool isWithin(const MemRegion *Inner, const MemRegion *Outer) {
+    while (Inner) {
+      if (Inner == Outer)
+        return true;
+      const auto *Sub = dyn_cast<SubRegion>(Inner);
+      if (!Sub)
+        return false;
+      Inner = Sub->getSuperRegion();
+    }
+    return false;
+  }
+
+  /* Inner's field/element path below Base, rebuilt below NewBase. */
+  static const MemRegion *rebase(const MemRegion *Inner, const MemRegion *Base,
+                                 const MemRegion *NewBase,
+                                 MemRegionManager &Regions, ASTContext &AST) {
+    if (Inner == Base)
+      return NewBase;
+    auto NewParentOf = [&](const SubRegion *Child) -> const SubRegion * {
+      const MemRegion *Parent =
+          rebase(Child->getSuperRegion(), Base, NewBase, Regions, AST);
+      return Parent ? dyn_cast<SubRegion>(Parent) : nullptr;
+    };
+    if (const auto *Field = dyn_cast<FieldRegion>(Inner)) {
+      if (const SubRegion *Parent = NewParentOf(Field))
+        return Regions.getFieldRegion(Field->getDecl(), Parent);
+      return nullptr;
+    }
+    if (const auto *Element = dyn_cast<ElementRegion>(Inner)) {
+      if (const SubRegion *Parent = NewParentOf(Element))
+        return Regions.getElementRegion(Element->getElementType(),
+                                        Element->getIndex(), Parent, AST);
+      return nullptr;
+    }
+    return nullptr;
+  }
+
 public:
+  /* `dst = src;` of a whole struct moves every live construct inside src's
+   * storage to the same place inside dst's (src/util/sed.c's
+   * `cmd->a1 = a1;` hands a compiled regex_t to the command list). */
+  void checkPostStmt(const BinaryOperator *Statement, CheckerContext &C) const {
+    if (!Statement->isAssignmentOp() ||
+        !Statement->getLHS()->getType()->isRecordType())
+      return;
+    const MemRegion *To = C.getSVal(Statement->getLHS()).getAsRegion();
+    SVal Copied = C.getSVal(Statement->getRHS());
+    const MemRegion *From = nullptr;
+    if (auto Lazy = Copied.getAs<nonloc::LazyCompoundVal>())
+      From = Lazy->getRegion();
+    else
+      From = Copied.getAsRegion();
+    if (!To || !From || To == From)
+      return;
+    ProgramStateRef State = C.getState();
+    llvm::SmallVector<std::pair<const MemRegion *, LifecycleState>, 4> Held;
+    for (const auto &Entry : State->get<ConstructMap>())
+      if (isWithin(Entry.first, From))
+        Held.push_back({Entry.first, Entry.second});
+    if (Held.empty())
+      return;
+    MemRegionManager &Regions = C.getSValBuilder().getRegionManager();
+    for (const auto &Entry : Held) {
+      const IdentifierInfo *const *Family =
+          State->get<ConstructFamilyMap>(Entry.first);
+      const IdentifierInfo *Kept = Family ? *Family : nullptr;
+      State = State->remove<ConstructMap>(Entry.first)
+                  ->remove<ConstructFamilyMap>(Entry.first);
+      const MemRegion *Moved =
+          rebase(Entry.first, From, To, Regions, C.getASTContext());
+      if (!Moved)
+        continue;
+      State = State->set<ConstructMap>(Moved, Entry.second);
+      if (Kept)
+        State = State->set<ConstructFamilyMap>(Moved, Kept);
+    }
+    C.addTransition(State);
+  }
+
+  /* A construct still live in this frame's own locals when the frame ends
+   * is never destroyed: whatever its constructor acquired (regcomp's
+   * compiled program, ...) leaks with the storage. A family declared
+   * implicit_drop may be abandoned. */
+  void checkEndFunction(const ReturnStmt *Return, CheckerContext &C) const {
+    ProgramStateRef State = C.getState();
+    const StackFrameContext *Frame = C.getStackFrame();
+    const Stmt *Site = Return;
+    if (!Site)
+      Site = C.getLocationContext()->getDecl()->getBody();
+    if (!Site)
+      return;
+    for (const auto &Entry : State->get<ConstructMap>()) {
+      if (Entry.second != LifecycleState::Live ||
+          localStorageFrame(Entry.first) != Frame ||
+          State->contains<ConstructDestroyAttempted>(Entry.first))
+        continue;
+      const IdentifierInfo *const *Family =
+          State->get<ConstructFamilyMap>(Entry.first);
+      if (Family && *Family)
+        if (const TypedefNameDecl *Token =
+                findTokenSort(C.getASTContext(), (*Family)->getName()))
+          if (hasQualifier(Token, "qual:implicit_drop"))
+            continue;
+      report("owned construct is still initialized when its storage goes out "
+             "of scope",
+             Site, State, C);
+      return;
+    }
+  }
+
   void checkPreCall(const CallEvent &Call, CheckerContext &C) const {
     for (const ConstructCall &Protocol : protocolsFor(Call)) {
       if (Protocol.Operation == ConstructOperation::Use) {
@@ -1417,6 +1545,9 @@ public:
             familyId(Protocol.Family), Operation);
         State = setConstructFact(State, Region, Transition.After,
                                  Protocol.Family);
+        State = Protocol.Operation == ConstructOperation::Destroy
+                    ? State->add<ConstructDestroyAttempted>(Region)
+                    : State->remove<ConstructDestroyAttempted>(Region);
       }
       C.addTransition(State);
       return;
@@ -1450,11 +1581,19 @@ public:
             familyId(Protocol.Family), Operation);
         Succeeded = setConstructFact(Succeeded, Region, Transition.After,
                                      Protocol.Family);
+        Succeeded = Protocol.Operation == ConstructOperation::Destroy
+                        ? Succeeded->add<ConstructDestroyAttempted>(Region)
+                        : Succeeded->remove<ConstructDestroyAttempted>(Region);
       }
       C.addTransition(Succeeded);
     }
-    if (Failed)
+    if (Failed) {
+      for (const ConstructCall &Protocol : Protocols)
+        if (Protocol.Operation == ConstructOperation::Destroy)
+          if (const MemRegion *Region = argumentRegion(Call, Protocol.Argument))
+            Failed = Failed->add<ConstructDestroyAttempted>(Region);
       C.addTransition(Failed);
+    }
   }
 };
 

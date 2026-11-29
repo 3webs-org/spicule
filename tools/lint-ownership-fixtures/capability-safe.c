@@ -3,6 +3,10 @@
 
 #include "../../include/ownership.h"
 
+/* An unlock that fails leaves the object locked: neither usable nor
+ * destroyable, so these fixtures stop rather than abandon it. */
+_Noreturn void abort(void);
+
 tokdef mutex_unlocked implicit_drop;
 tokdef mutex_locked l_unlimited implicit_drop;
 tokdef rwlock_unlocked implicit_drop;
@@ -47,7 +51,7 @@ void delegated_mutex_unlock(void)
 		duplicate_unlock_authority(alias);
 		inspect_while_locked(&mutex);
 		if (mutex_unlock(alias) != 0)
-			return;
+			abort();
 	}
 	mutex_destroy(&mutex);
 }
@@ -59,10 +63,10 @@ void shared_and_exclusive_rwlock_epochs(int write)
 		return;
 	if (write) {
 		if (rwlock_write_lock(&lock) == 0 && rwlock_unlock(&lock) != 0)
-			return;
+			abort();
 	} else if (rwlock_read_lock(&lock) == 0) {
 		if (rwlock_unlock(&lock) != 0)
-			return;
+			abort();
 	}
 	rwlock_destroy(&lock);
 }
