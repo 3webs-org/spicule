@@ -19,6 +19,18 @@
  * public-header contract; transitive ABI declarations are intentional,
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
+/* <pwd.h> first, so its public prototypes keep their own names; the
+ * Linux file's lookups are then compiled under the __files_ names
+ * declared here, and this file's wrappers define the public ones. */
+#include <pwd.h>
+
+struct passwd *__files_getpwnam(const char *name);
+struct passwd *__files_getpwuid(uid_t uid);
+int __files_getpwnam_r(const char *name, struct passwd *pwd, char *buffer,
+                       size_t bufsize, struct passwd **result);
+int __files_getpwuid_r(uid_t uid, struct passwd *pwd, char *buffer,
+                       size_t bufsize, struct passwd **result);
+
 #define getpwnam __files_getpwnam
 #define getpwuid __files_getpwuid
 #define getpwnam_r __files_getpwnam_r
@@ -30,13 +42,6 @@
 #undef getpwuid_r
 
 #include "darwin/kern.h"
-
-struct passwd *__files_getpwnam(const char *name);
-struct passwd *__files_getpwuid(uid_t uid);
-int __files_getpwnam_r(const char *name, struct passwd *pwd, char *buffer,
-                       size_t bufsize, struct passwd **result);
-int __files_getpwuid_r(uid_t uid, struct passwd *pwd, char *buffer,
-                       size_t bufsize, struct passwd **result);
 
 #define LOGIN_MAX 256
 

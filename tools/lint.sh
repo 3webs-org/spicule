@@ -219,7 +219,10 @@ if [ -z "$LINT_JOBS" ]; then
 	LINT_JOBS=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
 fi
 
-# Every arch/ subdirectory except the generic fallback header tree.
+# Every arch/ subdirectory except the generic fallback header tree, each
+# under its default platform (aarch64: Linux; i386/x86_64: NT), plus the
+# macOS backend on both of its architectures -- without these two the
+# src/*/darwin/ sources were never linted at all.
 if [ -z "${LINT_ARCHS:-}" ]; then
 	LINT_ARCHS=
 	for d in arch/*/; do
@@ -227,6 +230,7 @@ if [ -z "${LINT_ARCHS:-}" ]; then
 		[ "$a" = generic ] && continue
 		LINT_ARCHS="$LINT_ARCHS $a"
 	done
+	LINT_ARCHS="$LINT_ARCHS aarch64-darwin x86_64-darwin"
 fi
 
 findings=0
@@ -517,6 +521,11 @@ stage_warn() {
 		srcs=$(sources_for "$arch")
 		nsrc=$(printf '%s\n' "$srcs" | grep -c . || true)
 		for base in gcc clang; do
+			# No gcc targets macOS: the host gcc would compile the darwin
+			# sources for the wrong platform, so those get the clang pass.
+			case $base:$arch in
+			gcc:*-darwin) note "note: no gcc targets macOS; $arch gets the clang pass only"; continue ;;
+			esac
 			cc=$(pick_cc "$base" "$arch")
 			# Absent tool, not "nothing to do": this used to print SKIP
 			# and continue with $any still 0, so a machine with neither

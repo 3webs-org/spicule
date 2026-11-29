@@ -22,7 +22,6 @@
 #include "darwin/tlv.h"
 
 int main(int, char **, char **);
-void __darwin_stack_chk_init(void);
 
 char **environ;
 char **__argv;
