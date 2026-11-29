@@ -830,10 +830,10 @@ static int parse_ed_cmd(struct linebuf *L, size_t *ip, struct edcmd *e)
 	if (op == 'a' || op == 'c') {
 		for (;;) {
 			struct pline *pl;
-			if (*ip >= L->n) return 0;
+			if (*ip >= L->n) { free_linebuf(&e->text); return 0; }
 			pl = &L->v[*ip];
 			if (pl->len == 1 && pl->text[0] == '.') { (*ip)++; break; }
-			if (!lb_push(&e->text, pl->text, pl->len, 1)) return 0;
+			if (!lb_push(&e->text, pl->text, pl->len, 1)) { free_linebuf(&e->text); return 0; }
 			(*ip)++;
 		}
 	}
