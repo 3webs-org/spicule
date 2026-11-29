@@ -186,7 +186,7 @@ int main(void)
 			if (p) {
 				CHECK(!strchr(p, '\\'));
 				CHECK(strstr(p, "rp-") != 0);
-#ifdef _WIN32
+#if !defined(__linux__) && !defined(__APPLE__)
 				/* absolute: drive letter and colon */
 				CHECK(p[1] == ':' && p[2] == '/');
 #else
@@ -221,7 +221,7 @@ int main(void)
 	CHECK(!strcmp(l64a(1), "/"));
 
 	/* getloadavg */
-#ifdef _WIN32
+#if !defined(__linux__) && !defined(__APPLE__)
 	{ double lav[3]; CHECK(getloadavg(lav, 3) == -1); }
 #else
 	{ double lav[3]; CHECK(getloadavg(lav, 3) == 3 && lav[0] >= 0.0); }

@@ -750,7 +750,7 @@ static void test_uname(void)
 	 * (RATIONALE: "The format of each member is
 	 * implementation-defined"). src/misc/uname.c's choice is the
 	 * literal string NT itself uses (%OS%). */
-#ifdef _WIN32
+#if !defined(__linux__) && !defined(__APPLE__)
 	CHECK(strcmp(u.sysname, "Windows_NT") == 0);
 #endif
 
@@ -767,7 +767,7 @@ static void test_uname(void)
 	 * documents (major.minor, and "Build N"). */
 	CHECK(u.release[0] != '\0');
 	CHECK(strchr(u.release, '.') != NULL);
-#ifdef _WIN32
+#if !defined(__linux__) && !defined(__APPLE__)
 	CHECK(strncmp(u.version, "Build ", 6) == 0);
 #endif
 

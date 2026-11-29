@@ -281,7 +281,7 @@ static void test_uname_release_and_version_identify_the_os(void)
 
 	/* version: "Build %lu" -- the prefix, then digits to the end. The
 	 * NT backend's shape; a POSIX kernel reports its own version text. */
-#ifdef _WIN32
+#if !defined(__linux__) && !defined(__APPLE__)
 	CHECK(strncmp(u.version, "Build ", 6) == 0);
 	CHECK(u.version[6] >= '0' && u.version[6] <= '9');
 	end = NULL;

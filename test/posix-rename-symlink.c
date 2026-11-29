@@ -436,7 +436,7 @@ static void test_rename_symlink_to_dir_over_file(void)
  * Developer Mode without an elevated token.  If it is unavailable or
  * refused, this group SKIPs and the process reports unverified rather
  * than passing vacuously -- the same contract as the probe in main(). */
-#ifdef _WIN32
+#if !defined(__linux__) && !defined(__APPLE__)
 static void test_rename_dir_over_forced_directory_symlink(void)
 {
 	static const WCHAR k32name[] = { 'k','e','r','n','e','l','3','2','.','d','l','l',0 };
@@ -545,7 +545,7 @@ int main(void)
 		test_rename_file_over_dangling_symlink();
 		test_rename_symlink_to_new_name();
 		test_rename_symlink_to_dir_over_file();
-#ifdef _WIN32
+#if !defined(__linux__) && !defined(__APPLE__)
 		test_rename_dir_over_forced_directory_symlink();
 #endif
 	} else {
