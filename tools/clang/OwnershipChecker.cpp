@@ -1832,6 +1832,18 @@ static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
     return false;
   QualType IndexType = Index.getType(C.getASTContext());
   QualType UpperType = Upper->getType();
+  /* A constant index (a->v[0]) has no declared type of its own: compare it
+   * as a value of the count's type, when it fits. */
+  if (auto Concrete = Index.getAs<nonloc::ConcreteInt>())
+    if (UpperType->isIntegralOrEnumerationType() &&
+        !Concrete->getValue().isNegative() &&
+        Concrete->getValue().getActiveBits() <
+            C.getASTContext().getIntWidth(UpperType)) {
+      Index = C.getSValBuilder().makeIntVal(
+          Concrete->getValue().getZExtValue(), UpperType);
+      DefinedIndex = Index.getAs<DefinedOrUnknownSVal>();
+      IndexType = UpperType;
+    }
   // hasSameType()'s exact canonical-type identity is the wrong tool here:
   // when Index is a concrete integer (e.g. a loop's own "i = 0"
   // initializer, taken on the first-iteration path before i turns
@@ -1996,10 +2008,51 @@ public:
       C.addTransition(State);
   }
 
+  /* A field declared withtok(F), F a duplicable token that is not dynamic
+   * storage: every store into it must supply F (OwnershipType's assignment
+   * rule) or the null pointer, so a read carries F wherever the path proves
+   * the field is not null. */
+  static void readTokenedField(const MemberExpr *Member, SVal Value,
+                               CheckerContext &C) {
+    const auto *Field = dyn_cast<FieldDecl>(Member->getMemberDecl());
+    if (!Field || !Field->getType()->isPointerType())
+      return;
+    ProgramStateRef State = C.getState();
+    bool Changed = false;
+    for (const AnnotateAttr *Attr : Field->specific_attrs<AnnotateAttr>()) {
+      StringRef FamilyName = Attr->getAnnotation();
+      if (!FamilyName.consume_front("withtok:") || FamilyName.empty() ||
+          FamilyName.contains(':') || FamilyName.contains('('))
+        continue;
+      const TypedefNameDecl *Token =
+          findTokenSort(C.getASTContext(), FamilyName);
+      std::optional<CapabilityKind> Kind =
+          dialectTokenKind(C.getASTContext(), FamilyName);
+      if (!Token || !Kind || *Kind != CapabilityKind::Duplicable ||
+          hasQualifier(Token, "qual:dynamic_storage"))
+        continue;
+      std::optional<DefinedOrUnknownSVal> Defined =
+          Value.getAs<DefinedOrUnknownSVal>();
+      if (!Defined || State->assume(*Defined, false))
+        continue;
+      State = setUnderlyingToken(State, Value,
+                                 &C.getASTContext().Idents.get(FamilyName),
+                                 CapabilityKind::Duplicable);
+      Changed = true;
+    }
+    if (Changed)
+      C.addTransition(State);
+  }
+
   void checkPostStmt(const ImplicitCastExpr *Cast,
                      CheckerContext &C) const {
     if (Cast->getCastKind() != CK_LValueToRValue)
       return;
+    if (const auto *Member =
+            dyn_cast<MemberExpr>(Cast->getSubExpr()->IgnoreParenImpCasts())) {
+      readTokenedField(Member, C.getSVal(Cast), C);
+      return;
+    }
     const auto *Access = dyn_cast<ArraySubscriptExpr>(
         Cast->getSubExpr()->IgnoreParenImpCasts());
     if (!Access)

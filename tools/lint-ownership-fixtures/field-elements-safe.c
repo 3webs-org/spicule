@@ -43,3 +43,24 @@ int field_words_replace(struct field_words *w, size_t i,
 	w->v[i] = copy;
 	return 1;
 }
+
+/* A scalar field withtok(null_terminated): stores supply the token or
+ * null, so a read carries it once the path proves the field nonnull. */
+struct field_entry {
+	char *name withtok(null_terminated);
+};
+
+__attribute__((nonnull))
+size_t field_entry_name_length(const struct field_entry *e)
+{
+	if (!e->name)
+		return 0;
+	return field_string_length(e->name);
+}
+
+__attribute__((nonnull))
+void field_entry_rename(struct field_entry *e, const char *s withtok(null_terminated))
+{
+	char *copy withtok(null_terminated) = field_string_copy(s);
+	e->name = copy;
+}

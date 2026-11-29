@@ -30,3 +30,19 @@ void field_words_store_unterminated(struct field_words *w, char *bytes)
 		return;
 	w->v[0] = bytes; /* ownership-expect: capability-missing (stored value carries no null_terminated token) */
 }
+
+struct field_entry {
+	char *name withtok(null_terminated);
+};
+
+__attribute__((nonnull))
+size_t field_entry_unchecked(const struct field_entry *e)
+{
+	return field_string_length(e->name); /* ownership-expect: capability-missing (the field may hold null) */
+}
+
+__attribute__((nonnull))
+void field_entry_store_unterminated(struct field_entry *e, char *bytes)
+{
+	e->name = bytes; /* ownership-expect: type-mismatch (stored value carries no null_terminated token) */
+}
