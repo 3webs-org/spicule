@@ -92,7 +92,7 @@ typedef unsigned long SIZE_T;
 #define MEM_RESERVE  0x00002000
 #define PAGE_NOACCESS  0x01
 #define PAGE_READWRITE 0x04
-#if !defined(__linux__) && !defined(__APPLE__)
+#if !(defined(__linux__) || defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 NTSTATUS NTAPI NtAllocateVirtualMemory(HANDLE, void **, unsigned long, SIZE_T *, ULONG, ULONG);
 NTSTATUS NTAPI NtProtectVirtualMemory(HANDLE, void **, SIZE_T *, ULONG, ULONG *);
 #endif
@@ -1966,7 +1966,7 @@ int main(int argc, char **argv)
 #else
 		struct sigaction sa;
 		void *base = NULL;
-#if !defined(__linux__) && !defined(__APPLE__)
+#if !(defined(__linux__) || defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 		SIZE_T size = 4096;
 		ULONG oldprot = 0;
 		NTSTATUS st;
@@ -1981,7 +1981,7 @@ int main(int argc, char **argv)
 		 * so the write below faults on memory that genuinely exists
 		 * (segv_code()'s NtQueryVirtualMemory() must see MEM_COMMIT).
 		 * A POSIX kernel gets the same shape from mmap() + mprotect(). */
-#if !defined(__linux__) && !defined(__APPLE__)
+#if !(defined(__linux__) || defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 		st = NtAllocateVirtualMemory(NtCurrentProcess(), &base, 0, &size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 		if (!NT_SUCCESS(st) || !base) _Exit(93);   /* setup failed; not what this test checks */
 		st = NtProtectVirtualMemory(NtCurrentProcess(), &base, &size, PAGE_NOACCESS, &oldprot);

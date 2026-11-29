@@ -113,7 +113,7 @@ int main(int argc, char **argv)
 	canonical = realpath("/dev", 0);
 	/* Only the NT backend synthesizes /dev; a POSIX kernel's own /dev
 	 * canonicalizes to the same string but is a real file system. */
-#if !defined(__linux__) && !defined(__APPLE__)
+#if !(defined(__linux__) || defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 	synthetic_dev = canonical && !strcmp(canonical, "/dev");
 #else
 	synthetic_dev = 0;

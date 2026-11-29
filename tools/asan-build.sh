@@ -638,6 +638,10 @@ echo "$TAG: $nsrc of $((nsrc + nskip)) src/*.c compiled natively ($nskip skipped
 not_native()
 {
 	case $1 in
+	posix-dl-darwin)
+		echo "loads Mach-O dylib fixtures (test/dl-darwin-fixtures/) that only the PLATFORM=darwin build produces, through src/dlfcn/darwin/plat_dlfcn.c, which this NT-backend build does not compile. Covered by the macOS CI legs" ;;
+	fork-fds)
+		echo "checks that fork() and waitpid() leave each descriptor naming the same kernel object, the POSIX backends' invariant. The NT backend this build links re-duplicates every handle around the clone on purpose (RtlCloneUserProcess copies only inheritable handles; see src/process/fork.c), and here the child's fstat() of the duplicated pipe handles does not match the parent's (measured in CI), so the test would assert a POSIX property against NT's handle model as this shim presents it. Covered natively on Linux and macOS, and by the real-Windows legs" ;;
 	posix-dl)
 		echo "calls spicule_rpath_load/_sym/_error to demonstrate how much of dlfcn.h already exists; those live in src/internal/rpath.c, which is NT-only (LdrLoadDll/LdrGetProcedureAddress against a real NT image) and so is excluded from this build -- see obj/asan/skipped.txt. Its dlfcn/mman/termios/spawn clauses are fenced UNIMPL/N-A anyway; the live parts run under 'make check'" ;;
 	rpath)
