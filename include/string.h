@@ -132,6 +132,7 @@ withtok(null_terminated)
 char *strdup (const char * withtok(null_terminated));
 grants_thread_token(errno_grounds)
 withtok(heap_allocated)
+withtok(null_terminated)
 char *strndup (const char *, size_t);
 withtok(null_terminated)
 char *strsignal(int) __attribute__((__pure__));
