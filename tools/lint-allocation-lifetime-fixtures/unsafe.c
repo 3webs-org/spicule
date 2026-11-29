@@ -112,7 +112,7 @@ void leaked_sentinel_result(int fail)
  * out_param_transfer, but the transfer only happens on one branch: this
  * must still be caught on the path that returns without ever reaching
  * `*out = buf`. */
-void out_param_transfer_conditional_leak(void **out withtok(heap_allocated),
+void out_param_transfer_conditional_leak(void **out withtok(heap_allocated) out_only,
                                          int ok)
 {
 	void *buf = malloc(8);
@@ -136,7 +136,7 @@ void out_param_transfer_unannotated(void **out)
  * allocation still belongs to THIS frame, exactly as include/wordexp.h's
  * real wordexp_t.we_wordv/pv_pack() pairing is proven not to leak the array
  * it produces on any of expand_impl()'s own error paths. */
-void fill_word_vector_leaks_on_error_path(struct word_vector *out, int fail)
+void fill_word_vector_leaks_on_error_path(struct word_vector *out out_only, int fail)
 {
 	void *items = pack_items();
 	if (fail)

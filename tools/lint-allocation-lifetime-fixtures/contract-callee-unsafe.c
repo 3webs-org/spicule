@@ -1,0 +1,52 @@
+/* Callee side of the owning-slot contracts a caller relies on when the
+ * analysis does not inline a call: each of these breaks one, and must be
+ * reported in the callee itself. */
+#include "stubs.h"
+
+struct owned_box {
+	char *text withtok(heap_allocated);
+	size_t n;
+};
+
+/* `T **p withtok(F)`: on return *p holds a live allocation or null. */
+void out_left_dangling(char **p withtok(heap_allocated))
+{
+	free(*p);
+} /* allocation-lifetime-expect: owning slot left holding a released allocation */
+
+void out_overwritten_without_release(char **p withtok(heap_allocated))
+{
+	*p = malloc(8);
+} /* allocation-lifetime-expect: what the caller handed over is neither kept nor released */
+
+/* An owning field reached through a struct pointer: the same contract. */
+void field_left_dangling(struct owned_box *b)
+{
+	free(b->text);
+} /* allocation-lifetime-expect: owning field left holding a released allocation */
+
+void field_overwritten_without_release(struct owned_box *b)
+{
+	b->text = malloc(8);
+} /* allocation-lifetime-expect: the field's old allocation is neither kept nor released */
+
+/* `struct S *p consume(F)`: every owning field released, then null. */
+void consume_nulls_without_release(struct owned_box *b consume(heap_allocated))
+{
+	b->text = 0;
+} /* allocation-lifetime-expect: consumed field nulled without being released */
+
+/* out_only: the slot is written, never taken. */
+void init_releases_what_it_does_not_own(char **p withtok(heap_allocated) out_only)
+{
+	free(*p); /* allocation-lifetime-expect: out_only entry value is not the callee's to release */
+	*p = malloc(8);
+}
+
+void init_text(char **p withtok(heap_allocated) out_only);
+void caller_overwrites_live_allocation(void)
+{
+	char *text = malloc(8);
+	init_text(&text); /* allocation-lifetime-expect: out_only call overwrites a live allocation */
+	free(text);
+} /* allocation-lifetime-expect: the overwritten allocation is leaked */

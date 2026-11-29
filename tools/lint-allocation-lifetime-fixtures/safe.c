@@ -153,7 +153,7 @@ void sentinel_result(int fail)
 
 /* The ordinary out-parameter idiom: the caller's slot is reached through
  * one dereference of a parameter, not by name or member access. */
-void out_param_transfer(void **out withtok(heap_allocated))
+void out_param_transfer(void **out withtok(heap_allocated) out_only)
 {
 	*out = malloc(8);
 }
@@ -178,7 +178,7 @@ void *pack_items(void)
  * own single path (see unsafe.c's fill_word_vector_leaks_on_error_path()
  * for the same shape's leak on an error path that never reaches the
  * assignment). */
-void fill_word_vector(struct word_vector *out)
+void fill_word_vector(struct word_vector *out out_only)
 {
 	out->items = pack_items();
 }

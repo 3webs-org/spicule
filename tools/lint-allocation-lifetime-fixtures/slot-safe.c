@@ -139,3 +139,29 @@ char *load_all_chunks(void)
 	if (!buf) buf = malloc(1);
 	return buf;
 }
+
+/* `struct S *p consume(F)`: the callee releases every owning field of *p
+ * and leaves it null, inlined or not. */
+struct owned_words {
+	char *text withtok(heap_allocated);
+	size_t n;
+};
+void release_words(struct owned_words *w consume(heap_allocated));
+void release_words(struct owned_words *w consume(heap_allocated))
+{
+	free(w->text);
+	w->text = 0;
+	w->n = 0;
+}
+void release_words_opaque(struct owned_words *w consume(heap_allocated));
+
+void words_released_by_contract(void)
+{
+	struct owned_words a, b;
+	a.text = malloc(8);
+	a.n = 0;
+	b.text = malloc(8);
+	b.n = 0;
+	release_words(&a);
+	release_words_opaque(&b);
+}

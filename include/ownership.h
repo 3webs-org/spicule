@@ -139,6 +139,14 @@
 	__ownership_attr("withouttok:" #token_name)
 #define consume(token_name) \
 	__ownership_attr("consume:" #token_name)
+/* On an owning out-parameter (`T **p withtok(F)`, or a struct pointer
+ * whose fields own): the slot is written, never taken. By default an
+ * owning slot always holds an owned allocation or null, so the callee owns
+ * what it finds there and must keep or release it. out_only marks an
+ * initializer instead: the caller may pass uninitialized storage, the
+ * callee may overwrite it without releasing it and must not release it,
+ * and the caller must not have a live allocation there. */
+#define out_only __ownership_attr("out_only")
 #define consume_any(token_name) \
 	__ownership_attr("consume_any:" #token_name)
 #define grant(token_name) \

@@ -83,7 +83,7 @@ void compact_without_clearing(struct owned_text *v, size_t n, int (*same)(size_t
 	}
 	for (i = 0; i < n; i++)
 		free(v[i].text); /* allocation-lifetime-expect: read of a moved-out owner */
-}
+} /* allocation-lifetime-expect: the caller's slots are left holding released allocations */
 
 /* Two pointer parameters may name the same array: a move out through one
  * and a release through the other is the same double release when they
@@ -95,7 +95,7 @@ void move_through_one_name_release_through_another(struct owned_text *a,
 	kept = a[0];
 	free(b[0].text); /* allocation-lifetime-expect: read of a possibly moved-out owner through another pointer */
 	free(kept.text);
-}
+} /* allocation-lifetime-expect: b[0] is left holding a released allocation */
 
 void stash_slots(struct owned_text *slots);
 struct owned_text *fetch_slots(void);
@@ -114,7 +114,7 @@ void move_out_of_escaped_local(void)
 	kept = slots[0];
 	free(again[0].text); /* allocation-lifetime-expect: read of a possibly moved-out owner through an escaped address */
 	free(kept.text);
-} /* allocation-lifetime-expect: the unannotated stash_slots() does not take the allocation, and after it the slot may hold anything, so the malloc is never proven released */
+}
 
 /* What an owning out-parameter hands back belongs to the caller, inlined
  * or not: dropping it is a leak. */
@@ -124,3 +124,26 @@ void drop_out_parameter_result(void)
 	char *text = 0;
 	fill_owned_text(&text);
 } /* allocation-lifetime-expect: out-parameter result dropped */
+
+/* The struct consume contract checked from both sides. */
+struct owned_words {
+	char *text withtok(heap_allocated);
+	size_t n;
+};
+void release_words_opaque(struct owned_words *w consume(heap_allocated));
+
+void release_words_but_keep_pointer(struct owned_words *w consume(heap_allocated))
+{
+	free(w->text);
+} /* allocation-lifetime-expect: consume leaves an owning field non-null */
+
+void free_after_consume(void)
+{
+	struct owned_words w;
+	char *alias;
+	w.text = malloc(8);
+	w.n = 0;
+	alias = w.text;
+	release_words_opaque(&w);
+	free(alias); /* allocation-lifetime-expect: released by the consume contract already */
+} /* allocation-lifetime-expect: follow-on of the double release above */
