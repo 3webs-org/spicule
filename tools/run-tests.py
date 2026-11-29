@@ -83,11 +83,12 @@ def is_serial(path: Path) -> bool:
 
 
 def run_one(path: Path, runner: list[str], root: Path, timeout: int,
-            runtime: str | None) -> Result:
+            profile: dict[str, str]) -> Result:
     environment = os.environ.copy()
     if runner:
         environment["WINEDEBUG"] = "-all"
         environment["WINEDLLOVERRIDES"] = "winedbg.exe=d"
+    runtime = profile.get("runtime")
     if runtime:
         # Same env var tools/test-policy.py already reads for its own,
         # separate (Python-side) profile resolution -- here it carries the
@@ -98,6 +99,13 @@ def run_one(path: Path, runner: list[str], root: Path, timeout: int,
         # --profile leaves whatever this process already inherited alone,
         # rather than clearing it.
         environment["SPICULE_TEST_RUNTIME"] = runtime
+    # The declared host_arch/target_arch terms travel the same way, for
+    # test-policy.h's spicule_test_translated(): a target_arch the host
+    # runs only through a translator (x86_64 code on an arm64 Mac, under
+    # Rosetta) inherits that translator's deviations from the hardware.
+    for key in ("host_arch", "target_arch"):
+        if key in profile:
+            environment["SPICULE_TEST_" + key.upper()] = profile[key]
     with tempfile.TemporaryDirectory(prefix="work.", dir=root) as work:
         try:
             completed = run_captured(
@@ -225,7 +233,6 @@ def main() -> int:
             host == "x86_64" else "no"
         )
 
-    runtime = profile_values.get("runtime")
     results: dict[Path, Result] = {}
     serial = [path for path in executables if is_serial(path)]
     parallel = [path for path in executables if not is_serial(path)]
@@ -236,13 +243,13 @@ def main() -> int:
         with ThreadPoolExecutor(max_workers=args.jobs + bool(serial)) as pool:
             futures = {
                 pool.submit(run_one, path, runner, root,
-                            timeout_for(path, args.timeout), runtime): path
+                            timeout_for(path, args.timeout), profile_values): path
                 for path in parallel
             }
 
             def run_serial() -> list[Result]:
                 return [run_one(path, runner, root,
-                                timeout_for(path, args.timeout), runtime)
+                                timeout_for(path, args.timeout), profile_values)
                         for path in serial]
 
             serial_future = pool.submit(run_serial) if serial else None

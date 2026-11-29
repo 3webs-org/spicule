@@ -8,7 +8,7 @@
  * (sign-extended 32-bit) frame size.
  */
 
-#ifdef __leading_underscore
+#if defined(__leading_underscore) || defined(__APPLE__)
 # define _(s) _##s
 #else
 # define _(s) s

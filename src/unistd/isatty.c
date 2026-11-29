@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * NT-only; real Linux isatty() lives in src/unistd/linux/plat_isatty.c. */
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 #include <unistd.h>
 #include <errno.h>
 #include "libc.h"

@@ -53,7 +53,7 @@ static int fails;
  * anything meaningful once the one-entry premise is gone), this is
  * gated out entirely on Linux and replaced, in the #else branch, with
  * a real audit of src/misc/linux/pwd.c's own actual behavior. */
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 
 /* Mirrors src/misc/pwd.c's current_name(): whether this process's
  * environment lets the library know who "the current user" is at

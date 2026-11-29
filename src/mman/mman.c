@@ -41,6 +41,7 @@
  * public-header contract; transitive ABI declarations are intentional,
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
+#include <limits.h>
 #include <sys/mman.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,7 +51,7 @@
 #include "plat_mem.h"
 #include "plat_fd.h"
 
-#define MMAP_PAGE 4096u
+#define MMAP_PAGE ((unsigned)PAGESIZE)
 
 /* One live mapping. `live` is a one-bit-per-page bitmap (NULL means every
  * page is live); `locked` is two bits per page (0 unlocked, 1 locked, 2

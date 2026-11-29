@@ -43,9 +43,11 @@ def _terminate_tree(process: subprocess.Popen[bytes]) -> None:
     else:
         # start_new_session below makes the test the leader of a private
         # process group. Kill Wine and ordinary descendants together.
+        # macOS answers killpg() with EPERM, not ESRCH, when every member
+        # left in the group is a zombie awaiting its parent's wait().
         try:
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
 
 

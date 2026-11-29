@@ -22,9 +22,11 @@
  * ARCH=aarch64 platform even though rt_sigreturn(2) is Linux-only; the
  * __TINYC__ split below mirrors that file's own tcc accommodation.
  */
+#include "asm.h"
+
 .text
-.globl __spicule_sigreturn_trampoline
-__spicule_sigreturn_trampoline:
+.globl SYM(__spicule_sigreturn_trampoline)
+SYM(__spicule_sigreturn_trampoline):
 #ifdef __TINYC__
 	/* tcc's arm64-win32 assembler does not implement SVC. Never reached
 	 * on this platform regardless -- nothing on NT installs this. */

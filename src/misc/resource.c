@@ -120,7 +120,7 @@ static rlim_t data_cur = RLIM_INFINITY, data_max = RLIM_INFINITY;
  * spicule's own I/O -- there is no mmap in this library at all -- so the
  * enforcement point is our write paths, not the kernel's. */
 static rlim_t fsize_cur = RLIM_INFINITY, fsize_max = RLIM_INFINITY;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 /* RLIMIT_STACK/CORE/RSS/MEMLOCK: on Linux (unlike NT -- see this file's
  * own banner and include/sys/resource.h's) these four are genuinely
  * enforced by the kernel via prlimit64(2), so they get the exact same
@@ -303,7 +303,7 @@ int getrlimit(int resource, struct rlimit *rl)
 	case RLIMIT_FSIZE:
 		rl->rlim_cur = fsize_cur; rl->rlim_max = fsize_max;
 		break;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	case RLIMIT_STACK:
 		rl->rlim_cur = stack_cur; rl->rlim_max = stack_max;
 		break;
@@ -405,7 +405,7 @@ int setrlimit(int resource, const struct rlimit *rl)
 		fsize_cur = rl->rlim_cur;
 		fsize_max = rl->rlim_max;
 		return 0;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	case RLIMIT_STACK: case RLIMIT_CORE: case RLIMIT_RSS: case RLIMIT_MEMLOCK:
 		/* Real on Linux: prlimit64(2) genuinely enforces all four (see
 		 * this file's own banner and include/sys/resource.h's setrlimit()
@@ -523,7 +523,7 @@ int getpriority(int which, id_t who) // NOLINT(bugprone-easily-swappable-paramet
 	}
 	{
 		int r = __plat_priority_get(h, &nice_value);
-		if (!c) __plat_close(h);
+		if (!c) __plat_process_open_release(h);
 		if (r < 0) return -1;
 	}
 	return nice_value;
@@ -569,7 +569,7 @@ int setpriority(int which, id_t who, int value) // NOLINT(bugprone-easily-swappa
 	 * being changed" is the only way that can be true here, since
 	 * spicule's one-user model has nothing else to check. */
 	if (__plat_process_open((int)who, &h) < 0) return -1;
-	__plat_close(h);
+	__plat_process_open_release(h);
 	errno = EPERM;
 	return -1;
 }

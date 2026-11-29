@@ -323,7 +323,7 @@ static int exec_child(const char *self, const char *role)
 		fputs("buffered", f);           /* deliberately not flushed */
 		if (atexit(atexit_must_not_run)) return 4;
 		execl(self, self, "--exit", "0", (char *)0);
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 	} else if (!strcmp(role, "--exec-pid")) {
 		/* The real-exec bar, per src/process/exec.c's own banner:
 		 * on Linux execve() must replace THIS OS process's image in
@@ -982,7 +982,7 @@ int main(int argc, char **argv)
 		return argv_child(argc, argv);
 	if (argc > 1 && (!strcmp(argv[1], "--argvl") || !strcmp(argv[1], "--argvl-env")))
 		return argvl_child(argc, argv);
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 	/* Reached only by the --exec-pid role's own execl() above, in the
 	 * SAME OS process if (and only if) that was a real in-place exec:
 	 * the pid it captured just before calling execl() is the value now
@@ -996,7 +996,7 @@ int main(int argc, char **argv)
 	CHECK(run_role(argv[0], "--exec-vp") == 0);
 	CHECK(run_role(argv[0], "--exec-ve") == 0);
 	CHECK(run_role(argv[0], "--exec-vpe") == 0);
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 	/* src/process/exec.c's real, in-place execve() on Linux: getpid()
 	 * must be unchanged across the exec, not merely the exec'd
 	 * program's output -- see exec_child()'s own "--exec-pid" comment

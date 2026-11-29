@@ -25,22 +25,24 @@
  * falling through, exactly mirroring the x86_64 file's rcx/rip
  * handling for the same reason.
  */
+#include "asm.h"
+
 	.text
-	.globl setjmp
-	.globl _setjmp
-	.globl sigsetjmp
-	.type setjmp,%function
-	.type _setjmp,%function
-	.type sigsetjmp,%function
-sigsetjmp:
+	.globl SYM(setjmp)
+	.globl SYM(_setjmp)
+	.globl SYM(sigsetjmp)
+	FUNC_TYPE(setjmp)
+	FUNC_TYPE(_setjmp)
+	FUNC_TYPE(sigsetjmp)
+SYM(sigsetjmp):
 	sub	sp, sp, #32
 	stp	x0, x30, [sp]
-	bl	__sigsetjmp_save
+	bl	SYM(__sigsetjmp_save)
 	ldp	x0, x30, [sp]
 	add	sp, sp, #32
 	b	1f
-setjmp:
-_setjmp:
+SYM(setjmp):
+SYM(_setjmp):
 1:
 	stp	x19, x20, [x0, #0]
 	stp	x21, x22, [x0, #16]
@@ -56,4 +58,4 @@ _setjmp:
 	stp	d14, d15, [x0, #152]
 	mov	x0, #0
 	ret
-	.size setjmp, . - setjmp
+	FUNC_SIZE(setjmp)

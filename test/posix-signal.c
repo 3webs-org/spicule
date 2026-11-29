@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <sys/mman.h>
 #include <signal.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -91,8 +92,10 @@ typedef unsigned long SIZE_T;
 #define MEM_RESERVE  0x00002000
 #define PAGE_NOACCESS  0x01
 #define PAGE_READWRITE 0x04
+#if !(defined(__linux__) || defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 NTSTATUS NTAPI NtAllocateVirtualMemory(HANDLE, void **, unsigned long, SIZE_T *, ULONG, ULONG);
 NTSTATUS NTAPI NtProtectVirtualMemory(HANDLE, void **, SIZE_T *, ULONG, ULONG *);
+#endif
 
 extern char **environ;
 static char *self;   /* argv[0], set in main(); used to re-spawn ourselves */
@@ -1963,9 +1966,11 @@ int main(int argc, char **argv)
 #else
 		struct sigaction sa;
 		void *base = NULL;
+#if !(defined(__linux__) || defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 		SIZE_T size = 4096;
 		ULONG oldprot = 0;
 		NTSTATUS st;
+#endif
 
 		memset(&sa, 0, sizeof sa);
 		sa.sa_sigaction = code_exit_handler;
@@ -1974,11 +1979,19 @@ int main(int argc, char **argv)
 
 		/* A real, committed page -- then immediately made PAGE_NOACCESS,
 		 * so the write below faults on memory that genuinely exists
-		 * (segv_code()'s NtQueryVirtualMemory() must see MEM_COMMIT). */
+		 * (segv_code()'s NtQueryVirtualMemory() must see MEM_COMMIT).
+		 * A POSIX kernel gets the same shape from mmap() + mprotect(). */
+#if !(defined(__linux__) || defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 		st = NtAllocateVirtualMemory(NtCurrentProcess(), &base, 0, &size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 		if (!NT_SUCCESS(st) || !base) _Exit(93);   /* setup failed; not what this test checks */
 		st = NtProtectVirtualMemory(NtCurrentProcess(), &base, &size, PAGE_NOACCESS, &oldprot);
 		if (!NT_SUCCESS(st)) _Exit(93);
+#else
+		base = mmap(0, (size_t)sysconf(_SC_PAGESIZE), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (base == MAP_FAILED) _Exit(93);
+		*(volatile int *)base = 0;
+		if (mprotect(base, (size_t)sysconf(_SC_PAGESIZE), PROT_NONE) != 0) _Exit(93);
+#endif
 		*(volatile int *)base = 1;
 		_Exit(90);   /* must not be reached */
 #endif

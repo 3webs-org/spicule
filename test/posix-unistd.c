@@ -1224,7 +1224,7 @@ static void test_mkdirat(void)
  * it, mknod.html's own "[EPERM] The invoking process does not have
  * appropriate privileges and the file type is not FIFO-special" and no
  * file if it did not. */
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 static void test_mkfifo_mknod_stubs(void)
 {
 	struct stat st;
@@ -1460,7 +1460,7 @@ static void test_sync(void)
 	CHECK(unlink("sy.txt") == 0);
 }
 
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 /* ============================================================
  * syncfs / acct / brk / sbrk / setusershell family (Linux backends)
  *
@@ -1529,7 +1529,9 @@ static void test_brk_sbrk_linux(void)
  * happens to be identical to close's in that table's aarch64/x86_64
  * rows, so this is independent data, not a shared macro this file
  * would otherwise have to import from a test it does not include. */
-#if defined(__aarch64__)
+#if defined(__APPLE__)
+#define SPICULE_TEST_SYS_getpid 20 /* XNU's SYS_getpid, both architectures */
+#elif defined(__aarch64__)
 #define SPICULE_TEST_SYS_getpid 172
 #elif defined(__x86_64__)
 #define SPICULE_TEST_SYS_getpid 39
@@ -2507,7 +2509,7 @@ int main(void)
 	test_lockf();
 	test_getentropy();
 	test_sync();
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 	test_syncfs_linux();
 	test_acct_linux();
 	test_brk_sbrk_linux();

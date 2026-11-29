@@ -112,7 +112,7 @@
 #include <string.h>
 #include <errno.h>
 #include "libc.h"
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 #include "condrv.h"
 #include "conin.h"
 #endif
@@ -120,7 +120,7 @@
 #include "kernel32.h"
 #endif
 
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 /* Everything below is the NT backend proper -- see this file's own
  * banner above for why the Linux build never reaches this point at
  * all (src/termios/linux/plat_termios.c supplies these same eleven

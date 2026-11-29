@@ -317,7 +317,7 @@ int main(int argc, char **argv)
 		rmdir(PATHDIR);
 		return 77;
 	}
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	snprintf(pathdir, sizeof pathdir, "%s/" PATHDIR, cwd);
 #else
 	snprintf(pathdir, sizeof pathdir, "%s\\" PATHDIR, cwd);

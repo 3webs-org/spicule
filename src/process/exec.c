@@ -30,7 +30,7 @@
 
 int execve(const char *path, char *const argv[], char *const envp[])
 {
-#if !defined(__linux__)
+#if !defined(__linux__) && !defined(__APPLE__)
 	int pid, status;
 #endif
 	struct stat st;
@@ -39,7 +39,7 @@ int execve(const char *path, char *const argv[], char *const envp[])
 		errno = EACCES;
 		return -1;
 	}
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	/* The real thing: getpid() after this returns unchanged, unlike the
 	 * fork+wait stand-in below. A failed real execve() already leaves
 	 * the process image untouched (exec.html's promise for a failed

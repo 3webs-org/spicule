@@ -210,7 +210,7 @@ FILE *popen(const char *cmd, const char *mode) // NOLINT(bugprone-easily-swappab
 		return 0;
 	}
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	shell = __find_program("sh", 1);
 #else
 	{
@@ -222,7 +222,7 @@ FILE *popen(const char *cmd, const char *mode) // NOLINT(bugprone-easily-swappab
 	if (!shell) { pid = -1; }
 	else {
 		argv[0] = shell;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 		argv[1] = (char *)"-c";
 #else
 		argv[1] = (char *)"/c";

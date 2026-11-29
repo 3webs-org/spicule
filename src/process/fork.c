@@ -78,12 +78,22 @@
 #include "plat_process.h"
 #include "plat_thread.h"
 
+/* The inheritance marking below is the NT backend's: RtlCloneUserProcess
+ * copies only handles marked inheritable. A POSIX kernel's fork() gives
+ * the child every descriptor under its own number, and re-duplicating
+ * them here would move each slot onto a new kernel descriptor, breaking
+ * the slot-number == descriptor-number correspondence dup2() relies on
+ * (measured on Darwin, where slot 2 named kernel fd 1 after fork, and on
+ * Linux, where fstat() on a pipe's slot in the child reported another
+ * object's inode). The Linux and Darwin backends skip it. */
+
 /* Set/clear OBJ_INHERIT on one open descriptor's handle in place:
  * NtDuplicateObject with the attribute asked for, then close the old
  * handle and keep the new one under the same fd number.
  * DUPLICATE_SAME_ATTRIBUTES is deliberately not used -- it would copy the
  * source's attributes instead of changing them, backwards from the point
  * here (same reason mark_children_inheritable avoids it). */
+#if !defined(__linux__) && !defined(__APPLE__)
 static void set_fd_inherit(int i, int inherit)
 {
 	__plat_handle_t dup;
@@ -94,6 +104,7 @@ static void set_fd_inherit(int i, int inherit)
 		__mq_fd_replaced(i, dup);
 	}
 }
+#endif
 
 /* Mark every open descriptor's handle inheritable so
  * RtlCloneUserProcess's INHERIT_HANDLES flag carries it into the child --
@@ -101,8 +112,10 @@ static void set_fd_inherit(int i, int inherit)
  * them and only exec drops them (see this file's header comment). */
 static void mark_fds_inheritable(void)
 {
+#if !defined(__linux__) && !defined(__APPLE__)
 	int i;
 	for (i = 0; i < FD_MAX; i++) set_fd_inherit(i, 1);
+#endif
 }
 
 /* Undo that for the close-on-exec descriptors, once the clone has been
@@ -111,9 +124,11 @@ static void mark_fds_inheritable(void)
  * InheritHandles=TRUE would copy it into a new program. */
 static void unmark_cloexec_fds(void)
 {
+#if !defined(__linux__) && !defined(__APPLE__)
 	int i;
 	for (i = 0; i < FD_MAX; i++)
 		if (__fds[i].flags & O_CLOEXEC) set_fd_inherit(i, 0);
+#endif
 }
 
 /* Set (inherit != 0) or clear the OBJ_INHERIT attribute on every tracked
@@ -125,6 +140,9 @@ static void unmark_cloexec_fds(void)
  * and the __children pointer aiming at them, travel with the clone. */
 static void mark_children_inheritable(int inherit)
 {
+#if defined(__linux__) || defined(__APPLE__)
+	(void)inherit;
+#else
 	int i;
 	for (i = 0; i < __child_cap; i++) {
 		__plat_handle_t dup;
@@ -134,6 +152,7 @@ static void mark_children_inheritable(int inherit)
 			__children[i].h = dup;
 		}
 	}
+#endif
 }
 
 static pid_t fork_impl(int run_handlers)
@@ -216,8 +235,8 @@ static pid_t fork_impl(int run_handlers)
 		 * fail the fork: the child still runs, but it is unwaitable --
 		 * waitpid() only ever consults the table (src/process/wait.c) --
 		 * the same tradeoff __spawn makes. */
-		__plat_close(r.process);
-		if (r.job) __plat_close(r.job);
+		__plat_process_close(r.process);
+		if (r.job) __plat_process_close(r.job);
 	}
 	/* Still suspended: repair the WOW64-specific clone damage, if any,
 	 * before the child runs a single instruction. Guarded to x86/x86_64

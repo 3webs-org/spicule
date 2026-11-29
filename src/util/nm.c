@@ -4,12 +4,15 @@
  * nm(1p): `nm [-g] [-p] [-u] [-v] [file...]`
  * Spec: https://pubs.opengroup.org/onlinepubs/9699919799/utilities/nm.html
  *
- * Scope: ELF64 (aarch64/x86_64) object files only, matching this build's
- * native-Linux target (src/dlfcn/linux/plat_dlfcn.c). PE is not attempted:
+ * Scope: ELF64 (aarch64/x86_64) object files, matching this build's
+ * native-Linux target (src/dlfcn/linux/plat_dlfcn.c), and 64-bit
+ * little-endian Mach-O objects, the native format of the Darwin build
+ * (read by macho_collect() below: LC_SYMTAB's nlist_64 entries, typed by
+ * the section each defined symbol lives in). PE is not attempted:
  * this project's PE parsing (src/internal/pe.c/pe.h) walks a *mapped
  * executable image's* export directory, a different on-disk structure
- * from a COFF *object file's* symbol table. A file not starting "\x7fELF"
- * is reported as unrecognized, never guessed at as PE. This project ships
+ * from a COFF *object file's* symbol table. A file that is neither ELF
+ * nor Mach-O is reported as unrecognized, never guessed at as PE. This project ships
  * no <elf.h>; this file keeps its own local Ehdr/Shdr/Sym copy,
  * cross-checked field-for-field against plat_dlfcn.c's.
  *
@@ -325,6 +328,174 @@ static const char *strtab_name(const char *strtab, size_t strtab_size, uint32_t 
 
 /* ==== one file operand ====================================================== */
 
+/* ==== reading one 64-bit Mach-O object's symbol table ===================== */
+
+#define MACHO_MAGIC_64 0xfeedfacfu
+#define MACHO_LC_SEGMENT_64 0x19u
+#define MACHO_LC_SYMTAB 0x2u
+#define MACHO_N_STAB 0xe0u
+#define MACHO_N_TYPE 0x0eu
+#define MACHO_N_EXT 0x01u
+#define MACHO_N_UNDF 0x0u
+#define MACHO_N_ABS 0x2u
+#define MACHO_N_SECT 0xeu
+#define MACHO_N_WEAK_REF 0x0040u
+#define MACHO_N_WEAK_DEF 0x0080u
+#define MACHO_MAX_SECTS 255
+
+struct macho_header_64 {
+	uint32_t magic;
+	int32_t cputype, cpusubtype;
+	uint32_t filetype, ncmds, sizeofcmds, flags, reserved;
+};
+
+struct macho_load_command {
+	uint32_t cmd, cmdsize;
+};
+
+struct macho_segment_command_64 {
+	uint32_t cmd, cmdsize;
+	char segname[16];
+	uint64_t vmaddr, vmsize, fileoff, filesize;
+	int32_t maxprot, initprot;
+	uint32_t nsects, flags;
+};
+
+struct macho_section_64 {
+	char sectname[16], segname[16];
+	uint64_t addr, size;
+	uint32_t offset, align, reloff, nreloc, flags, reserved1, reserved2, reserved3;
+};
+
+struct macho_symtab_command {
+	uint32_t cmd, cmdsize, symoff, nsyms, stroff, strsize;
+};
+
+struct macho_nlist_64 {
+	uint32_t n_strx;
+	uint8_t n_type, n_sect;
+	uint16_t n_desc;
+	uint64_t n_value;
+};
+
+static int is_macho64(const unsigned char *buf, size_t size)
+{
+	uint32_t magic;
+	if (size < sizeof(struct macho_header_64)) return 0;
+	memcpy(&magic, buf, sizeof magic);
+	return magic == MACHO_MAGIC_64;
+}
+
+/* The section's letter: 'T' code, 'D' initialized data, 'B' zero-fill,
+ * 'S' any other section -- what Darwin's own nm(1) prints. */
+static char macho_section_letter(const struct macho_section_64 *sec)
+{
+	if (!strncmp(sec->segname, "__TEXT", 16) && !strncmp(sec->sectname, "__text", 16)) return 'T';
+	if (!strncmp(sec->sectname, "__bss", 16) || !strncmp(sec->sectname, "__common", 16)) return 'B';
+	if (!strncmp(sec->segname, "__DATA", 16) && !strncmp(sec->sectname, "__data", 16)) return 'D';
+	return 'S';
+}
+
+/* Fills *out_syms and *out_n from a 64-bit little-endian Mach-O object.
+ * Returns 0, or 1 after a diagnostic naming `path`. */
+static int macho_collect(const char *path, const unsigned char *buf, size_t size,
+                         int opt_g, int opt_u, struct nm_sym **out_syms, size_t *out_n)
+	__attribute__((nonnull(1, 2, 6, 7)));
+static int macho_collect(const char *path, const unsigned char *buf, size_t size,
+                         int opt_g, int opt_u, struct nm_sym **out_syms, size_t *out_n)
+{
+	struct macho_header_64 mh;
+	struct macho_section_64 sects[MACHO_MAX_SECTS];
+	struct macho_symtab_command st;
+	size_t off = sizeof mh, nsects = 0, i, nout = 0;
+	struct nm_sym *out;
+	int have_symtab = 0;
+	uint32_t c;
+
+	memset(&st, 0, sizeof st);
+	memcpy(&mh, buf, sizeof mh);
+	if (mh.sizeofcmds > size - sizeof mh) {
+		__util_diagf("nm: %s: corrupt Mach-O load commands\n", path);
+		return 1;
+	}
+	for (c = 0; c < mh.ncmds; c++) {
+		struct macho_load_command lc;
+		if (off > size - sizeof lc) break;
+		memcpy(&lc, buf + off, sizeof lc);
+		if (lc.cmdsize < sizeof lc || lc.cmdsize > size - off) {
+			__util_diagf("nm: %s: corrupt Mach-O load command\n", path);
+			return 1;
+		}
+		if (lc.cmd == MACHO_LC_SEGMENT_64 && lc.cmdsize >= sizeof(struct macho_segment_command_64)) {
+			struct macho_segment_command_64 seg;
+			uint32_t k;
+			memcpy(&seg, buf + off, sizeof seg);
+			for (k = 0; k < seg.nsects && nsects < MACHO_MAX_SECTS; k++) {
+				size_t so = off + sizeof seg + (size_t)k * sizeof(struct macho_section_64);
+				if (so > off + lc.cmdsize - sizeof(struct macho_section_64)) break;
+				memcpy(&sects[nsects++], buf + so, sizeof(struct macho_section_64));
+			}
+		} else if (lc.cmd == MACHO_LC_SYMTAB && lc.cmdsize >= sizeof st) {
+			memcpy(&st, buf + off, sizeof st);
+			have_symtab = 1;
+		}
+		off += lc.cmdsize;
+	}
+	if (!have_symtab || st.symoff > size || st.stroff > size ||
+	    (uint64_t)st.nsyms * sizeof(struct macho_nlist_64) > size - st.symoff ||
+	    st.strsize > size - st.stroff) {
+		__util_diagf("nm: %s: no symbols\n", path);
+		return 1;
+	}
+
+	out = __util_mallocarray(st.nsyms ? st.nsyms : 1, sizeof *out);
+	if (!out) {
+		__util_diagf("nm: %s: %s\n", path, strerror(ENOMEM));
+		return 1;
+	}
+	for (i = 0; i < st.nsyms; i++) {
+		struct macho_nlist_64 n;
+		const char *name;
+		unsigned kind;
+		char letter;
+		memcpy(&n, buf + st.symoff + i * sizeof n, sizeof n);
+		if (n.n_type & MACHO_N_STAB) continue;
+		name = strtab_name((const char *)(buf + st.stroff), st.strsize, n.n_strx);
+		if (!name || !*name) continue;
+		kind = n.n_type & MACHO_N_TYPE;
+		if (kind == MACHO_N_UNDF) letter = n.n_value ? 'C' : 'U';
+		else if (kind == MACHO_N_ABS) letter = 'A';
+		else if (kind == MACHO_N_SECT && n.n_sect >= 1 && n.n_sect <= nsects)
+			letter = macho_section_letter(&sects[n.n_sect - 1]);
+		else letter = '?';
+		if (letter == 'U' && (n.n_desc & MACHO_N_WEAK_REF)) letter = 'w';
+		else if (letter != 'U' && letter != 'C' && (n.n_desc & MACHO_N_WEAK_DEF)) letter = 'W';
+		if (!(n.n_type & MACHO_N_EXT) && letter != 'U' && letter != 'w')
+			letter = (char)tolower((unsigned char)letter);
+		if (opt_g && !(n.n_type & MACHO_N_EXT)) continue;
+		if (opt_u && letter != 'U' && letter != 'w') continue;
+		out[nout].name = name;
+		out[nout].value = n.n_value;
+		out[nout].type = letter;
+		nout++;
+	}
+	*out_syms = out;
+	*out_n = nout;
+	return 0;
+}
+
+static void print_syms(struct nm_sym *out, size_t nout, int opt_p, int opt_v)
+{
+	size_t i;
+	if (!opt_p) qsort(out, nout, sizeof *out, opt_v ? cmp_by_value : cmp_by_name);
+	for (i = 0; i < nout; i++) {
+		if (out[i].type == 'U' || out[i].type == 'w')
+			printf("                 %c %s\n", out[i].type, out[i].name);
+		else
+			printf("%016llx %c %s\n", (unsigned long long)out[i].value, out[i].type, out[i].name);
+	}
+}
+
 static int process_file(const char *path, int opt_g, int opt_u, int opt_p, int opt_v) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	int fd;
@@ -370,8 +541,18 @@ static int process_file(const char *path, int opt_g, int opt_u, int opt_p, int o
 		return 1;
 	}
 
+	if (is_macho64(buf, size)) {
+		rc = macho_collect(path, buf, size, opt_g, opt_u, &out, &nout);
+		if (!rc) {
+			print_syms(out, nout, opt_p, opt_v);
+			free(out);
+		}
+		free(buf);
+		return rc;
+	}
+
 	if (size < sizeof(Elf64_Ehdr) || memcmp(buf, "\x7f" "ELF", 4) != 0) {
-		__util_diagf("nm: %s: file format not recognized (not an ELF64 object)\n", path);
+		__util_diagf("nm: %s: file format not recognized (neither ELF64 nor 64-bit Mach-O)\n", path);
 		free(buf);
 		return 1;
 	}
@@ -433,14 +614,7 @@ static int process_file(const char *path, int opt_g, int opt_u, int opt_p, int o
 		}
 	}
 
-	if (!opt_p) qsort(out, nout, sizeof *out, opt_v ? cmp_by_value : cmp_by_name);
-
-	for (i = 0; i < nout; i++) {
-		if (out[i].type == 'U' || out[i].type == 'w')
-			printf("                 %c %s\n", out[i].type, out[i].name);
-		else
-			printf("%016llx %c %s\n", (unsigned long long)out[i].value, out[i].type, out[i].name);
-	}
+	print_syms(out, nout, opt_p, opt_v);
 
 	free(out);
 	free(buf);

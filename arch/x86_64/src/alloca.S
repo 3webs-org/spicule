@@ -6,7 +6,7 @@
  * each page for the guard page mechanism, and return the new space.
  */
 
-#ifdef __leading_underscore
+#if defined(__leading_underscore) || defined(__APPLE__)
 # define _(s) _##s
 #else
 # define _(s) s
@@ -16,7 +16,11 @@
 .globl _(alloca)
 _(alloca):
 	pop	%rdx			/* return address */
+#if defined(__linux__) || defined(__APPLE__)
+	mov	%rdi,%rax		/* System V: size in %rdi */
+#else
 	mov	%rcx,%rax
+#endif
 	add	$15,%rax
 	and	$-16,%rax		/* round up to 16 */
 	jz	2f

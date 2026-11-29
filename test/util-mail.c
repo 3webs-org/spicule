@@ -62,7 +62,7 @@ static int fails;
  * getuid() and ignores USERNAME entirely, so the only name that will ever
  * work there is whatever getpwuid(getuid())->pw_name already is on this
  * host. test_user is set up once in main() accordingly. */
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 static char test_user[256];
 #else
 static const char *test_user = "mtestuser";
@@ -277,7 +277,7 @@ static void roundtrip_test(void)
 	mkpath(err, sizeof err, "rt-err.txt");
 
 	setenv("MAIL", mbox, 1);
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 	setenv("USERNAME", "mtestuser", 1);
 #endif
 
@@ -423,7 +423,7 @@ static void header_injection_test(void)
 	mkpath(out, sizeof out, "hi-out.txt");
 	mkpath(err, sizeof err, "hi-err.txt");
 	setenv("MAIL", mbox, 1);
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 	setenv("USERNAME", "mtestuser", 1);
 #endif
 	write_file(bodyfile, "should not be delivered\n");
@@ -488,7 +488,7 @@ static void builtin_agreement_test(void)
 	mkpath(mbox, sizeof mbox, "bi-mbox");
 	mkpath(bodyfile, sizeof bodyfile, "bi-body.txt");
 	setenv("MAIL", mbox, 1);
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 	setenv("USERNAME", "mtestuser", 1);
 #endif
 
@@ -529,7 +529,7 @@ static void concurrent_append_test(void)
 
 	mkpath(mbox, sizeof mbox, "conc-mbox");
 	setenv("MAIL", mbox, 1);
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 	setenv("USERNAME", "mtestuser", 1);
 #endif
 
@@ -651,7 +651,7 @@ int main(int argc, char **argv)
 		return 77;
 	}
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 	{
 		struct passwd *pw = getpwuid(getuid());
 		if (!pw) {

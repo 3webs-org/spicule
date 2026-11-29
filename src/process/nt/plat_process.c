@@ -16,6 +16,7 @@
 #include "libc.h"
 #include "plat_process.h"
 #include "plat_misc.h"
+#include "plat_fd.h"
 
 /* ---- find_program.c: is this file something NT's loader can start? --- */
 
@@ -193,11 +194,16 @@ int __plat_process_times(__plat_handle_t h, __plat_handle_t job,
 
 /* No-op here: see plat_process.h's own comment on this call for why --
  * this backend has nothing to release. `h` stays queryable until
- * __child_remove()'s __plat_close(h) closes it, independent of whether
+ * __child_remove()'s __plat_process_close(h) closes it, independent of whether
  * wait.c has read this reap's exit code/times yet. */
 void __plat_process_reap_release(__plat_handle_t h)
 {
 	(void)h;
+}
+
+void __plat_process_close(__plat_handle_t h)
+{
+	__plat_close(h);
 }
 
 int __plat_process_resume(__plat_handle_t h)

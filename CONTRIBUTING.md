@@ -22,6 +22,36 @@ console mode and screen-buffer size go through the console driver directly
 (`src/internal/condrv.h`) and reach for kernel32 only when that protocol is
 not answered.
 
+On macOS spicule talks to libsystem_kernel, the lowest library in
+libSystem, and to nothing else in libSystem (libsystem_c,
+libsystem_pthread, libsystem_malloc, libdyld, ...). XNU's system-call
+numbers change between releases, so libsystem_kernel's wrappers are the
+stable floor, the way ntdll's are on NT. In practice:
+
+- Add a function to the `SPICULE_DARWIN_IMPORTS` list in
+  `src/internal/darwin/kern.h` and call it as `__k_<name>`; never declare
+  a libSystem function directly. A program links against
+  `lib/libSystem.tbd`, which exports only the four names startup needs,
+  so a direct call fails to link instead of quietly binding to the wrong
+  layer. Prefer the `$NOCANCEL` variants, which keep libpthread's
+  cancellation code out of the call.
+- Declare variadic functions (`open`, `fcntl`, `ioctl`) as variadic:
+  arm64 Darwin passes anonymous arguments on the stack.
+- spicule's public ABI keeps Linux's constant values. Translate every
+  number that crosses the boundary (errno, signals, flags, structure
+  layouts) through `src/internal/darwin/xlate.c` and `abi.h`.
+- A few things spicule needs are not public interfaces, because it
+  creates its own threads instead of using libpthread: the TSD slot
+  libsystem_kernel reads errno through, dyld's thread-local descriptors
+  (taken over once at startup, checked against the image's template, and
+  fatal on any mismatch), and `_mach_fork_child()` after a fork. See
+  `src/internal/darwin/tsd.h` and `tlv.c`; do not add to that list
+  without the same kind of startup check.
+- A program image must be dyld-loaded (arm64 macOS kills static images),
+  so the entry point is `__darwin_start` (`crt/darwin/crt1.c`), called
+  by dyld after it has loaded libSystem. libSystem's initializers run,
+  but nothing of spicule's goes through them.
+
 The shell under `src/sh/` is part of libc because `system()`, `popen()` and
 `wordexp()` require shell-language behavior that `cmd.exe` cannot provide.
 `sh/main.c` is a thin executable wrapper over the same in-process engine.

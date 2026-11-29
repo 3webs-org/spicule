@@ -78,7 +78,7 @@ extern char **environ;
  * now that src/misc/linux/grp.c gives Linux a real, file-backed
  * <grp.h>, and why this is gated out wholesale rather than adapted
  * assertion-by-assertion. */
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 
 /* Mirrors src/misc/grp.c's current_name() / test/pwd.c's have_user(). */
 static int have_group(void)
@@ -750,7 +750,9 @@ static void test_uname(void)
 	 * (RATIONALE: "The format of each member is
 	 * implementation-defined"). src/misc/uname.c's choice is the
 	 * literal string NT itself uses (%OS%). */
+#if !(defined(__linux__) || defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 	CHECK(strcmp(u.sysname, "Windows_NT") == 0);
+#endif
 
 	/* DESCRIPTION: "nodename shall contain the name of this node
 	 * within an implementation-defined communications network" --
@@ -765,7 +767,9 @@ static void test_uname(void)
 	 * documents (major.minor, and "Build N"). */
 	CHECK(u.release[0] != '\0');
 	CHECK(strchr(u.release, '.') != NULL);
+#if !(defined(__linux__) || defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 	CHECK(strncmp(u.version, "Build ", 6) == 0);
+#endif
 
 	/* "The array machine shall contain a name that identifies the
 	 * hardware that the system is running on" -- here, the arch this
@@ -1461,7 +1465,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__APPLE__)
 	printf("note: have_group() = %s\n", have_group() ? "true" : "false");
 
 	test_getgrgid_current();

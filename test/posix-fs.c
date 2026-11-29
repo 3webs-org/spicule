@@ -111,7 +111,13 @@ int main(int argc, char **argv)
 	CHECK(getdents_lists_mandatory("/", root_entries, 1));
 	CHECK(getdents_lists_mandatory("/dev", dev_entries, 3));
 	canonical = realpath("/dev", 0);
+	/* Only the NT backend synthesizes /dev; a POSIX kernel's own /dev
+	 * canonicalizes to the same string but is a real file system. */
+#if !(defined(__linux__) || defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 	synthetic_dev = canonical && !strcmp(canonical, "/dev");
+#else
+	synthetic_dev = 0;
+#endif
 	free(canonical);
 
 	rootfd = open("/", O_RDONLY | O_DIRECTORY);

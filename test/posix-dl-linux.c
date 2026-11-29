@@ -232,33 +232,12 @@ static void test_dt_init_array_runs_once_per_instance(const char *dir)
  * simply crashes and the PARENT observes that outcome via waitpid(),
  * never attempting to survive the fault itself.
  *
- * Deliberately called LAST in main(), after every other dlopen()-based
- * test in this file, not for any reason related to RELRO itself: this
- * process's own fork() (via src/process/fork.c's fork_impl(), shared,
- * non-platform-specific code) unconditionally dup()s and re-closes
- * every open descriptor around the clone(2) call to mark it NT-style
- * "inheritable" (mark_fds_inheritable()/unmark_cloexec_fds()) -- a
- * concept Linux's own fork() needs no help with at all (every fd is
- * already inherited by a real fork() child regardless), so this is
- * pure NT-shaped overhead on this platform, not a correctness
- * requirement. That overhead has been observed to leave THIS process's
- * own low-numbered descriptors (stdin/stdout/stderr) shuffled onto
- * different fd numbers, and a dlopen() call immediately following a
- * fork() in the same process then failed its own file-backed mmap()
- * with a genuine kernel ENODEV -- reproducible down to a ~20-line
- * standalone repro using nothing but fork()+mmap(MAP_FIXED)+open(),
- * and NOT reproducible through plain host glibc doing the identical
- * sequence, which points at src/process/fork.c's own NT-shaped
- * fd-inheritance dance interacting badly with this environment's
- * mmap() implementation specifically, not at anything in
- * src/dlfcn/linux/plat_dlfcn.c (the file this whole test suite exists
- * to exercise) or in a real, non-sandboxed Linux kernel. Fixing
- * fork.c's own Linux behavior is real, separate, out-of-scope
- * follow-up work -- ordering this one test last is what keeps its own
- * real, working fork()-based proof from disturbing any dlopen() this
- * file still needs to run afterward, without papering over or
- * silently rewriting behavior in a subsystem this test does not
- * own. */
+ * Called last in main(). It used to have to be: src/process/fork.c
+ * re-duplicated every descriptor around the clone (an NT handle-
+ * inheritance step), which moved this process's slots onto other kernel
+ * descriptors, and a later dlopen()'s file-backed mmap() then failed
+ * with ENODEV. fork.c no longer does that on Linux (test/fork-fds.c
+ * covers it); the order is kept because nothing is gained by moving it. */
 static void test_pt_gnu_relro_hardening(const char *dir)
 {
 	char path[4096];

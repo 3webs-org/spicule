@@ -1837,12 +1837,14 @@ int main(int argc, char **argv)
 		write_grep1_excerpt(greppath);
 	}
 
-	/* Builds test_envp = environ + one extra "MANPATH=<scratch>" entry
-	 * -- see test_envp's own comment above for why this is passed
-	 * directly to __spawn() rather than mutating this process's
-	 * environment via setenv()/putenv(). */
+	/* Builds test_envp = environ, minus any MANPATH it already has, plus
+	 * "MANPATH=<scratch>" -- see test_envp's own comment above for why
+	 * this is passed directly to __spawn() rather than mutating this
+	 * process's environment via setenv()/putenv(). An inherited MANPATH
+	 * has to go: getenv() returns the first match, and some runners set
+	 * one (macOS's /usr/bin/python3 shim exports the SDK's). */
 	{
-		size_t n = 0, i;
+		size_t n = 0, i, k = 0;
 		char **envp;
 		while (environ && environ[n]) n++;
 		envp = malloc((n + 2) * sizeof *envp);
@@ -1851,10 +1853,11 @@ int main(int argc, char **argv)
 			raw_rmtree(scratch);
 			return 77;
 		}
-		for (i = 0; i < n; i++) envp[i] = environ[i];
+		for (i = 0; i < n; i++)
+			if (strncmp(environ[i], "MANPATH=", 8) != 0) envp[k++] = environ[i];
 		snprintf(manpath_entry, sizeof manpath_entry, "MANPATH=%s", scratch);
-		envp[n] = manpath_entry;
-		envp[n + 1] = 0;
+		envp[k] = manpath_entry;
+		envp[k + 1] = 0;
 		test_envp = envp;
 	}
 

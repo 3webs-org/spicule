@@ -18,8 +18,22 @@
 #include "plat_exit.h"
 #include "plat_signal.h"
 
-/* ATEXIT_CAP_ is in libc.h, shared with sysconf(_SC_ATEXIT_MAX). */
-static void (*handlers[ATEXIT_CAP_])(void);
+/* One table, in registration order, for atexit() and the Itanium C++
+ * ABI's __cxa_atexit(): the latter registers fn(arg) on behalf of the
+ * image whose __dso_handle is `dso` -- C++ static destructors, and on
+ * Darwin every __attribute__((destructor)), since clang compiles those
+ * to a constructor that registers them this way -- so that unloading
+ * that image (src/dlfcn/darwin/plat_dlfcn.c) can run exactly its own
+ * handlers with __cxa_finalize(dso) before its code goes away. A handler
+ * that has run is cleared and never runs again.
+ * ATEXIT_CAP_ is in libc.h, shared with sysconf(_SC_ATEXIT_MAX). */
+struct exit_handler {
+	void (*plain)(void);
+	void (*with_arg)(void *);
+	void *arg;
+	void *dso;
+};
+static struct exit_handler handlers[ATEXIT_CAP_];
 static int nhandlers;
 static void (*qhandlers[32])(void);
 static int nqhandlers;
@@ -27,8 +41,42 @@ static int nqhandlers;
 int atexit(void (*f)(void))
 {
 	if (nhandlers >= ATEXIT_CAP_) return -1;
-	handlers[nhandlers++] = f;
+	handlers[nhandlers].plain = f;
+	handlers[nhandlers].with_arg = 0;
+	handlers[nhandlers].arg = 0;
+	handlers[nhandlers].dso = 0;
+	nhandlers++;
 	return 0;
+}
+
+int __cxa_atexit(void (*f)(void *), void *arg, void *dso)
+{
+	if (nhandlers >= ATEXIT_CAP_) return -1;
+	handlers[nhandlers].plain = 0;
+	handlers[nhandlers].with_arg = f;
+	handlers[nhandlers].arg = arg;
+	handlers[nhandlers].dso = dso;
+	nhandlers++;
+	return 0;
+}
+
+static void run_handler(int i)
+{
+	struct exit_handler h = handlers[i];
+	handlers[i].plain = 0;
+	handlers[i].with_arg = 0;
+	if (h.plain) h.plain();
+	else if (h.with_arg) h.with_arg(h.arg);
+}
+
+/* Run, newest first, the handlers registered for `dso`, or all of them
+ * if `dso` is NULL. */
+void __cxa_finalize(void *dso)
+{
+	int i;
+	for (i = nhandlers; i > 0; i--)
+		if (!dso || handlers[i - 1].dso == dso) run_handler(i - 1);
+	if (!dso) nhandlers = 0;
 }
 
 int at_quick_exit(void (*f)(void))
@@ -40,7 +88,7 @@ int at_quick_exit(void (*f)(void))
 
 void __funcs_on_exit(void)
 {
-	while (nhandlers > 0) handlers[--nhandlers]();
+	while (nhandlers > 0) run_handler(--nhandlers);
 }
 
 _Noreturn void __exit_internal(int code)

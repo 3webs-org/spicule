@@ -114,7 +114,7 @@ static int process_exists(pid_t pid)
 		close_process = 1;
 	}
 	alive = __plat_process_alive(process);
-	if (close_process) __plat_close(process);
+	if (close_process) __plat_process_open_release(process);
 	return alive;
 }
 
@@ -167,7 +167,7 @@ int sched_get_priority_min(int policy)
 	return r;
 }
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 /* This pid's locally-recorded policy, if any -- SCHED_OTHER/self_policy's
  * own default for a pid this file has never seen -- used below only to
  * decide whether a SCHED_SPORADIC bookkeeping record should override
@@ -242,7 +242,7 @@ static int set_state(pid_t pid, int policy, int priority) // NOLINT(bugprone-eas
 	return 0;
 }
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 int sched_setparam(pid_t pid, const struct sched_param *param)
 {
 	int policy;

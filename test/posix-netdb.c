@@ -297,7 +297,7 @@ static void test_posix_netdb_gai_strerror_text(void)
 #include <netdb.h>
 #include <netinet/in.h>
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 static void test_posix_netdb_getservbyname_wellknown(void)
 {
 	struct servent *se;
@@ -381,7 +381,7 @@ static void test_posix_netdb_getservbyname_wellknown(void)
 #include <netdb.h>
 #include <netinet/in.h>
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 static void test_posix_netdb_getprotobyname_tcp(void)
 {
 	struct protoent *pe;
@@ -461,7 +461,7 @@ static void test_posix_netdb_getprotobyname_tcp(void)
 #include <netdb.h>
 #include <sys/socket.h>
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 static void test_posix_netdb_hostent_sequential_access(void)
 {
 	struct hostent *he;
@@ -543,7 +543,7 @@ static void test_posix_netdb_hostent_sequential_access(void)
 #include <netdb.h>
 #include <sys/socket.h>
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 static void test_posix_netdb_netent_lookup(void)
 {
 	struct netent *ne;
@@ -654,7 +654,7 @@ static void fixture_write(const char *path, const char *content)
  * getaddrinfo() only answers the AI_NUMERICHOST case (see
  * src/netdb/nt/plat_netdb.c); a non-numeric node there is EAI_FAIL
  * regardless of any fixture. */
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 static void test_netdb_hosts_fixture(void)
 {
 	struct addrinfo hints, *res;
@@ -713,7 +713,7 @@ static void test_netdb_hosts_fixture(void)
  * Linux-only: same reasoning as test_netdb_hosts_fixture above -- NT's
  * getaddrinfo() returns EAI_FAIL for any non-numeric node regardless of
  * any nsswitch.conf fixture, never the EAI_NONAME this test asserts. */
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 static void test_netdb_nsswitch_hosts_files_only(void)
 {
 	struct addrinfo hints, *res = NULL;
@@ -753,7 +753,7 @@ static void test_netdb_nsswitch_hosts_files_only(void)
  * unconditional stand-in (always NULL, h_errno = NO_RECOVERY), so
  * neither the positive lookup nor the HOST_NOT_FOUND miss this test
  * asserts is reachable on NT. */
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 static void test_netdb_gethostbyname_fixture(void)
 {
 	struct hostent *he;

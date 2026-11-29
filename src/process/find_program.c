@@ -77,7 +77,7 @@ static char *try_dir(const char *dir, size_t dlen, const char *name)
 	size_t total;
 	char *p;
 	int need_separator;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	static const char join[] = "/";
 #else
 	static const char join[] = "\\";
@@ -106,7 +106,7 @@ char *__find_program(const char *name, int use_path)
 {
 	const char *path, *p;
 	char *r;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	static const char psep[] = ":";
 #else
 	static const char psep[] = ";";

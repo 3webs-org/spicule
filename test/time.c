@@ -12,7 +12,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <limits.h>
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 #include <sched.h>
 #include <sys/mman.h>
 #endif
@@ -21,7 +21,7 @@
 static int fails;
 #define CHECK(cond) do { if (!(cond)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
 
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 /* setitimer()/ualarm() real-repeat-delivery tests' own SIGALRM handler:
  * a signal handler must be a real, file-scope function, so the counter
  * it bumps lives here too rather than as a local in main(). */
@@ -422,8 +422,10 @@ int main(void)
 		FMT("%U", "306783379");
 		FMT("%W", "306783378");
 		FMT("%V", "01");
+#if LONG_MAX == 0x7fffffffL
 		tm.__tm_gmtoff = LONG_MIN;
 		FMT("%z", "-59652314");
+#endif
 #undef FMT
 	}
 
@@ -651,8 +653,16 @@ int main(void)
 		 * be symmetric rather than including the unnegatable LONG_MIN. */
 		CHECK(setenv("TZ", "X-9999999999999999", 1) == 0);
 		t = 0;
+#if LONG_MAX == 0x7fffffffL
 		CHECK(localtime_r(&t, &tm) == &tm);
 		CHECK(timezone == -LONG_MAX && tm.__tm_gmtoff == LONG_MAX);
+#else
+		/* With a 64-bit long the saturated offset is ~2.9e11 years, so
+		 * the broken-down time itself cannot be represented. */
+		errno = 0;
+		CHECK(localtime_r(&t, &tm) == NULL && errno == EOVERFLOW);
+		CHECK(timezone == -LONG_MAX);
+#endif
 		t = 0;
 
 		/* angle-bracket-quoted name */
@@ -1007,7 +1017,7 @@ int main(void)
 			CHECK(getrusage(999, &ru) == -1 && errno == EINVAL);
 		}
 
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 		/* sched_setscheduler()/sched_getscheduler()/sched_setparam()/
 		 * sched_getparam()/sched_rr_get_interval(): real Linux syscalls
 		 * (src/misc/sched.c, src/misc/linux/plat_misc.c) giving genuine
@@ -1223,7 +1233,15 @@ int main(void)
 			int r;
 
 			memset(&old, 0xFF, sizeof old);
+#if defined(__APPLE__)
+			/* XNU checks privilege before looking at the arguments, so
+			 * even a pure query is EPERM for an unprivileged caller
+			 * (measured with the system's own adjtime()). */
+			r = adjtime(0, &old);
+			CHECK(r == 0 || errno == EPERM);
+#else
 			CHECK(adjtime(0, &old) == 0);
+#endif
 
 			delta.tv_sec = 0; delta.tv_usec = 1;
 			errno = 0;

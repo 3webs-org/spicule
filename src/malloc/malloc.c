@@ -12,6 +12,7 @@
  * public-header contract; transitive ABI declarations are intentional,
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -113,7 +114,7 @@ void *aligned_alloc(size_t alignment, size_t size)
 withtok(heap_allocated)
 void *memalign(size_t align, size_t len) { return aligned_alloc(align, len); }
 withtok(heap_allocated)
-void *valloc(size_t len) { return aligned_alloc(4096, len); }
+void *valloc(size_t len) { return aligned_alloc(PAGESIZE, len); }
 
 void free(void *p consume(heap_allocated))
 {

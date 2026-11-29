@@ -307,7 +307,7 @@ static void test_setid_family(void)
 	errno = 0; CHECK(setgid((gid_t)-1) == -1 && errno == EINVAL);
 }
 
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 /* ============================================================
  * setresuid / setresgid / getresuid / getresgid (Linux backend)
  * https://man7.org/linux/man-pages/man2/setresuid.2.html
@@ -1100,7 +1100,7 @@ int main(int argc, char **argv)
 	test_getid_always_successful();
 	test_getgroups();
 	test_setid_family();
-#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 	test_res_ids();
 	test_euidaccess();
 #endif

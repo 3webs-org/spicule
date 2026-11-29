@@ -149,8 +149,8 @@ int __spawn(const char *path, char *const argv[], char *const envp[])
 		 * only happens when the heap is exhausted.  Degrade rather than
 		 * fail the spawn: the process still runs, but it is unwaitable
 		 * -- waitpid() only ever consults the table (src/process/wait.c). */
-		__plat_close(process);
-		if (job) __plat_close(job);
+		__plat_process_close(process);
+		if (job) __plat_process_close(job);
 	}
 	return pid;
 }

@@ -16,6 +16,7 @@
 #include <sys/resource.h>
 #include "libc.h"
 #include "plat_misc.h"
+#include "plat_fd.h"
 
 void __plat_yield(void)
 {
@@ -58,6 +59,11 @@ int __plat_process_open(pid_t pid, __plat_handle_t *out)
 		return -1;
 	}
 	return 0;
+}
+
+void __plat_process_open_release(__plat_handle_t h)
+{
+	__plat_close(h);
 }
 
 int __plat_process_alive(__plat_handle_t h)

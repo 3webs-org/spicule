@@ -931,7 +931,7 @@ static void test_attr_flags_acted_on(void)
 	 * "[EINVAL] The value specified by file_actions or attrp is
 	 * invalid" is the only channel POSIX gives this flag to refuse
 	 * through. */
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	CHECK(spawn_with_flags(POSIX_SPAWN_SETSIGMASK, &one, 0) == EINVAL);
 #else
 	CHECK(spawn_with_flags(POSIX_SPAWN_SETSIGMASK, &one, 0) == 0);
@@ -950,7 +950,7 @@ static void test_attr_flags_acted_on(void)
 	 * spawn() has built or verified applying yet.  (Issue 6 deleted
 	 * [ENOSYS] from sched_setscheduler(), so EINVAL is the specified
 	 * shape where refused at all.) */
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	CHECK(spawn_with_flags(POSIX_SPAWN_SETSCHEDPARAM, 0, 0) == EINVAL);
 	CHECK(spawn_with_flags(POSIX_SPAWN_SETSCHEDULER, 0, 0) == EINVAL);
 	CHECK(spawn_with_flags(POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER, 0, 0) == EINVAL);

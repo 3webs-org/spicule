@@ -1668,7 +1668,7 @@ void     NTAPI RtlReleasePebLock(void);
  * an oracle is for.
  */
 #define NT_PTR ((size_t)sizeof(void *))
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 /* This whole section verifies that spicule's own local redeclarations of
  * real Windows ABI structures (PEB, UNICODE_STRING, OBJECT_ATTRIBUTES,
  * ...) match the REAL Windows PE ABI's own field layout -- see this

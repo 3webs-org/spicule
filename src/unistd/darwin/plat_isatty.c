@@ -1,0 +1,7 @@
+/* SPDX-FileCopyrightText: (C) 2026 Gavin John
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Darwin uses the Linux backend's plat_isatty.c unchanged: it is written over
+ * public POSIX interfaces and makes no system call of its own.
+ */
+#include "../linux/plat_isatty.c"

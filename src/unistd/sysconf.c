@@ -40,7 +40,7 @@ long sysconf(int name)
 	 * "equivalent to {PAGE_SIZE}", and see include/unistd.h on why
 	 * the two selectors are nonetheless distinct here. */
 	case _SC_PAGESIZE:
-	case _SC_PAGE_SIZE: return 4096;
+	case _SC_PAGE_SIZE: return PAGESIZE;
 	case _SC_HOST_NAME_MAX: return HOST_NAME_MAX;
 	case _SC_TTY_NAME_MAX: return TTY_NAME_MAX;
 	case _SC_SYMLOOP_MAX: return SYMLOOP_MAX;
@@ -257,7 +257,7 @@ long pathconf(const char *path, int name)
 }
 
 long fpathconf(int fd, int name) { (void)fd; return pathconf("", name); } // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
-int getpagesize(void) { return 4096; }
+int getpagesize(void) { return PAGESIZE; }
 int getdtablesize(void) { return FD_MAX; }
 /* confstr.html: an invalid name returns 0 with EINVAL, not 1 or
  * (size_t)-1. <unistd.h> defines exactly one _CS_* constant (_CS_PATH),

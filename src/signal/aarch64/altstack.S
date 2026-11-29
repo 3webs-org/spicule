@@ -25,10 +25,12 @@
  * its own alignment -- no Win64-style shadow space needed here, that
  * convention does not exist on this ABI.
  */
+#include "asm.h"
+
 	.text
-	.globl __sig_call_on_altstack
-	.type __sig_call_on_altstack,%function
-__sig_call_on_altstack:
+	.globl SYM(__sig_call_on_altstack)
+	FUNC_TYPE(__sig_call_on_altstack)
+SYM(__sig_call_on_altstack):
 	stp	x29, x30, [sp, #-16]!
 	mov	x29, sp			/* park the real stack in a callee-saved reg */
 	mov	x8, x0			/* x8 = altstack top (scratch, used immediately) */
@@ -40,4 +42,4 @@ __sig_call_on_altstack:
 	mov	sp, x29			/* back to the real stack */
 	ldp	x29, x30, [sp], #16
 	ret
-	.size __sig_call_on_altstack, . - __sig_call_on_altstack
+	FUNC_SIZE(__sig_call_on_altstack)

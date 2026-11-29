@@ -13,9 +13,11 @@
  * #ifdef'd because tcc's arm64-win32 assembler does not implement BRK;
  * PLATFORM=nt substitutes an equivalent infinite self-branch instead.
  */
+#include "asm.h"
+
 .text
-.globl __pthread_cancel_trampoline
-__pthread_cancel_trampoline:
+.globl SYM(__pthread_cancel_trampoline)
+SYM(__pthread_cancel_trampoline):
 	/* Context redirection does not enter with any particular SP
 	 * alignment guarantee. AAPCS64 requires 16-byte SP alignment at
 	 * every public call boundary; realign through a GP register since
@@ -24,9 +26,9 @@ __pthread_cancel_trampoline:
 	mov	x9, sp
 	and	x9, x9, #-16
 	mov	sp, x9
-	bl	__pthread_cancel_redirected
+	bl	SYM(__pthread_cancel_redirected)
 #ifdef __TINYC__
-1:	b	1b   /* unreachable: __pthread_cancel_redirected is _Noreturn */
+1:	b	1b   /* unreachable: SYM(__pthread_cancel_redirected) is _Noreturn */
 #else
-	brk	#0   /* unreachable: __pthread_cancel_redirected is _Noreturn */
+	brk	#0   /* unreachable: SYM(__pthread_cancel_redirected) is _Noreturn */
 #endif
