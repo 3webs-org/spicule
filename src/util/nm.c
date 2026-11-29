@@ -412,6 +412,7 @@ static int macho_collect(const char *path, const unsigned char *buf, size_t size
 	int have_symtab = 0;
 	uint32_t c;
 
+	memset(&st, 0, sizeof st);
 	memcpy(&mh, buf, sizeof mh);
 	if (mh.sizeofcmds > size - sizeof mh) {
 		__util_diagf("nm: %s: corrupt Mach-O load commands\n", path);
