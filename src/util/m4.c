@@ -195,7 +195,7 @@ static int strbuf_append(struct m4_strbuf *b, const char *data, size_t n)
 			b->data = g; b->cap = newcap;
 		}
 	}
-	for (size_t i = 0; i < n; i++) b->data[b->len + i] = data[i];
+	memcpy(b->data + b->len, data, n);
 	b->len += n;
 	b->data[b->len] = 0;
 	return 1;

@@ -542,7 +542,7 @@ static char *build_subsep_key(struct awk_interp *ip, struct awk_node **subs, int
 		size_t addlen = slen + (i ? subsep_len : 0);
 		key = xrealloc(key, len + addlen + 1);
 		if (i) {
-			for (size_t j = 0; j < subsep_len; j++) key[len + j] = subsep[j];
+			memcpy(key + len, subsep, subsep_len);
 			len += subsep_len;
 		}
 		for (size_t j = 0; j < slen; j++) key[len + j] = s[j];

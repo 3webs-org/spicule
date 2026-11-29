@@ -213,7 +213,8 @@ static int ustar_split_name(const char *restrict path withtok(null_terminated),
 
 	if (prefixcap == 0 || namecap == 0 || len == 0 ||
 	    len > (namecap - 1) + (prefixcap - 1)) return -1;
-	if (len < namecap) { strcpy(name, path); prefix[0] = 0; return 0; }
+	memset(prefix, 0, prefixcap);
+	if (len < namecap) { strcpy(name, path); return 0; }
 
 	for (i = len; i > 0; i--) {
 		if (path[i - 1] != '/') continue;
@@ -221,7 +222,7 @@ static int ustar_split_name(const char *restrict path withtok(null_terminated),
 			size_t plen = i - 1;
 			size_t nlen = len - i;
 			if (plen < prefixcap && nlen > 0 && nlen < namecap) {
-				memcpy(prefix, path, plen); prefix[plen] = 0;
+				memcpy(prefix, path, plen);
 				unsafe_assume_readable_span(path + i, nlen);
 				memcpy(name, path + i, nlen); name[nlen] = 0;
 				return 0;
