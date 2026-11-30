@@ -216,42 +216,41 @@ static void free_strv(
  * Command substitution does run (2.9.1 step 4) and its status feeds the
  * "no command name" rule (cmdsub_status_rule() below). If expansion
  * fails outright, the value falls back to its literal raw text rather
- * than the assignment being silently dropped. On success, *name and
- * *val are __malloc'd and owned by the caller; returns 0, or -1 on a
- * malformed assignment word or OOM. */
-static int split_assignment(const char *raw, char **name, char **val)
-    __attribute__((nonnull(2, 3)));
-static int split_assignment(const char *raw, char **name, char **val) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+ * than the assignment being silently dropped. On success, out's name and
+ * val are __malloc'd and owned by the caller; returns 0, or -1 on a
+ * malformed assignment word or OOM, leaving out untouched. */
+struct assignment {
+	char *never_null name;
+	char *never_null val;
+};
+static int split_assignment(const char *raw, struct assignment *out)
+    __attribute__((nonnull(1, 2)));
+static int split_assignment(const char *raw, struct assignment *out)
 {
 	const char *eq = strchr(raw, '=');
-	size_t nlen;
+	size_t nlen, namebytes;
+	char *name, *val;
 	wordexp_t we;
-	int have_we = 0;
-	int rc = 0;
 
 	if (!eq) return -1;
 	nlen = (size_t)(eq - raw);
-	{
-		size_t namebytes;
-		char *allocated_name = __size_add_checked(nlen, 1, &namebytes) ?
-			__malloc(namebytes) : 0;
-		if (!allocated_name) return -1;
-		unsafe_assume_writable_span(allocated_name, nlen);
-		unsafe_assume_readable_span(raw, nlen);
-		memcpy(allocated_name, raw, nlen);
-		allocated_name[nlen] = 0;
-		*name = allocated_name;
-	}
+	name = __size_add_checked(nlen, 1, &namebytes) ? __malloc(namebytes) : 0;
+	if (!name) return -1;
+	unsafe_assume_writable_span(name, nlen);
+	unsafe_assume_readable_span(raw, nlen);
+	memcpy(name, raw, nlen);
+	name[nlen] = 0;
 
 	if (eq[1] && __wordexp_sh(eq + 1, &we, 0) == 0) {
-		have_we = 1;
-		*val = xstrdup(we.we_wordc ? we.we_wordv[0] : "");
+		val = xstrdup(we.we_wordc ? we.we_wordv[0] : "");
+		wordfree(&we);
 	} else {
-		*val = xstrdup(eq[1] ? eq + 1 : "");
+		val = xstrdup(eq[1] ? eq + 1 : "");
 	}
-	if (!*val) { __free(*name); rc = -1; }
-	if (have_we) wordfree(&we);
-	return rc;
+	if (!val) { __free(name); return -1; }
+	out->name = name;
+	out->val = val;
+	return 0;
 }
 
 /* Replaces an existing "name=" entry in *vp (freeing the old string),
@@ -325,13 +324,16 @@ static char **build_child_envp(const struct sh_word *assigns, size_t *out_n)
 	v[n] = 0;
 
 	for (a = assigns; a; a = a->next) {
-		char *name, *val, *entry;
+		struct assignment as;
+		char *entry;
 		size_t nlen, vlen;
-		if (split_assignment(a->text, &name, &val)) { free_strv(v, n); return 0; }
+		if (split_assignment(a->text, &as)) { free_strv(v, n); return 0; }
+		char *never_null name = as.name;
+		char *never_null val = as.val;
 		if (__sh_readonly_is(name)) {
 			(void)fprintf(stderr, "%s: readonly variable\n", name);
-			__free(name);
-			__free(val);
+			__free(as.name);
+			__free(as.val);
 			continue;
 		}
 		{
@@ -341,18 +343,18 @@ static char **build_child_envp(const struct sh_word *assigns, size_t *out_n)
 			if (!__size_add_checked(nlen, 1, &entrybytes) ||
 			    !__size_add_checked(entrybytes, vlen, &entrybytes) ||
 			    !__size_add_checked(entrybytes, 1, &entrybytes)) {
-				__free(name); __free(val); free_strv(v, n); return 0;
+				__free(as.name); __free(as.val); free_strv(v, n); return 0;
 			}
 			entry = __malloc(entrybytes);
 		}
-		if (!entry) { __free(name); __free(val); free_strv(v, n); return 0; }
+		if (!entry) { __free(as.name); __free(as.val); free_strv(v, n); return 0; }
 		unsafe_assume_writable_span(entry, nlen);
 		memcpy(entry, name, nlen);
 		entry[nlen] = '=';
 		unsafe_assume_writable_span(entry + nlen + 1, vlen + 1);
 		memcpy(entry + nlen + 1, val, vlen + 1);
-		__free(name);
-		__free(val);
+		__free(as.name);
+		__free(as.val);
 		if (env_set(&v, &n, &cap, entry, nlen)) { free_strv(v, n); return 0; }
 	}
 	*out_n = n;
@@ -375,16 +377,18 @@ static int exec_assignment_only(const struct sh_command *cmd, int *status)
 	const struct sh_word *a;
 	int ok = 1;
 	for (a = cmd->u.simple.assigns; a; a = a->next) {
-		char *name, *val;
-		if (split_assignment(a->text, &name, &val)) continue;
+		struct assignment as;
+		if (split_assignment(a->text, &as)) continue;
+		char *never_null name = as.name;
+		char *never_null val = as.val;
 		if (__sh_readonly_is(name)) {
 			(void)fprintf(stderr, "%s: readonly variable\n", name);
 			ok = 0;
 		} else {
 			setenv(name, val, 1);
 		}
-		__free(name);
-		__free(val);
+		__free(as.name);
+		__free(as.val);
 	}
 	*status = ok ? 0 : 1;
 	return 0;

@@ -30,7 +30,7 @@ struct hdq {
 };
 
 struct pctx {
-	FILE *f;
+	FILE *never_null f;
 	struct hdq *head withtok(internal_heap_allocated), *tail;
 	int failed;
 };
@@ -71,7 +71,7 @@ static void queue_nested_heredocs_list(struct pctx *, const struct sh_list *);
  * after the definition's terminating newline like any other queued heredoc. */
 // NOLINTNEXTLINE(misc-no-recursion) -- formatting and heredoc traversal mirror the nested shell-AST hierarchy
 static void queue_nested_heredocs_command(struct pctx *c,
-		const struct sh_command *cmd) __attribute__((nonnull(2)));
+		const struct sh_command *cmd) __attribute__((nonnull(1, 2)));
 // NOLINTNEXTLINE(misc-no-recursion) -- formatting and heredoc traversal mirror the nested shell-AST hierarchy
 static void queue_nested_heredocs_command(struct pctx *c,
 		const struct sh_command *cmd)
@@ -158,6 +158,8 @@ static void print_redir(struct pctx *c, const struct sh_redir *r)
 	if (r->op == SH_R_DLESS || r->op == SH_R_DLESSDASH) queue_heredoc(c, r);
 }
 
+static void print_redirs(struct pctx *c, const struct sh_redir *r)
+    __attribute__((nonnull(1)));
 static void print_redirs(struct pctx *c, const struct sh_redir *r)
 {
 	for (; r; r = r->next) print_redir(c, r);

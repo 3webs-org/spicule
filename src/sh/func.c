@@ -20,8 +20,8 @@
 #include "sh.h"
 
 struct sh_fn {
-	char *name;
-	char *body;
+	char *never_null name;
+	char *never_null body;
 	struct sh_fn *next;
 };
 
@@ -69,10 +69,12 @@ int __sh_func_define(const char *name, const char *body)
 			return 0;
 		}
 	}
-	f = __malloc(sizeof *f);
-	if (!f) { __free(nb); return -1; }
-	f->name = dup_str(name);
-	if (!f->name) { __free(nb); __free(f); return -1; }
+	{
+		char *copy = dup_str(name);
+		f = copy ? __malloc(sizeof *f) : 0;
+		if (!f) { __free(copy); __free(nb); return -1; }
+		f->name = copy;
+	}
 	f->body = nb;
 	f->next = table;
 	table = f;
@@ -101,16 +103,16 @@ int __sh_funcs_copy(const struct sh_funcs *src)
 	/* Built onto a local head first so a failure part way through frees only
 	 * what this call allocated, leaving the live (post-take, empty) table alone. */
 	for (f = src->head; f; f = f->next) {
-		nf = __malloc(sizeof *nf);
-		if (!nf) { free_chain(built); return -1; }
-		nf->name = dup_str(f->name);
-		nf->body = dup_str(f->body);
-		nf->next = 0;
-		if (!nf->name || !nf->body) {
-			__free(nf->name); __free(nf->body); __free(nf);
+		char *name = dup_str(f->name), *body = dup_str(f->body);
+		nf = name && body ? __malloc(sizeof *nf) : 0;
+		if (!nf) {
+			__free(name); __free(body);
 			free_chain(built);
 			return -1;
 		}
+		nf->name = name;
+		nf->body = body;
+		nf->next = 0;
 		if (tail) tail->next = nf; else built = nf;
 		tail = nf;
 	}

@@ -721,11 +721,14 @@ static struct sh_redir *parse_redir(struct parser *p)
 	if (p->had_error) return 0;
 	if (p->cur.type != T_WORD) { perr(p, "expected a word after redirection operator"); return 0; }
 
-	r = __malloc(sizeof *r);
-	if (!r) { perr(p, "out of memory"); return 0; }
+	{
+		char *word = xstrdup(p->cur.text);
+		r = word ? __malloc(sizeof *r) : 0;
+		if (!r) { __free(word); perr(p, "out of memory"); return 0; }
+		r->word = word;
+	}
 	r->op = op;
 	r->fd = fd;
-	r->word = xstrdup(p->cur.text);
 	r->heredoc = 0;
 	r->heredoc_delim = 0;
 	r->heredoc_quoted = 0;
@@ -981,8 +984,11 @@ static struct sh_command *parse_for(struct parser *p)
 		perr(p, "expected a variable name after `for'");
 		goto fail;
 	}
-	cmd->u.forloop.name = xstrdup(p->cur.text);
-	if (!cmd->u.forloop.name) { perr(p, "out of memory"); goto fail; }
+	{
+		char *name = xstrdup(p->cur.text);
+		if (!name) { perr(p, "out of memory"); goto fail; }
+		cmd->u.forloop.name = name;
+	}
 	advance(p);
 	skip_newlines(p); /* `linebreak` */
 
@@ -1151,10 +1157,13 @@ static struct sh_command *parse_funcdef(struct parser *p, struct sh_command *cmd
 		unsafe_assume_pointer_nonnull(end);
 	}
 
-	cmd->u.funcdef.name = fname;
-	cmd->u.funcdef.func_text =
-	    xstrndup(start, (size_t)unsafe_assume_shared_provenance(end - start));
-	if (!cmd->u.funcdef.func_text) { cmd->u.funcdef.name = 0; perr(p, "out of memory"); goto fail; }
+	{
+		char *text =
+		    xstrndup(start, (size_t)unsafe_assume_shared_provenance(end - start));
+		if (!text) { perr(p, "out of memory"); goto fail; }
+		cmd->u.funcdef.name = fname;
+		cmd->u.funcdef.func_text = text;
+	}
 	return cmd;
 fail:
 	__free(fname);
@@ -1416,10 +1425,12 @@ static struct sh_list *parse_list(struct parser *p, unsigned stops)
 	skip_newlines(p);
 	while (!p->had_error && !at_group_stop(p, stops)) {
 		struct sh_list_item *item = __malloc(sizeof *item);
+		struct sh_andor *andor;
 		if (!item) { perr(p, "out of memory"); return list; }
-		item->andor = parse_andor(p);
+		andor = parse_andor(p);
+		if (!andor) { __free(item); return list; }
+		item->andor = andor;
 		item->next = 0;
-		if (!item->andor) { __free(item); return list; }
 		if (p->cur.type == T_SEMI || p->cur.type == T_NEWLINE) { item->sep = SH_SEP_SEQ; advance(p); }
 		else if (p->cur.type == T_AMP) { item->sep = SH_SEP_AMP; advance(p); }
 		else item->sep = SH_SEP_END;
