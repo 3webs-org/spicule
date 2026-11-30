@@ -429,6 +429,7 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	wimage = __utf8_to_utf16(path, 0);
 	if (!wimage) { errno = ENOMEM; goto out; }
 	{ size_t k; for (k = 0; wimage[k]; k++) if (wimage[k] == '/') wimage[k] = '\\'; }
+	if (!argv) { errno = EFAULT; goto out; }
 	wcmd = build_cmdline(argv);
 	if (!wcmd) goto out;   /* errno set by build_cmdline */
 	wenv = build_env_block(envp);

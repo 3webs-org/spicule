@@ -210,7 +210,7 @@ int __plat_semaphore_getvalue(__plat_handle_t h, int *value)
 grants_thread_token(errno_grounds)
 int __plat_named_semaphore_create(const char *name, long initial,
                                   long maximum, __plat_handle_t *out)
-    __attribute__((nonnull(4)));
+    __attribute__((nonnull(1, 4)));
 /* -2 (distinct from the usual -1/errno), rather than a generic ENOENT,
  * reports NT's STATUS_OBJECT_NAME_NOT_FOUND specifically: sem_open()'s
  * O_CREAT-without-O_EXCL recovery path (a creator can die after
@@ -221,7 +221,7 @@ int __plat_named_semaphore_create(const char *name, long initial,
  *
  * out is required the same way. */
 int __plat_named_semaphore_open(const char *name, __plat_handle_t *out)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 /* Create it, or open the existing one if the name is already taken.
  * Wine reports an existing named semaphore as the ERROR status
  * STATUS_OBJECT_NAME_COLLISION rather than NT's own informational
@@ -233,7 +233,7 @@ int __plat_named_semaphore_open(const char *name, __plat_handle_t *out)
  * out is required the same way. */
 int __plat_named_semaphore_open_or_create(const char *name, long initial,
                                           long maximum, __plat_handle_t *out)
-    __attribute__((nonnull(4)));
+    __attribute__((nonnull(1, 4)));
 
 /* A named binary mutant used as a cross-process advisory lock: create-or-
  * open it (NT's OBJ_OPENIF) and wait on it, infinitely and non-alertably,
@@ -247,7 +247,7 @@ int __plat_named_semaphore_open_or_create(const char *name, long initial,
  * (src/thread/semaphore.c's own `out`, itself the front door's already-
  * required output) never pass NULL. */
 int __plat_named_mutant_acquire(const char *name, __plat_handle_t *out)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 void __plat_named_mutant_release(__plat_handle_t lock)
     __attribute__((nonnull(1)));
 

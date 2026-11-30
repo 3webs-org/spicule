@@ -455,6 +455,7 @@ int __plat_link(int olddirfd, const char *oldpath, int newdirfd, const char *new
 	}
 
 	if (__ntpath_at(newdirfd, newpath, &np, OBJ_CASE_INSENSITIVE) < 0) { NtClose(h); return -1; }
+	if (!np.nt.Buffer) { NtClose(h); __ntpath_free(&np); errno = ENOMEM; return -1; }
 	sz = sizeof *li + np.nt.Length;
 	li = __malloc(sz);
 	if (!li) { NtClose(h); __ntpath_free(&np); return -1; }

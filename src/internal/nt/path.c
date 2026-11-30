@@ -185,6 +185,8 @@ int __nt_prefix_not_dir(const UNICODE_STRING *nt, HANDLE root)
 /* The __ntpath-side wrapper: the same verdict, but freeing the path and
  * reporting it the way the rest of this file reports a failure. */
 static int reject_if_prefix_not_dir(struct __ntpath *out, HANDLE root)
+    __attribute__((nonnull(1)));
+static int reject_if_prefix_not_dir(struct __ntpath *out, HANDLE root)
 {
 	if (!__nt_prefix_not_dir(&out->nt, root)) return 0;
 	__ntpath_free(out);
@@ -196,6 +198,9 @@ static int reject_if_prefix_not_dir(struct __ntpath *out, HANDLE root)
 static int nt_path_over_max_path(const WCHAR *dos, size_t n, int *trailing,
                                  struct __ntpath *out, ULONG attributes);
 
+static int ntpath_impl(const char *path, struct __ntpath *out, ULONG attributes,
+	int overlay)
+	__attribute__((nonnull(2)));
 static int ntpath_impl(const char *path, struct __ntpath *out, ULONG attributes, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
                        int overlay)
 {
@@ -459,6 +464,9 @@ static int nt_path_over_max_path(const WCHAR *dos, size_t n, int *trailing,
 	return 0;
 }
 
+static int ntpath_at_impl(int dirfd, const char *path, struct __ntpath *out,
+                          ULONG attributes, int overlay)
+    __attribute__((nonnull(3)));
 static int ntpath_at_impl(int dirfd, const char *path, struct __ntpath *out,
                           ULONG attributes, int overlay)
 {

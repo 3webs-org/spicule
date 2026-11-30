@@ -184,12 +184,16 @@ struct __ntpath {
  * UNICODE_STRING, calls it directly.  See src/internal/path.c for why
  * this is NOT the whole-path __US_MAX_WCHARS bound next to it. */
 int __name_too_long(const char *path);
-int __ntpath(const char *path, struct __ntpath *out, ULONG attributes);
-int __ntpath_native(const char *path, struct __ntpath *out, ULONG attributes);
+int __ntpath(const char *path, struct __ntpath *out, ULONG attributes)
+    __attribute__((nonnull(2)));
+int __ntpath_native(const char *path, struct __ntpath *out, ULONG attributes)
+    __attribute__((nonnull(2)));
 /* Like __ntpath but the path is relative to the directory handle dirfd
  * refers to (AT_FDCWD for the current directory). */
-int __ntpath_at(int dirfd, const char *path, struct __ntpath *out, ULONG attributes);
-int __ntpath_at_native(int dirfd, const char *path, struct __ntpath *out, ULONG attributes);
+int __ntpath_at(int dirfd, const char *path, struct __ntpath *out, ULONG attributes)
+    __attribute__((nonnull(3)));
+int __ntpath_at_native(int dirfd, const char *path, struct __ntpath *out, ULONG attributes)
+    __attribute__((nonnull(3)));
 void __ntpath_free(struct __ntpath *);
 /* POSIX's [ENOTDIR] for a path prefix component that exists and is not a
  * directory, which NT reports identically to a prefix that is not there

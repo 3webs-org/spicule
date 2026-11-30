@@ -154,22 +154,26 @@ int __plat_mknod(int dirfd, const char *path, mode_t mode, dev_t dev);
  * type `type` -- see stat.c's own banner for the $LXMOD/compatibility-
  * default mode policy and the synthetic st_dev/st_ino this assigns a
  * pipe/console/char/unknown handle. 0/-1(errno). */
-int __plat_fstat(__plat_handle_t h, int type, struct stat *st);
+int __plat_fstat(__plat_handle_t h, int type, struct stat *st)
+    __attribute__((nonnull(3)));
 /* fstat() of a pipe whose identity pipe2() recorded (struct __fd's
  * pipe_ino), without touching the handle. NT only records one. */
 int __plat_fstat_pipe(unsigned long long ino, struct stat *st) __attribute__((nonnull(2)));
 /* fstatat(): resolves `path` (relative to `dirfd`) to a handle (with
  * stat.c's own reparse-tag/permission fallback cascade on the NT side)
  * and calls __plat_fstat(). 0/-1(errno). */
-int __plat_fstatat(int dirfd, const char *path, int flags, struct stat *st);
+int __plat_fstatat(int dirfd, const char *path, int flags, struct stat *st)
+    __attribute__((nonnull(4)));
 
 /* fstatvfs() on an already-open handle -- see statvfs.c's own banner
  * for the field-by-field derivation. 0/-1(errno). */
-int __plat_statvfs(__plat_handle_t h, struct statvfs *buf);
+int __plat_statvfs(__plat_handle_t h, struct statvfs *buf)
+    __attribute__((nonnull(2)));
 /* statvfs(): resolves `path` (always relative to the process's own
  * current directory -- POSIX statvfs() takes no dirfd) to a handle and
  * calls __plat_statvfs(). 0/-1(errno). */
-int __plat_statvfs_path(const char *path, struct statvfs *buf);
+int __plat_statvfs_path(const char *path, struct statvfs *buf)
+    __attribute__((nonnull(2)));
 
 /* futimens() on an already-open handle: the Wine READONLY-clearing
  * workaround utimensat.c's own comment documents lives here.

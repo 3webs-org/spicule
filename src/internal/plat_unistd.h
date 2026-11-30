@@ -225,7 +225,8 @@ int __plat_link(int olddirfd, const char *oldpath, int newdirfd, const char *new
  * EINVAL from its own readlinkat(2)) has nothing to rule out and skips
  * this step entirely. Every reparse-point interpretation step (NTFS
  * symlink, junction, WSL symlink) lives here too, unchanged. */
-ssize_t __plat_readlink(int dirfd, const char *path, char *buf, size_t bufsz);
+ssize_t __plat_readlink(int dirfd, const char *path, char *buf, size_t bufsz)
+    __attribute__((nonnull(3)));
 
 /* symlinkat(): create a new symbolic link `linkpath` (relative to
  * `newdirfd`) whose contents are `target`, verbatim (not resolved).

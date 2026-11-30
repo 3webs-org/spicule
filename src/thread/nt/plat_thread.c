@@ -28,6 +28,9 @@
  * covers every name this subsystem builds (the longest is capped at 112
  * bytes -- mqueue.c's struct mq_header). */
 static void build_object_attributes(const char *ascii, OBJECT_ATTRIBUTES *oa,
+	UNICODE_STRING *us, WCHAR *wide, size_t cap, int openif)
+	__attribute__((nonnull(1, 2, 3, 4)));
+static void build_object_attributes(const char *ascii, OBJECT_ATTRIBUTES *oa,
 	UNICODE_STRING *us, WCHAR *wide, size_t cap, int openif) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	size_t i, n = strlen(ascii);

@@ -155,6 +155,8 @@ __wraps static unsigned long long path_hash(const char *s)
 }
 
 static int registry_lock(__plat_handle_t *out)
+    __attribute__((nonnull(1)));
+static int registry_lock(__plat_handle_t *out)
 {
 	char *dir = dir_path();
 	char name[80];
@@ -262,7 +264,7 @@ int msgget(key_t key, int msgflg)
 	struct msg_meta m;
 
 	if (ensure_dir() < 0) return -1;
-	if (registry_lock(&lock) < 0) return -1;
+	if (registry_lock(&lock) < 0 || !lock) return -1;
 
 	if (key != IPC_PRIVATE) {
 		int existing = find_by_key(key);
@@ -355,7 +357,7 @@ int msgsnd(int msqid, const void *msgp, size_t msgsz, int msgflg)
 	if (*typep < 1) { errno = EINVAL; return -1; }
 
 	for (;;) {
-		if (registry_lock(&lock) < 0) return -1;
+		if (registry_lock(&lock) < 0 || !lock) return -1;
 		m = read_meta(msqid);
 		if (!m || m->removed) {
 			if (m) free(m);
@@ -419,7 +421,7 @@ ssize_t msgrcv(int msqid, void *msgp, size_t msgsz, long msgtyp, int msgflg)
 	if (!msgp) { errno = EFAULT; return -1; }
 
 	for (;;) {
-		if (registry_lock(&lock) < 0) return -1;
+		if (registry_lock(&lock) < 0 || !lock) return -1;
 		m = read_meta(msqid);
 		if (!m || m->removed) {
 			if (m) free(m);
@@ -468,7 +470,7 @@ int msgctl(int msqid, int cmd, struct msqid_ds *buf)
 	struct msg_meta *m;
 	int result;
 
-	if (registry_lock(&lock) < 0) return -1;
+	if (registry_lock(&lock) < 0 || !lock) return -1;
 	m = read_meta(msqid);
 	if (!m || m->removed) {
 		if (m) free(m);

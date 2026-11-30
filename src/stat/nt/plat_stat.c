@@ -318,7 +318,7 @@ static ino_t __fstat_synthetic_ino(HANDLE h) // NOLINT(bugprone-reserved-identif
 		ULONG ret = 0;
 		OBJECT_NAME_INFORMATION *ni = (OBJECT_NAME_INFORMATION *)buf;
 		s = NtQueryObject(h, ObjectNameInformation, buf, sizeof buf, &ret);
-		if (NT_SUCCESS(s) && ni->Name.Length > 0)
+		if (NT_SUCCESS(s) && ni->Name.Length > 0 && ni->Name.Buffer)
 			return (ino_t)__fnv1a64(ni->Name.Buffer, ni->Name.Length);
 	}
 

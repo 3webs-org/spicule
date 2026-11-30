@@ -129,6 +129,8 @@ static char *dir_path(void)
 	return path;
 }
 
+static char *id_path(int id, const char *suffix)
+    __attribute__((nonnull(2)));
 withtok(heap_allocated)
 static char *id_path(int id, const char *suffix)
 {
@@ -169,6 +171,8 @@ __wraps static unsigned long long path_hash(const char *s)
 	return h;
 }
 
+static int registry_lock(__plat_handle_t *out)
+    __attribute__((nonnull(1)));
 static int registry_lock(__plat_handle_t *out)
 {
 	char *dir = dir_path();
@@ -280,7 +284,7 @@ int shmget(key_t key, size_t size, int shmflg)
 	struct shm_meta m;
 
 	if (ensure_dir() < 0) return -1;
-	if (registry_lock(&lock) < 0) return -1;
+	if (registry_lock(&lock) < 0 || !lock) return -1;
 
 	if (key != IPC_PRIVATE) {
 		int existing = find_by_key(key, &m);
@@ -406,7 +410,7 @@ void *shmat(int shmid, const void *shmaddr, int shmflg)
 	(void)shmaddr; /* neither fenced test nor this backend supports a
 	                * caller-supplied attach address; see <sys/shm.h>'s
 	                * own comment. */
-	if (registry_lock(&lock) < 0) return (void *)-1;
+	if (registry_lock(&lock) < 0 || !lock) return (void *)-1;
 	if (read_meta(shmid, &m) < 0 || m.removed) {
 		__plat_named_mutant_release(lock);
 		errno = EINVAL;
@@ -455,7 +459,7 @@ int shmdt(const void *shmaddr)
 
 	if (munmap(attach_table[slot].addr, attach_table[slot].size) < 0) return -1;
 
-	if (registry_lock(&lock) < 0) {
+	if (registry_lock(&lock) < 0 || !lock) {
 		/* The mapping is already gone; do not leave the attach table
 		 * pointing at unmapped memory even if the bookkeeping update
 		 * below cannot proceed. */
@@ -478,7 +482,7 @@ int shmctl(int shmid, int cmd, struct shmid_ds *buf)
 	__plat_handle_t lock;
 	struct shm_meta m;
 
-	if (registry_lock(&lock) < 0) return -1;
+	if (registry_lock(&lock) < 0 || !lock) return -1;
 	if (read_meta(shmid, &m) < 0 || m.removed) {
 		__plat_named_mutant_release(lock);
 		errno = EINVAL;

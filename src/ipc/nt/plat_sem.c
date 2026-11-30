@@ -145,6 +145,8 @@ __wraps static unsigned long long path_hash(const char *s)
 }
 
 static int registry_lock(__plat_handle_t *out)
+    __attribute__((nonnull(1)));
+static int registry_lock(__plat_handle_t *out)
 {
 	char *dir = dir_path();
 	char name[80];
@@ -242,7 +244,7 @@ int semget(key_t key, int nsems, int semflg)
 
 	if (nsems < 0 || nsems > SEM_NSEMS_LIMIT) { errno = EINVAL; return -1; }
 	if (ensure_dir() < 0) return -1;
-	if (registry_lock(&lock) < 0) return -1;
+	if (registry_lock(&lock) < 0 || !lock) return -1;
 
 	if (key != IPC_PRIVATE) {
 		int existing = find_by_key(key, &m);
@@ -367,7 +369,7 @@ int semop(int semid, struct sembuf *sops, size_t nsops)
 	for (i = 0; i < nsops; i++) if (sops[i].sem_flg & IPC_NOWAIT) nowait = 1;
 
 	for (;;) {
-		if (registry_lock(&lock) < 0) return -1;
+		if (registry_lock(&lock) < 0 || !lock) return -1;
 		if (read_meta(semid, &m) < 0 || m.removed) {
 			__plat_named_mutant_release(lock);
 			errno = EINVAL;
@@ -396,7 +398,7 @@ int semctl(int semid, int semnum, int cmd, ...)
 	va_list ap;
 	int result;
 
-	if (registry_lock(&lock) < 0) return -1;
+	if (registry_lock(&lock) < 0 || !lock) return -1;
 	if (read_meta(semid, &m) < 0 || m.removed) {
 		__plat_named_mutant_release(lock);
 		errno = EINVAL;
