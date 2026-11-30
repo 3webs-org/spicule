@@ -30,6 +30,7 @@ static int dup_to(int fd, int newfd, int cloexec) // NOLINT(bugprone-easily-swap
 	__fds[newfd].pad = state.pad;
 	__fds[newfd].shm_mode_valid = state.shm_mode_valid;
 	__fds[newfd].shm_mode = state.shm_mode;
+	__fds[newfd].pipe_ino = state.pipe_ino;
 	__fds[newfd].vfs = state.vfs;
 	__fds[newfd].vfs_native = state.vfs_native;
 	__fds[newfd].vseen = state.vseen;

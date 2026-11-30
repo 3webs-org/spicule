@@ -234,7 +234,7 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	__plat_handle_t rp, wp;
 	int pipe_r, pipe_w, pid, e = 0;
 	ssize_t n;
-	if (__plat_pipe(&rp, &wp, 0) < 0) return -1;
+	if (__plat_pipe(&rp, &wp, 0, 0) < 0) return -1;
 	pipe_r = __darwin_unbox(rp);
 	pipe_w = __darwin_unbox(wp);
 	pid = __k_fork();

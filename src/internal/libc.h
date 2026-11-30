@@ -303,6 +303,11 @@ struct __fd {
 	unsigned char peer_len;
 	unsigned char shm_mode_valid; /* mode below came from shm_open metadata */
 	unsigned short shm_mode;
+	/* NT: a pipe's st_ino, fixed when pipe2() made it; 0 means ask the
+	 * handle. Asking a synchronous pipe handle waits behind any read
+	 * pending on the same file object, in this process or a fork child,
+	 * so fstat() of a pipe uses this instead. */
+	unsigned long long pipe_ino;
 	long long pos;         /* the position of an O_APPEND/async-opened handle; -1 = use the kernel's */
 	/* getdents()'s own continuation state (src/dirent/getdents.c),
 	 * separate from a DIR's (dirent_internal.h's __dirstream, which
@@ -454,7 +459,19 @@ void __fd_probe(struct __fd *f, int *canread, int *canwrite, int *hup)
  * table involvement.  The read end is the pipe's server end, the write
  * end its client end.  `inherit` requests OBJ_INHERIT.  Used by pipe2()
  * and by select.c's WriteQuotaAvailable capability probe. */
-NTSTATUS __pipe_handles(HANDLE *rp, HANDLE *wp, int inherit);
+/* *ino, when ino is non-NULL, receives the pipe's st_ino. */
+NTSTATUS __pipe_handles(HANDLE *rp, HANDLE *wp, int inherit, unsigned long long *ino);
+/* FNV-1a, folding a variable-length NT object name into a 64-bit st_ino. */
+static inline unsigned long long __fnv1a64(const void *data, size_t n)
+    __attribute__((nonnull(1)));
+static inline unsigned long long __fnv1a64(const void *data, size_t n)
+{
+	const unsigned char *p = data;
+	unsigned long long h = 0xcbf29ce484222325ULL;
+	size_t i;
+	for (i = 0; i < n; i++) { h ^= p[i]; h *= 0x100000001b3ULL; }
+	return h;
+}
 
 /* The "wait" half: block for up to wait_ticks 100ns units (relative),
  * waking early if any of the `ncons` console handles becomes signalled,

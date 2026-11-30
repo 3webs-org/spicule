@@ -283,17 +283,6 @@ int __plat_mknod(int dirfd, const char *path, mode_t mode, dev_t dev) // NOLINT(
 #define __STAT_DEV_PIPE ((dev_t)0xFFFFFFFF00000001ULL) // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- libc-internal name is intentionally reserved against application collision
 #define __STAT_DEV_CHAR ((dev_t)0xFFFFFFFF00000002ULL) // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- libc-internal name is intentionally reserved against application collision
 
-/* FNV-1a, a well-known 64-bit hash, used below to fold a variable-length
- * NT object name into a fixed 64-bit st_ino. */
-static ino_t fnv1a64(const void *data, size_t n) __attribute__((nonnull(1)));
-static ino_t fnv1a64(const void *data, size_t n)
-{
-	const unsigned char *p = data;
-	ino_t h = 0xcbf29ce484222325ULL;
-	size_t i;
-	for (i = 0; i < n; i++) { h ^= p[i]; h *= 0x100000001b3ULL; }
-	return h;
-}
 
 /* The identity source for a pipe/console/char/unknown handle, in order of
  * preference -- each candidate was checked, not assumed:
@@ -330,7 +319,7 @@ static ino_t __fstat_synthetic_ino(HANDLE h) // NOLINT(bugprone-reserved-identif
 		OBJECT_NAME_INFORMATION *ni = (OBJECT_NAME_INFORMATION *)buf;
 		s = NtQueryObject(h, ObjectNameInformation, buf, sizeof buf, &ret);
 		if (NT_SUCCESS(s) && ni->Name.Length > 0)
-			return fnv1a64(ni->Name.Buffer, ni->Name.Length);
+			return (ino_t)__fnv1a64(ni->Name.Buffer, ni->Name.Length);
 	}
 
 	return (ino_t)(ULONG_PTR)h;
@@ -428,6 +417,15 @@ static mode_t mode_from_attrs(ULONG attrs, ULONG tag, int exe, // NOLINT(bugpron
 	 * older $LXMOD value immediately after the attribute transition. */
 	if (attrs & FILE_ATTRIBUTE_READONLY) m &= ~0222;
 	return m;
+}
+
+int __plat_fstat_pipe(unsigned long long ino, struct stat *st)
+{
+	memset(st, 0, sizeof *st);
+	st->st_dev = __STAT_DEV_PIPE;
+	st->st_ino = (ino_t)ino;
+	st->st_mode = S_IFIFO | 0600; st->st_nlink = 1; st->st_blksize = 4096;
+	return 0;
 }
 
 int __plat_fstat(__plat_handle_t h, int type, struct stat *st)

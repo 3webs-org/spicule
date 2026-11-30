@@ -408,6 +408,13 @@ static void statx_to_stat(const struct __lx_statx *stx, struct stat *st)
 	st->st_ctim.tv_nsec = (long)stx->stx_ctime.tv_nsec;
 }
 
+int __plat_fstat_pipe(unsigned long long ino, struct stat *st)
+{
+	(void)ino; (void)st;
+	errno = ENOSYS;
+	return -1;
+}
+
 int __plat_fstat(__plat_handle_t h, int type, struct stat *st)
 {
 	struct __lx_statx stx;

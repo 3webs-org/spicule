@@ -157,6 +157,7 @@ int fcntl(int fd, int cmd, ...)
 		__fds[nfd].pad = f->pad;
 		__fds[nfd].shm_mode_valid = f->shm_mode_valid;
 		__fds[nfd].shm_mode = f->shm_mode;
+		__fds[nfd].pipe_ino = f->pipe_ino;
 		__fds[nfd].vfs = f->vfs;
 		__fds[nfd].vfs_native = f->vfs_native;
 		__fds[nfd].vseen = f->vseen;

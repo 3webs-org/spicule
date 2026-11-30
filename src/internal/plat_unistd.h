@@ -107,7 +107,8 @@ int __plat_fsync(__plat_handle_t h);
  * the success path, with no NULL check of either anywhere. pipe.c's one
  * real call site always passes `&r, &w`, the addresses of its own
  * locals, never NULL. */
-int __plat_pipe(__plat_handle_t *rp, __plat_handle_t *wp, int inheritable)
+int __plat_pipe(__plat_handle_t *rp, __plat_handle_t *wp, int inheritable,
+                unsigned long long *ino)
     __attribute__((nonnull(1, 2)));
 
 /* ---- src/unistd/sysconf.c ------------------------------------------------ */

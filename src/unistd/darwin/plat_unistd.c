@@ -128,8 +128,10 @@ int __plat_fsync(__plat_handle_t h)
 
 /* pipe2() reached libsystem_kernel only recently; without it, pipe() and
  * FD_CLOEXEC on both ends. */
-int __plat_pipe(__plat_handle_t *rp, __plat_handle_t *wp, int inheritable)
+int __plat_pipe(__plat_handle_t *rp, __plat_handle_t *wp, int inheritable,
+                unsigned long long *ino)
 {
+	if (ino) *ino = 0;
 	int fds[2] = {-1, -1};
 	if (__k_pipe2(fds, inheritable ? 0 : DW_O_CLOEXEC) < 0) {
 		if (__darwin_errno() != ENOSYS || __k_pipe(fds) < 0) return __darwin_fail();

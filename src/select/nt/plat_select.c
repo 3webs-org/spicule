@@ -36,7 +36,7 @@ int __plat_pipe_wqa_trustworthy(void)
 	NTSTATUS st;
 	int ok = 0;
 
-	if (!NT_SUCCESS(__pipe_handles(&r, &w, 0))) return 0;
+	if (!NT_SUCCESS(__pipe_handles(&r, &w, 0, 0))) return 0;
 
 	/* w is the client end, empty, with a 65536-byte inbound quota. */
 	memset(&pli, 0, sizeof pli);

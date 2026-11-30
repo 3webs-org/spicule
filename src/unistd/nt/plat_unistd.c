@@ -153,7 +153,7 @@ int __plat_fsync(__plat_handle_t h)
  * is actually made.
  * ====================================================================== */
 
-NTSTATUS __pipe_handles(HANDLE *rp, HANDLE *wp, int inherit)
+NTSTATUS __pipe_handles(HANDLE *rp, HANDLE *wp, int inherit, unsigned long long *ino)
 {
 	static unsigned serial;
 	WCHAR name[64];
@@ -180,6 +180,7 @@ NTSTATUS __pipe_handles(HANDLE *rp, HANDLE *wp, int inherit)
 	if ((size_t)i > __US_MAX_WCHARS) return STATUS_NAME_TOO_LONG;
 	us.Length = (USHORT)(i * sizeof(WCHAR));
 	us.MaximumLength = (USHORT)(us.Length + sizeof(WCHAR));
+	if (ino) *ino = __fnv1a64(us.Buffer, us.Length);
 	InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE | (inherit ? OBJ_INHERIT : 0), 0, 0);
 
 	st = NtCreateNamedPipeFile(&r, GENERIC_READ | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE, &oa, &io,
@@ -198,10 +199,11 @@ NTSTATUS __pipe_handles(HANDLE *rp, HANDLE *wp, int inherit)
 	return STATUS_SUCCESS;
 }
 
-int __plat_pipe(__plat_handle_t *rp, __plat_handle_t *wp, int inheritable)
+int __plat_pipe(__plat_handle_t *rp, __plat_handle_t *wp, int inheritable,
+                unsigned long long *ino)
 {
 	HANDLE r, w;
-	NTSTATUS st = __pipe_handles(&r, &w, inheritable);
+	NTSTATUS st = __pipe_handles(&r, &w, inheritable, ino);
 	if (!NT_SUCCESS(st)) return __set_errno_status(st);
 	*rp = r;
 	*wp = w;
