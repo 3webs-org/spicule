@@ -425,6 +425,16 @@ int __plat_thread_queue_apc(__plat_handle_t h, __plat_apc_fn fn, void *arg1,
 	return 0;
 }
 
+int __plat_thread_tls_ready(void)
+{
+	return __teb()->ThreadLocalStoragePointer != 0;
+}
+
+int __plat_thread_queue_apc_self(__plat_apc_fn fn, void *arg1, void *arg2)
+{
+	return __plat_thread_queue_apc(NtCurrentThread(), fn, arg1, arg2);
+}
+
 int __plat_thread_redirect_ip(__plat_handle_t h, void *target) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 #if defined(__x86_64__)

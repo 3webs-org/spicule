@@ -16,8 +16,15 @@ static void __PLAT_APC_CALL signal_apc(void *argument, void *signal_value, void 
 	struct __pthread *thread = argument;
 	(void)unused;
 	/* Native user APCs queued immediately after creation may run before
-	 * thread_entry().  Establish the control block and inherited mask before
-	 * invoking user code so pthread_self() already names the target thread. */
+	 * thread_entry(), and on NT before the loader has allocated this
+	 * thread's TLS: until it has, every __thread access below faults, so
+	 * the signal is queued again for when initialization is done. */
+	if (!__plat_thread_tls_ready()) {
+		(void)__plat_thread_queue_apc_self(signal_apc, argument, signal_value);
+		return;
+	}
+	/* Establish the control block and inherited mask before invoking user
+	 * code so pthread_self() already names the target thread. */
 	__pthread_adopt_current(thread);
 	__sig_lock();
 	__raise_thread_internal((int)(ULONG_PTR)signal_value);

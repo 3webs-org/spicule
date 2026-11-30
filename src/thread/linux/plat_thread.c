@@ -1092,6 +1092,18 @@ int __plat_thread_suspend(__plat_handle_t h)
  * silently doing nothing; PTHREAD_CANCEL_ASYNCHRONOUS is simply
  * unavailable on this platform, while deferred cancellation never calls
  * these at all. */
+int __plat_thread_tls_ready(void)
+{
+	return 1;
+}
+
+int __plat_thread_queue_apc_self(__plat_apc_fn fn, void *arg1, void *arg2)
+{
+	(void)fn; (void)arg1; (void)arg2;
+	errno = ENOSYS;
+	return -1;
+}
+
 int __plat_thread_queue_apc(__plat_handle_t h, __plat_apc_fn fn, void *arg1, void *arg2)
 {
 	(void)h; (void)fn; (void)arg1; (void)arg2;

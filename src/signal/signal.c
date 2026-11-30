@@ -46,6 +46,7 @@
 #include <time.h>
 #include "libc.h"
 #include "plat_signal.h"
+#include "plat_thread.h"
 #include "plat_fd.h"
 #include "plat_misc.h"
 #include "unsafe_pointer.h"
@@ -1315,6 +1316,11 @@ static LONG NTAPI exception_handler(EXCEPTION_POINTERS *ep)
 {
 	int sig, code;
 	ULONG excode = ep->ExceptionRecord->ExceptionCode;
+
+	/* A fault on a thread with no TLS yet (an early APC) or any more
+	 * (thread teardown) cannot run this handler: its first __thread access
+	 * would fault again and re-enter it until the stack is gone. */
+	if (!__plat_thread_tls_ready()) return EXCEPTION_CONTINUE_SEARCH;
 
 	switch (excode) {
 	case EXCEPTION_ACCESS_VIOLATION: {
