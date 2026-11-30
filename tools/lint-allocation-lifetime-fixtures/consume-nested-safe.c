@@ -28,3 +28,17 @@ void table_free(struct table *t consume(heap_allocated))
 	free(t->v);
 	t->v = 0; t->n = t->cap = 0;
 }
+
+/* A consume function that accepts NULL, as wordfree() does: the null path
+ * has nothing to release. */
+void macro_free_nullable(struct macro *m consume(heap_allocated));
+void macro_free_nullable(struct macro *m consume(heap_allocated))
+{
+	size_t i;
+	if (!m) return;
+	free(m->name);
+	m->name = 0;
+	for (i = 0; i < m->body.n; i++) free(m->body.v[i]);
+	free(m->body.v);
+	m->body.v = 0;
+}

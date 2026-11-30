@@ -1921,6 +1921,17 @@ public:
           return;
         }
       }
+      /* An entry obligation inside an object the path has shown to be null
+       * never existed: a null struct pointer has no fields. */
+      for (const auto &Entry : State->get<EntrySlotValue>()) {
+        const auto *Holder = dyn_cast<SymbolicRegion>(
+            Entry.second->getBaseRegion());
+        if (!Holder)
+          continue;
+        DefinedOrUnknownSVal Pointer = loc::MemRegionVal(Holder);
+        if (!State->assume(Pointer, true))
+          State = forget(State, Entry.first)->remove<EntrySlotValue>(Entry.first);
+      }
       for (const auto &Entry : State->get<EntrySlotValue>()) {
         SymbolRef Handed = Entry.first;
         bool Consumed = false;
@@ -1940,9 +1951,14 @@ public:
       for (const ParmVarDecl *Parameter : Function->parameters()) {
         if (!consumesStruct(Parameter))
           continue;
-        const MemRegion *Target =
-            State->getSVal(State->getRegion(Parameter, C.getLocationContext()))
-                .getAsRegion();
+        SVal Argument =
+            State->getSVal(State->getRegion(Parameter, C.getLocationContext()));
+        /* A null argument has no fields to release (wordfree(NULL)). */
+        if (std::optional<DefinedOrUnknownSVal> Defined =
+                Argument.getAs<DefinedOrUnknownSVal>())
+          if (!State->assume(*Defined, true))
+            continue;
+        const MemRegion *Target = Argument.getAsRegion();
         const SubRegion *Base =
             Target ? pointeeRegion(Target,
                                    Parameter->getType()->getPointeeType(),
