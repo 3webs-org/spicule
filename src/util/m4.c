@@ -849,9 +849,11 @@ static void trace_print(const char *name, char **args, int nargs)
 
 /* ==== whole-file/stream slurp (for stdin/file operands and include()) ======== */
 
-static int slurp(FILE *f, char **out withtok(heap_allocated), size_t *outlen)
+out_on_success
+static int slurp(FILE *f, char **out withtok(heap_allocated) out_only, size_t *outlen)
 	__attribute__((nonnull(1, 2, 3)));
-static int slurp(FILE *f, char **out withtok(heap_allocated), size_t *outlen)
+out_on_success
+static int slurp(FILE *f, char **out withtok(heap_allocated) out_only, size_t *outlen)
 {
 	struct m4_strbuf b;
 	char tmp[4096];

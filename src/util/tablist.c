@@ -9,7 +9,8 @@
 #include "util.h"
 #include "ownership_stubs.h" /* unsafe_assume_pointer_nonnull() */
 
-int __util_tablist_parse(const char *spec, struct tablist *out)
+out_on_success
+int __util_tablist_parse(const char *spec, struct tablist *out out_only)
 {
 	long *stops = NULL;
 	size_t n = 0, cap = 0;
@@ -63,7 +64,7 @@ int __util_tablist_parse(const char *spec, struct tablist *out)
 	return 0;
 }
 
-void __util_tablist_free(struct tablist *tl)
+void __util_tablist_free(struct tablist *tl consume(heap_allocated))
 {
 	free(tl->stops);
 	tl->stops = NULL;

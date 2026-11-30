@@ -83,7 +83,8 @@ struct sfile {
  * and preferred here over a seek-to-find-the-size approach because it
  * works uniformly regardless of whether the underlying stream supports
  * seeking at all. */
-static int read_whole_file(const char *path, struct sfile *out)
+out_on_success
+static int read_whole_file(const char *path, struct sfile *out out_only)
 {
 	size_t cap = 65536, len = 0;
 	char *buf;

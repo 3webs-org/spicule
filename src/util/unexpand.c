@@ -117,7 +117,7 @@ static void unexpand_stream(FILE *f, const struct tablist *tl, int effective_a)
 int __util_unexpand_main(
 	int argc, char **argv elements_withtok(null_terminated, argc))
 {
-	struct tablist tl;
+	struct tablist tl = { 8, NULL, 0 };
 	int opt_a = 0, have_t = 0;
 	int i = 1;
 	int had_error = 0;
@@ -131,9 +131,14 @@ int __util_unexpand_main(
 		if (!strcmp(a, "-t") || (a[1] == 't' && a[2])) {
 			const char *spec = a[2] ? a + 2 : NULL;
 			if (!spec) {
-				if (i + 1 >= argc) { fprintf(stderr, "unexpand: -t: option requires an argument\n"); return 2; }
+				if (i + 1 >= argc) {
+					fprintf(stderr, "unexpand: -t: option requires an argument\n");
+					__util_tablist_free(&tl);
+					return 2;
+				}
 				spec = argv[++i];
 			}
+			__util_tablist_free(&tl);
 			if (__util_tablist_parse(spec, &tl) < 0) {
 				fprintf(stderr, "unexpand: %s: invalid tablist\n", spec);
 				return 2;
@@ -142,9 +147,9 @@ int __util_unexpand_main(
 			continue;
 		}
 		fprintf(stderr, "unexpand: invalid option -- '%s'\n", a);
+		__util_tablist_free(&tl);
 		return 2;
 	}
-	if (!have_t) { tl.interval = 8; tl.stops = NULL; tl.nstops = 0; }
 
 	{
 		int effective_a = opt_a || have_t;
