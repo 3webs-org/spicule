@@ -18,6 +18,7 @@
 #include <sched.h>
 #include <errno.h>
 #include "libc.h"
+#include "pthread_impl.h"
 
 void __sig_drain_pending(void)
 {
@@ -36,7 +37,9 @@ void __sig_current_mask_copy(sigset_t *mask)
  * so a fixed-size static pool stands in (one call per real OS thread,
  * never freed -- this test doesn't exercise thread exit). */
 #define POOL_SLOTS 64
-static unsigned char pool[POOL_SLOTS][256];
+static unsigned char pool[POOL_SLOTS][1024];
+_Static_assert(sizeof(struct __pthread) <= sizeof pool[0],
+               "a pool slot must hold a thread's control block");
 static int pool_next;
 
 void *calloc(size_t nmemb, size_t size)
@@ -94,7 +97,7 @@ int sched_get_priority_min(int policy)
 #undef RtlReleasePebLock
 void RtlAcquirePebLock(void) { }
 void RtlReleasePebLock(void) { }
-void __pthread_run_specific_destructors(void) { }
+void __pthread_run_specific_destructors(struct __pthread *self) { (void)self; }
 
 /* pthread_create()'s own path (__pthread_adopt_current()), unreached by
  * this test, which spawns workers via __plat_thread_spawn() directly. */
