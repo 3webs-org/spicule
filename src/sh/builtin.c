@@ -633,7 +633,7 @@ static int bi_umask(struct sh_builtin_ctx *ctx)
 	unsigned long v = 0;
 	int bad;
 
-	if (ctx->argc > 1 && !strcmp(ctx->argv[1], "-S")) {
+	if (ctx->argc > 1 && ctx->argv[1] && !strcmp(ctx->argv[1], "-S")) {
 		symbolic = 1;
 		argi = 2;
 	}
@@ -695,6 +695,8 @@ static int write_quoted(const char *v)
  * both are this same environ walk with the same reinput-safe quoting,
  * differing only in what precedes each line. */
 static int list_variables(const char *prefix)
+    __attribute__((nonnull(1)));
+static int list_variables(const char *prefix)
 {
 	extern char **environ;
 	char **e;
@@ -731,6 +733,10 @@ static int bi_set(struct sh_builtin_ctx *ctx)
 
 	if (ctx->argc == 1) {
 		ctx->status = list_variables("") == 0 ? 0 : 1;
+		return 0;
+	}
+	if (!ctx->argv[1]) {
+		ctx->status = 2;
 		return 0;
 	}
 	if (strcmp(ctx->argv[1], "--") == 0) {
@@ -833,7 +839,7 @@ static int bi_export(struct sh_builtin_ctx *ctx)
 	int i;
 	int status = 0;
 
-	if (ctx->argc == 1 || strcmp(ctx->argv[1], "-p") == 0) {
+	if (ctx->argc == 1 || !ctx->argv[1] || strcmp(ctx->argv[1], "-p") == 0) {
 		if (ctx->argc > 2) {
 			(void)fprintf(stderr, "export: -p: too many operands\n");
 			ctx->status = 2;
@@ -848,7 +854,9 @@ static int bi_export(struct sh_builtin_ctx *ctx)
 
 	for (i = 1; i < ctx->argc; i++) {
 		const char *arg = ctx->argv[i];
-		size_t namelen = strcspn(arg, "="), namebytes;
+		size_t namelen, namebytes;
+		if (!arg) continue;
+		namelen = strcspn(arg, "=");
 		char *name = __size_add_checked(namelen, 1, &namebytes) ?
 			__malloc(namebytes) : 0;
 
@@ -899,7 +907,9 @@ static int list_readonly_variables(void)
 
 	for (i = 0; i < n; i++) {
 		const char *name = __sh_readonly_name(i);
-		const char *val = getenv(name);
+		const char *val;
+		if (!name) continue;
+		val = getenv(name);
 		if (fputs("readonly ", stdout) < 0 || fputs(name, stdout) < 0) return -1;
 		if (val && (fputc('=', stdout) == EOF || write_quoted(val) < 0)) return -1;
 		if (fputc('\n', stdout) == EOF) return -1;
@@ -913,7 +923,7 @@ static int bi_readonly(struct sh_builtin_ctx *ctx)
 	int i;
 	int status = 0;
 
-	if (ctx->argc == 1 || strcmp(ctx->argv[1], "-p") == 0) {
+	if (ctx->argc == 1 || !ctx->argv[1] || strcmp(ctx->argv[1], "-p") == 0) {
 		if (ctx->argc > 2) {
 			(void)fprintf(stderr, "readonly: -p: too many operands\n");
 			ctx->status = 2;
@@ -928,7 +938,9 @@ static int bi_readonly(struct sh_builtin_ctx *ctx)
 
 	for (i = 1; i < ctx->argc; i++) {
 		const char *arg = ctx->argv[i];
-		size_t namelen = strcspn(arg, "="), namebytes;
+		size_t namelen, namebytes;
+		if (!arg) continue;
+		namelen = strcspn(arg, "=");
 		char *name = __size_add_checked(namelen, 1, &namebytes) ?
 			__malloc(namebytes) : 0;
 

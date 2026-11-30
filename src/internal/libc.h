@@ -607,7 +607,7 @@ unsigned __lxmod_create_buffer(
  * search (src/sh/execute.c), so the two clauses are one mechanism.  See
  * src/sh/script.c, and src/process/exec.c for why it is a call and not
  * a second image. */
-int __sh_run_script(int argc, char *const argv[]);
+int __sh_run_script(int argc, char *const argv[]) __attribute__((nonnull(2)));
 
 /* ---- the in-process shell (src/sh/, see test/sh-design.md) -------------
  *
@@ -659,7 +659,7 @@ int __wordexp_sh(const char *words, wordexp_t *pwordexp, int flags)
  * interface (replace/shift/save/restore), which is private to src/sh/.
  * These are here for the same reason __sh_cmdsub() is -- they cross a
  * source-directory boundary, into src/wordexp/wordexp.c's scan. */
-const char *__sh_param_zero(void);
+const char *__sh_param_zero(void) __attribute__((returns_nonnull));
 int __sh_param_count(void);
 const char *__sh_param_get(int n);
 /* XCU 2.5.2 '?': "Expands to the decimal exit status of the most recent

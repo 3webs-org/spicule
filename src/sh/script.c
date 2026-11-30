@@ -130,7 +130,7 @@ static const char *const unimplemented_builtins[] = {
 
 /* list is required: every real call site passes one of this file's own
  * static, always-populated arrays. */
-static int in_list(const char *const *list, const char *s) __attribute__((nonnull(1)));
+static int in_list(const char *const *list, const char *s) __attribute__((nonnull(1, 2)));
 static int in_list(const char *const *list, const char *s)
 {
 	size_t i;
@@ -335,6 +335,8 @@ static int preflight(const struct sh_list *list)
  * Returns 0 on success (and never leaves *out set on failure). Grows the
  * buffer before each read so fread() is never called with zero room, and
  * stops on the first short read. */
+static int slurp(FILE *f, char **out)
+    __attribute__((nonnull(1)));
 static int slurp(FILE *f, char **out)
 {
 	size_t cap = 4096, len = 0;

@@ -98,6 +98,8 @@
 #include "sh.h"
 
 static char *xstrdup(const char *s)
+    __attribute__((nonnull(1)));
+static char *xstrdup(const char *s)
 {
 	size_t n = strlen(s) + 1;
 	char *p = __malloc(n);
@@ -557,6 +559,8 @@ static char *expand_heredoc(const char *body, int *unsupported)
  * what actually becomes visible to the child. Returns a read-only fd
  * positioned at the start of the body, or -1 on failure. */
 static int heredoc_open(const char *text)
+    __attribute__((nonnull(1)));
+static int heredoc_open(const char *text)
 {
 	FILE *f = tmpfile();
 	size_t len;
@@ -581,7 +585,7 @@ static int heredoc_open(const char *text)
  * failure that the caller reports as the *command's* exit status per
  * 2.8.1, not as this file's -1. */
 static int apply_one_redir(const struct sh_redir *r, int fd, int *unsupported)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 3)));
 static int apply_one_redir(const struct sh_redir *r, int fd, int *unsupported)
 {
 	char *word;
@@ -691,7 +695,7 @@ static int apply_one_redir(const struct sh_redir *r, int fd, int *unsupported)
  * -1 (caller propagates as "cannot execute this yet") or 0 with *failed
  * telling the caller whether the command should actually run. */
 static int apply_redirs(const struct sh_redir *redirs, struct redir_state *rs, int *failed)
-    __attribute__((nonnull(3)));
+    __attribute__((nonnull(2, 3)));
 static int apply_redirs(const struct sh_redir *redirs, struct redir_state *rs, int *failed)
 {
 	const struct sh_redir *r;
@@ -1193,7 +1197,7 @@ static int exec_simple(const struct sh_command *cmd, int *status)
  * nesting safe. Returns -1 on OOM with the caller's list already
  * restored. */
 static int params_subshell_enter(struct sh_params *saved, struct sh_funcs *fsaved)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 static int params_subshell_enter(struct sh_params *saved, struct sh_funcs *fsaved)
 {
 	__sh_params_take(saved);
@@ -1213,6 +1217,8 @@ static int params_subshell_enter(struct sh_params *saved, struct sh_funcs *fsave
 	return 0;
 }
 
+static void params_subshell_leave(struct sh_params *saved, struct sh_funcs *fsaved)
+    __attribute__((nonnull(1, 2)));
 static void params_subshell_leave(struct sh_params *saved, struct sh_funcs *fsaved)
 {
 	__sh_funcs_install(fsaved);
@@ -1504,7 +1510,7 @@ static int exec_funcdef(const struct sh_command *cmd, int *status)
 
 // NOLINTNEXTLINE(misc-no-recursion) -- shell execution recursively evaluates the parsed AST and is command-nesting bounded
 static int exec_compound(const struct sh_command *cmd, int *status)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 // NOLINTNEXTLINE(misc-no-recursion) -- shell execution recursively evaluates the parsed AST and is command-nesting bounded
 static int exec_compound(const struct sh_command *cmd, int *status)
 {

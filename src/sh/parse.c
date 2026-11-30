@@ -192,7 +192,7 @@ static int copy_dquoted(const char **pp, struct gbuf *b)
  * `close`, tracking nesting depth and skipping quoted regions, into b
  * (both delimiters included). */
 static int copy_balanced(const char **pp, struct gbuf *b, char open, char close)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 static int copy_balanced(const char **pp, struct gbuf *b, char open, char close) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	const char *p = *pp;
@@ -226,7 +226,7 @@ static int copy_balanced(const char **pp, struct gbuf *b, char open, char close)
 
 /* *pp points at the opening '`'. Copies through the matching closing
  * '`' (old-form command substitution does not nest), into b. */
-static int copy_backquoted(const char **pp, struct gbuf *b) __attribute__((nonnull(1)));
+static int copy_backquoted(const char **pp, struct gbuf *b) __attribute__((nonnull(1, 2)));
 static int copy_backquoted(const char **pp, struct gbuf *b)
 {
 	const char *p = *pp;
@@ -302,7 +302,7 @@ struct lexer {
 };
 
 static void format_parse_error(char *dst, size_t size, const char *fmt, va_list ap)
-    __attribute__((nonnull(3)));
+    __attribute__((nonnull(1, 3)));
 static void format_parse_error(char *dst, size_t size, const char *fmt, va_list ap)
 {
 	static const char fallback[] = "could not format parse error";
@@ -776,7 +776,7 @@ static struct sh_redir *parse_redir(struct parser *p)
 #define ST_DO     0x20
 #define ST_DONE   0x40
 
-static struct sh_list *parse_list(struct parser *p, unsigned stops);
+static struct sh_list *parse_list(struct parser *p, unsigned stops) __attribute__((nonnull(1)));
 
 /* A bare, unquoted WORD token whose text is exactly `w`. Every call site
  * in this file passes a string literal ("if", "then", "!", ...), the
@@ -974,13 +974,23 @@ static struct sh_command *parse_loop(struct parser *p, int until)
 static struct sh_command *parse_for(struct parser *p)
     __attribute__((nonnull(1)));
 static struct sh_command *parse_for(struct parser *p)
+    __attribute__((nonnull(1)));
+static struct sh_command *parse_for(struct parser *p)
+    __attribute__((nonnull(1)));
+static struct sh_command *parse_for(struct parser *p)
+    __attribute__((nonnull(1)));
+static struct sh_command *parse_for(struct parser *p)
+    __attribute__((nonnull(1)));
+static struct sh_command *parse_for(struct parser *p)
+    __attribute__((nonnull(1)));
+static struct sh_command *parse_for(struct parser *p)
 {
 	struct sh_command *cmd = new_command(p, SH_CMD_FOR);
 	struct sh_word *wtail = 0;
 
 	if (!cmd) return 0;
 	advance(p); /* `for` */
-	if (p->cur.type != T_WORD || !is_name(p->cur.text)) {
+	if (p->cur.type != T_WORD || !p->cur.text || !is_name(p->cur.text)) {
 		perr(p, "expected a variable name after `for'");
 		goto fail;
 	}
@@ -1020,7 +1030,7 @@ fail:
 	return 0;
 }
 
-static struct sh_command *parse_command(struct parser *p);
+static struct sh_command *parse_command(struct parser *p) __attribute__((nonnull(1)));
 
 /* XCU 2.9.5 "Function Definition Command":
  *
@@ -1142,6 +1152,7 @@ static struct sh_command *parse_funcdef(struct parser *p, struct sh_command *cmd
 	 * so both start and end (each just a local copy of p->cur.start at
 	 * a different point) are never NULL either, but that fact does not
 	 * survive this loop's own back-edge. */
+	unsafe_assume_pointer_nonnull(start);
 	unsafe_assume_pointer_nonnull(end);
 	while (unsafe_assume_shared_provenance(end > start) &&
 	      isspace((unsigned char)end[-1])) {
@@ -1173,6 +1184,14 @@ fail:
 
 static struct sh_command *parse_command(struct parser *p) __attribute__((nonnull(1)));
 // NOLINTNEXTLINE(misc-no-recursion) -- recursive descent mirrors nested shell grammar
+static struct sh_command *parse_command(struct parser *p)
+    __attribute__((nonnull(1)));
+static struct sh_command *parse_command(struct parser *p)
+    __attribute__((nonnull(1)));
+static struct sh_command *parse_command(struct parser *p)
+    __attribute__((nonnull(1)));
+static struct sh_command *parse_command(struct parser *p)
+    __attribute__((nonnull(1)));
 static struct sh_command *parse_command(struct parser *p)
 {
 	struct sh_command *cmd;
@@ -1242,7 +1261,7 @@ not_compound:
 		 * so advance() doesn't free it), then handed to parse_funcdef()
 		 * or pushed onto the word list below. is_name() keeps `X=1 cmd`
 		 * and `./cmd` out of this path. */
-		if (p->cur.type == T_WORD && is_name(p->cur.text)) {
+		if (p->cur.type == T_WORD && p->cur.text && is_name(p->cur.text)) {
 			char *fname = p->cur.text;
 			struct sh_word *w;
 			p->cur.text = 0;
@@ -1269,7 +1288,7 @@ not_compound:
 			}
 			if (p->cur.type == T_WORD) {
 				struct sh_word *w;
-				if (!seen_word && is_assignment_word(p->cur.text)) {
+				if (!seen_word && p->cur.text && is_assignment_word(p->cur.text)) {
 					char *text;
 					w = __malloc(sizeof *w);
 					text = w ? xstrdup(p->cur.text) : 0;
@@ -1387,6 +1406,8 @@ fail:
 }
 
 // NOLINTNEXTLINE(misc-no-recursion) -- recursive descent mirrors nested shell grammar
+static struct sh_andor *parse_andor(struct parser *p)
+    __attribute__((nonnull(1)));
 static struct sh_andor *parse_andor(struct parser *p)
 {
 	struct sh_andor *head, *tail;

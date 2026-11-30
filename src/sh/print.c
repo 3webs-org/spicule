@@ -63,7 +63,8 @@ static void queue_heredoc(struct pctx *c, const struct sh_redir *r)
 	c->tail = n;
 }
 
-static void queue_nested_heredocs_list(struct pctx *, const struct sh_list *);
+static void queue_nested_heredocs_list(struct pctx *, const struct sh_list *)
+    __attribute__((nonnull(1)));
 
 /* Function definitions are printed from func_text, but parse.c may retain
  * their body AST when a here-document was still pending at the definition's
@@ -152,7 +153,10 @@ static void print_redir(struct pctx *c, const struct sh_redir *r)
 	};
 	emit_char(c, ' ');
 	if (r->fd >= 0) emit_fd(c, r->fd);
-	emit_string(c, opstr[r->op]);
+	{
+		const char *op = opstr[r->op];
+		if (op) emit_string(c, op);
+	}
 	emit_char(c, ' ');
 	emit_string(c, r->word);
 	if (r->op == SH_R_DLESS || r->op == SH_R_DLESSDASH) queue_heredoc(c, r);
@@ -185,7 +189,8 @@ static void print_words(struct pctx *c, const struct sh_word *w, int leading_spa
 	}
 }
 
-static void print_list(struct pctx *c, const struct sh_list *list);
+static void print_list(struct pctx *c, const struct sh_list *list)
+    __attribute__((nonnull(1)));
 
 // NOLINTNEXTLINE(misc-no-recursion) -- formatting and heredoc traversal mirror the nested shell-AST hierarchy
 static void print_command(struct pctx *c, const struct sh_command *cmd)
@@ -274,6 +279,8 @@ static void print_pipeline(struct pctx *c, const struct sh_pipeline *pl)
 }
 
 // NOLINTNEXTLINE(misc-no-recursion) -- formatting and heredoc traversal mirror the nested shell-AST hierarchy
+static void print_andor(struct pctx *c, const struct sh_andor *a)
+    __attribute__((nonnull(1)));
 static void print_andor(struct pctx *c, const struct sh_andor *a)
 {
 	for (; a; a = a->next) {

@@ -106,7 +106,7 @@ static void fbuf_free(struct fbuf *b)
 }
 
 static int fbuf_push_str(struct fbuf *b, const char *s, int literal)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 static int fbuf_push_str(struct fbuf *b, const char *s, int literal)
 {
 	for (; *s; s++)
@@ -237,7 +237,8 @@ static int is_namestart(char c) { return isalpha((unsigned char)c) || c == '_'; 
 static int is_namechar(char c) __attribute__((pure));
 static int is_namechar(char c) { return isalnum((unsigned char)c) || c == '_'; }
 
-static int fbuf_push_long(struct fbuf *b, long v);
+static int fbuf_push_long(struct fbuf *b, long v)
+    __attribute__((nonnull(1)));
 
 struct assignment {
 	char *name withtok(internal_heap_allocated) withtok(null_terminated);
@@ -1225,7 +1226,7 @@ static int validate_words(const char *words, int flags)
  * for bytes that must stay literal) into one or more output words,
  * pushing them onto out. Live '*'/'?'/'[' bytes trigger glob(); no live
  * metacharacters means the field is used exactly as scanned. */
-static int emit_field(struct fbuf *b, struct pv *out) __attribute__((nonnull(1)));
+static int emit_field(struct fbuf *b, struct pv *out) __attribute__((nonnull(1, 2)));
 static int emit_field(struct fbuf *b, struct pv *out)
 {
 	size_t i;
@@ -1354,6 +1355,7 @@ static int at_or_star(const char *p, const char **end)
 
 /* Positional parameter n as text: every n in 1..__sh_param_count() is set,
  * and an unset one expands to nothing. */
+static const char *param_text(int n) __attribute__((returns_nonnull));
 static const char *param_text(int n)
 {
 	const char *v = __sh_param_get(n);
@@ -1393,7 +1395,7 @@ static const char *param_text(int n)
  * quoted null is a field, 2.6) and dropped when not (2.5.2: "any empty
  * fields may be discarded"), which is what `quoted ||` below says. */
 static int push_params(struct fbuf *b, struct pv *out, int *active, int star, int quoted)
-    __attribute__((nonnull(1, 3)));
+    __attribute__((nonnull(1, 2, 3)));
 static int push_params(struct fbuf *b, struct pv *out, int *active, int star, int quoted)
 {
 	int n = __sh_param_count(), i, rc;
