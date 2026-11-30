@@ -68,6 +68,11 @@ struct __pthread {
 	struct __pthread_specific *specific withtok(heap_allocated);
 };
 
+/* Set by pthread_signal.c the first time it counts an early signal, so
+ * thread_entry() raises them without linking the signal code into a
+ * program that never sends one. */
+extern void (*__pthread_raise_early_signals)(struct __pthread *);
+
 extern __thread struct __pthread *__pthread_self_control;
 struct __pthread *__pthread_current(void);
 /* self required: __sig_current_mask_install(&self->sigmask) at the end
