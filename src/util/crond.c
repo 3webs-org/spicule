@@ -100,7 +100,7 @@ static void free_entries(void)
 	g_nentries = 0;
 }
 
-static int grow_entries(struct cron_entry **arr, int *n, int *cap)
+static int grow_entries(struct cron_entry **arr withtok(heap_allocated), int *n, int *cap)
 {
 	if (*n < *cap) return 0;
 	{
@@ -206,7 +206,11 @@ static void reload_crontab(const char *path)
  * translated to '\n' and "\%" unescaped to '%'). Either output may be
  * empty but is never NULL, unless allocation itself fails (both left
  * NULL in that case). */
-static void split_percent(const char *raw, char **cmd_out, char **stdin_out)
+static void split_percent(const char *raw, char **cmd_out withtok(heap_allocated) out_only,
+	char **stdin_out withtok(heap_allocated) out_only)
+    __attribute__((nonnull(1)));
+static void split_percent(const char *raw, char **cmd_out withtok(heap_allocated) out_only,
+	char **stdin_out withtok(heap_allocated) out_only)
 {
 	size_t len = strlen(raw), bytes;
 	char *cmd, *body;
