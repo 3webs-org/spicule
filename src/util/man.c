@@ -1972,7 +1972,7 @@ static int man_ctx_init(struct man_ctx *c, int width)
 	return 1;
 }
 
-static void man_ctx_free(struct man_ctx *c)
+static void man_ctx_free(struct man_ctx *c consume(heap_allocated))
 {
 	mbuf_free(&c->doc);
 	mbuf_free(&c->acc);
@@ -2829,8 +2829,8 @@ struct man_tbl_row { int full_rule; struct man_tbl_cell *cells withtok(heap_allo
 struct man_tbl_rows { struct man_tbl_row *v withtok(heap_allocated)
 	withtok(readable_elements(n)) withtok(writable_elements(cap)); size_t n, cap; };
 
-static void man_tbl_fmtrow_free(struct man_tbl_fmtrow *r) __attribute__((nonnull(1)));
-static void man_tbl_fmtrow_free(struct man_tbl_fmtrow *r) { free(r->v); r->v = 0; r->n = r->cap = 0; }
+static void man_tbl_fmtrow_free(struct man_tbl_fmtrow *r consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_tbl_fmtrow_free(struct man_tbl_fmtrow *r consume(heap_allocated)) { free(r->v); r->v = 0; r->n = r->cap = 0; }
 
 static int man_tbl_fmtrow_push(struct man_tbl_fmtrow *r, struct man_tbl_colspec cs) __attribute__((nonnull(1)));
 static int man_tbl_fmtrow_push(struct man_tbl_fmtrow *r, struct man_tbl_colspec cs)
@@ -2847,8 +2847,8 @@ static int man_tbl_fmtrow_push(struct man_tbl_fmtrow *r, struct man_tbl_colspec 
 	return 1;
 }
 
-static void man_tbl_fmt_free(struct man_tbl_fmt *f) __attribute__((nonnull(1)));
-static void man_tbl_fmt_free(struct man_tbl_fmt *f)
+static void man_tbl_fmt_free(struct man_tbl_fmt *f consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_tbl_fmt_free(struct man_tbl_fmt *f consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < f->n; i++) man_tbl_fmtrow_free(&f->v[i]);
@@ -2870,8 +2870,8 @@ static struct man_tbl_fmtrow *man_tbl_fmt_new_row(struct man_tbl_fmt *f)
 	return &f->v[f->n++];
 }
 
-static void man_tbl_row_free(struct man_tbl_row *row) __attribute__((nonnull(1)));
-static void man_tbl_row_free(struct man_tbl_row *row)
+static void man_tbl_row_free(struct man_tbl_row *row consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_tbl_row_free(struct man_tbl_row *row consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < row->ncells; i++) free(row->cells[i].text);
@@ -2879,8 +2879,8 @@ static void man_tbl_row_free(struct man_tbl_row *row)
 	row->cells = 0; row->ncells = 0;
 }
 
-static void man_tbl_rows_free(struct man_tbl_rows *rs) __attribute__((nonnull(1)));
-static void man_tbl_rows_free(struct man_tbl_rows *rs)
+static void man_tbl_rows_free(struct man_tbl_rows *rs consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_tbl_rows_free(struct man_tbl_rows *rs consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < rs->n; i++) man_tbl_row_free(&rs->v[i]);

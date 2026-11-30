@@ -1679,7 +1679,7 @@ static void m4_init(struct m4_state *st)
 	for (i = 0; i < BI_COUNT; i++) define_macro(st, m4_builtin_names[i], 1, i, NULL, 0);
 }
 
-static void m4_free(struct m4_state *st)
+static void m4_free(struct m4_state *st consume(heap_allocated))
 {
 	int i;
 	while (st->macros) remove_macro(st, st->macros->name);

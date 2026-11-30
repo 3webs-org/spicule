@@ -65,7 +65,7 @@ void *tfind(const void *key, void *const *rootp, int (*compar)(const void *, con
  * (tdelete.html says nothing about freeing keys -- they are the
  * application's, same contract as hdestroy() below). */
 // NOLINTNEXTLINE(misc-no-recursion) -- the operation intentionally follows the caller-provided binary-tree height
-static void free_subtree(struct node *n)
+static void free_subtree(struct node *n consume(heap_allocated))
 {
 	if (!n) return;
 	free_subtree(n->left);

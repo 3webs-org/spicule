@@ -155,8 +155,8 @@ static int pv_push(struct pv *p, char *s)
 /* No real call site in this tree -- every cleanup path uses
  * pv_free_from() instead -- so this is dead code, kept annotated
  * since the fact costs nothing to state. */
-static void pv_free_all(struct pv *p) __attribute__((nonnull(1)));
-static void pv_free_all(struct pv *p)
+static void pv_free_all(struct pv *p consume(internal_heap_allocated)) __attribute__((nonnull(1)));
+static void pv_free_all(struct pv *p consume(internal_heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < p->n; i++) __free(p->v[i]);
