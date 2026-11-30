@@ -334,12 +334,16 @@ static int lx_ioctl(int fd, unsigned long req, long arg) // NOLINT(bugprone-easi
  * counterpart in this header's c_cc[] and is skipped; kernel indices
  * 8..16 (VSTART..VEOL2) map to this header's indices 7..15. */
 static void lx_cc_get(cc_t *pub, const unsigned char *kern)
+    __attribute__((nonnull(1, 2)));
+static void lx_cc_get(cc_t *pub, const unsigned char *kern)
 {
 	int i;
 	for (i = 0; i < 7; i++) pub[i] = kern[i];
 	for (i = 7; i < NCCS; i++) pub[i] = kern[i + 1];
 }
 
+static void lx_cc_put(unsigned char *kern, const cc_t *pub)
+    __attribute__((nonnull(1, 2)));
 static void lx_cc_put(unsigned char *kern, const cc_t *pub)
 {
 	int i;

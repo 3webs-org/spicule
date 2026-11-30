@@ -120,6 +120,8 @@ void *tdelete(const void *__restrict key, void **__restrict rootp,
 
 // NOLINTNEXTLINE(misc-no-recursion) -- the operation intentionally follows the caller-provided binary-tree height
 static void trecurse(struct node *n, void (*action)(const void *, VISIT, int), int depth)
+    __attribute__((nonnull(1)));
+static void trecurse(struct node *n, void (*action)(const void *, VISIT, int), int depth)
 {
 	if (!n->left && !n->right) {
 		action(n, leaf, depth);

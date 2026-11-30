@@ -61,6 +61,8 @@ static int install_pair_handle(__plat_handle_t h, int dgram, int cloexec, int no
  * exec()/blocking-I/O race window accept4() exists to close, with no
  * narrower fix available without it. */
 static int socketpair_stream(int cloexec, int nonblock, int pair[2])
+    __attribute__((nonnull(3)));
+static int socketpair_stream(int cloexec, int nonblock, int pair[2])
 {
 	struct sockaddr_in address;
 	socklen_t length;
@@ -108,6 +110,8 @@ fail:
  * Both ends come from socket() directly here, unlike the SOCK_STREAM
  * path's pair[1] (from accept()), so SOCK_CLOEXEC/SOCK_NONBLOCK apply
  * cleanly with no fcntl() race window. */
+static int socketpair_dgram(int cloexec, int nonblock, int pair[2])
+    __attribute__((nonnull(3)));
 static int socketpair_dgram(int cloexec, int nonblock, int pair[2])
 {
 	struct sockaddr_in addr_a, addr_b;

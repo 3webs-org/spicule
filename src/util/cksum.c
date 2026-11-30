@@ -88,6 +88,8 @@ static uint32_t crc_byte(uint32_t crc, unsigned char c)
  * Returns 0 on a clean EOF, -1 on a read error (errno set by fread's
  * underlying stdio, ferror() distinguishes the two). */
 static int cksum_stream(FILE *f, uint32_t *crc, uintmax_t *len)
+    __attribute__((nonnull(1, 2, 3)));
+static int cksum_stream(FILE *f, uint32_t *crc, uintmax_t *len)
 {
 	unsigned char buf[8192];
 	size_t n;
@@ -100,6 +102,8 @@ static int cksum_stream(FILE *f, uint32_t *crc, uintmax_t *len)
 	return ferror(f) ? -1 : 0;
 }
 
+static int cksum_one(const char *path, uint32_t *out_crc, uintmax_t *out_len)
+    __attribute__((nonnull(2, 3)));
 static int cksum_one(const char *path, uint32_t *out_crc, uintmax_t *out_len)
 {
 	uint32_t crc = 0;

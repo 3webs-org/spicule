@@ -137,6 +137,8 @@ void awk_unwind_fatal(void)
 }
 
 static void buf_grow_append(char **buf withtok(heap_allocated), size_t *len, size_t *cap, const char *s, size_t n)
+    __attribute__((nonnull(2)));
+static void buf_grow_append(char **buf withtok(heap_allocated), size_t *len, size_t *cap, const char *s, size_t n)
 {
 	/* *len + n + 1, computed raw, wraps for an adversarial n (a huge
 	 * -f program file) and would then wrongly compare as "already
@@ -214,7 +216,7 @@ static char *load_progfiles(char **files elements_withtok(null_terminated, nfile
  * operand. Splits in place (writes a NUL over the '=') and returns 1
  * on success. */
 static int split_assignment(char *s, char **name_out, char **val_out)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2, 3)));
 static int split_assignment(char *s, char **name_out, char **val_out)
 {
 	char *eq = strchr(s, '=');
@@ -234,6 +236,9 @@ static int split_assignment(char *s, char **name_out, char **val_out)
  * argument, prints the diagnostic and returns NULL, which the caller
  * must treat as "return 2" (this function can't unwind itself: it runs
  * before __util_awk_main()'s setjmp() is armed). */
+static const char *opt_value(char **argv elements_withtok(null_terminated, argc),
+	int argc, int *argi, char opt, const char *arg withtok(null_terminated))
+    __attribute__((nonnull(3)));
 withtok(null_terminated)
 static const char *opt_value(char **argv elements_withtok(null_terminated, argc),
 	int argc, int *argi, char opt, const char *arg withtok(null_terminated))

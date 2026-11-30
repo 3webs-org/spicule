@@ -198,7 +198,8 @@ int __plat_socket_getrcvbuf(__plat_handle_t h);
  * construction only on ENOSYS, so a platform with no native
  * socketpair(2) still gets a socket, just not this flow-control
  * fidelity. */
-int __plat_socketpair(int type, __plat_handle_t out[2]);
+int __plat_socketpair(int type, __plat_handle_t out[2])
+    __attribute__((nonnull(2)));
 
 #endif
 

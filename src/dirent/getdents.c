@@ -25,6 +25,9 @@
 
 static int append_missing(struct __fd *restrict f,
 	struct dirent *out, size_t size)
+    __attribute__((nonnull(1)));
+static int append_missing(struct __fd *restrict f,
+	struct dirent *out, size_t size)
 {
 	size_t used = 0;
 	unsigned char total = __vfs_mandatory_count(f->vfs);

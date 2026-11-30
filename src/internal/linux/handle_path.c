@@ -121,6 +121,8 @@ static int unbox(HANDLE h)
  * more) plus the terminator. Written by hand rather than through
  * snprintf() to avoid pulling in the stdio subsystem for this alone. */
 static void fd_path(int fd, char *out)
+    __attribute__((nonnull(2)));
+static void fd_path(int fd, char *out)
 {
 	static const char prefix[] = "/proc/self/fd/";
 	char digits[10];

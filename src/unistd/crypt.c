@@ -102,6 +102,8 @@ static const unsigned char Sbox[8][64] = {
  * right-justified) for i in 0..outbits-1, and pack the results MSB-first
  * into an outbits-wide, right-justified result. */
 static uint64_t permute(uint64_t in, const unsigned char *table, int outbits, int inbits)
+    __attribute__((nonnull(2)));
+static uint64_t permute(uint64_t in, const unsigned char *table, int outbits, int inbits)
 {
 	uint64_t out = 0;
 	int i;

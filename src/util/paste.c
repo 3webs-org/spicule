@@ -33,6 +33,9 @@
 
 static int parse_delim_list(const char *spec, char **out withtok(heap_allocated),
                             size_t *out_n)
+    __attribute__((nonnull(1, 2, 3)));
+static int parse_delim_list(const char *spec, char **out withtok(heap_allocated),
+                            size_t *out_n)
 {
 	char *buf;
 	size_t n = 0;
@@ -60,6 +63,8 @@ static int parse_delim_list(const char *spec, char **out withtok(heap_allocated)
 	return 0;
 }
 
+static void merge_parallel(FILE **files, int nfiles, const char *delims, size_t ndelim)
+    __attribute__((nonnull(1, 3)));
 static void merge_parallel(FILE **files, int nfiles, const char *delims, size_t ndelim)
 {
 	char **linebuf = calloc((size_t)nfiles, sizeof *linebuf);
@@ -111,6 +116,8 @@ static void merge_parallel(FILE **files, int nfiles, const char *delims, size_t 
 	free(eof);
 }
 
+static void concat_serial(FILE *f, const char *delims, size_t ndelim)
+    __attribute__((nonnull(2)));
 static void concat_serial(FILE *f, const char *delims, size_t ndelim)
 {
 	char *line = NULL;

@@ -39,6 +39,8 @@
 #include "uucode.h"
 
 static size_t chomp(char *s, size_t n)
+    __attribute__((nonnull(1)));
+static size_t chomp(char *s, size_t n)
 {
 	while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0;
 	return n;
@@ -47,6 +49,8 @@ static size_t chomp(char *s, size_t n)
 /* Shared cleanup for early-exit failure paths below: closes `in` if it
  * came from a real path (not stdin), and always returns 1. Caller has
  * already written the diagnostic. */
+static int uudecode_fail_in(const char *in_path, FILE *in)
+    __attribute__((nonnull(2)));
 static int uudecode_fail_in(const char *in_path, FILE *in)
 {
 	if (in_path) (void)fclose(in);

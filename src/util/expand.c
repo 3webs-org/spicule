@@ -28,6 +28,8 @@
 #include "tablist.h"
 
 static void expand_stream(FILE *f, const struct tablist *tl)
+    __attribute__((nonnull(1, 2)));
+static void expand_stream(FILE *f, const struct tablist *tl)
 {
 	long col = 1;
 	int c;

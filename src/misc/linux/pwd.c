@@ -74,7 +74,7 @@ static int split_passwd_line(char *line, struct pwd_fields *f)
  * ERANGE/needp contract this mirrors exactly. */
 static int fill_from_fields(struct passwd *pw, const struct pwd_fields *f,
                              char *buf, size_t bufsz, size_t *needp)
-    __attribute__((nonnull(1, 2)));
+    __attribute__((nonnull(1, 2, 3)));
 static int fill_from_fields(struct passwd *pw, const struct pwd_fields *f,
                              char *buf, size_t bufsz, size_t *needp)
 {
@@ -119,7 +119,7 @@ enum match_kind { MATCH_NAME, MATCH_UID };
  * (found), or ERANGE (found, buf too small, *needp set). */
 static int scan_passwd(enum match_kind kind, const char *name, uid_t uid,
                         struct passwd *pw, char *buf, size_t bufsz, size_t *needp)
-    __attribute__((nonnull(4)));
+    __attribute__((nonnull(4, 5)));
 static int scan_passwd(enum match_kind kind, const char *name, uid_t uid,
                         struct passwd *pw, char *buf, size_t bufsz, size_t *needp)
 {

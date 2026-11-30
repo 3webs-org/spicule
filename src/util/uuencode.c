@@ -31,6 +31,8 @@
 #include "uucode.h"
 
 static void emit_line(const unsigned char *buf, size_t n)
+    __attribute__((nonnull(1)));
+static void emit_line(const unsigned char *buf, size_t n)
 {
 	size_t i;
 

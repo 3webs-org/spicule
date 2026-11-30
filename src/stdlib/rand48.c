@@ -19,6 +19,8 @@ static unsigned short c_ = 0xb;
  * modular arithmetic guarantees those are the same whether or not the
  * 64-bit multiply itself wrapped first (48 <= 64). */
 __wraps static uint64_t step(unsigned short xi[3])
+    __attribute__((nonnull(1)));
+__wraps static uint64_t step(unsigned short xi[3])
 {
 	uint64_t x = (uint64_t)xi[0] | ((uint64_t)xi[1] << 16) | ((uint64_t)xi[2] << 32);
 	uint64_t a = (uint64_t)a_[0] | ((uint64_t)a_[1] << 16) | ((uint64_t)a_[2] << 32);

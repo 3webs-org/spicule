@@ -148,7 +148,8 @@ int __plat_unlink(int dirfd, const char *path, int isdir);
  * gethostname.html's own contract has no error for "the name is
  * unknown", only for a `name` argument the front door (src/unistd/
  * gethostname.c) already validates before calling here. */
-void __plat_hostname(char *buf, size_t bufsz);
+void __plat_hostname(char *buf, size_t bufsz)
+    __attribute__((nonnull(1)));
 
 /* ---- src/unistd/getcwd.c ---------------------------------------------------- */
 

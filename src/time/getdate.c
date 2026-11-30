@@ -96,6 +96,8 @@ static int days_in_month(long long y, int m)
  * candidate to keep looking past.  Returns 0 if no template's syntax
  * matched at all. */
 static int try_templates(const char *const *tpl, size_t n, const char *s, struct tm *out)
+    __attribute__((nonnull(1, 3, 4)));
+static int try_templates(const char *const *tpl, size_t n, const char *s, struct tm *out)
 {
 	size_t i;
 	time_t now;

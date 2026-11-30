@@ -100,6 +100,8 @@ static struct posix_timer *timer_lookup(timer_t id)
 }
 
 static void timer_signal(struct posix_timer *timer, long long expirations)
+    __attribute__((nonnull(1)));
+static void timer_signal(struct posix_timer *timer, long long expirations)
 {
 	siginfo_t si;
 	long long overrun;
@@ -141,6 +143,8 @@ static void timer_signal(struct posix_timer *timer, long long expirations)
 	timer->notification_pending = __sig_pending_member(si.si_signo);
 }
 
+static void timer_expire(struct posix_timer *timer, long long now)
+    __attribute__((nonnull(1)));
 static void timer_expire(struct posix_timer *timer, long long now)
 {
 	long long expirations, elapsed, base;

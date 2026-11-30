@@ -36,6 +36,8 @@ static char *g_pe_aliases[PROTO_MAX_ALIASES + 1];
  * Returns 1 on a real entry, 0 for a line this parser has nothing to
  * say about (blank, comment-only, or a non-numeric protocol number). */
 static int parse_proto_line(char *line)
+    __attribute__((nonnull(1)));
+static int parse_proto_line(char *line)
 {
 	char *hash = strchr(line, '#');
 	char *p = line, *nametok, *numtok, *end;

@@ -22,6 +22,8 @@
  * net regression) -- same shape as crontab.c's split_field() and
  * crond.c's identical case. */
 static int write_quoted(FILE *f, const char *v)
+    __attribute__((nonnull(1, 2)));
+static int write_quoted(FILE *f, const char *v)
 {
 	if (fputc('\'', f) == EOF) return -1;
 	for (; *v; v++) {

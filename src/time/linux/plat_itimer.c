@@ -133,6 +133,8 @@ static int ensure_timer(int which)
  * chosen, honest answer for it rather than passing a bad value on into
  * timer_settime()'s own tv_nsec conversion below. */
 static int itimerval_valid(const struct itimerval *v)
+    __attribute__((nonnull(1)));
+static int itimerval_valid(const struct itimerval *v)
 {
 	return v->it_value.tv_usec >= 0 && v->it_value.tv_usec < 1000000 &&
 	       v->it_interval.tv_usec >= 0 && v->it_interval.tv_usec < 1000000 &&

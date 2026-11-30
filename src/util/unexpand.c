@@ -41,6 +41,8 @@ static int is_blank(char c) { return c == ' ' || c == '\t'; }
  * emits the maximal-tabs/minimal-spaces replacement for the columns
  * they span, and advances `*col` to the run's end column. */
 static void emit_converted_run(const char *chars, size_t len, long *col, const struct tablist *tl)
+    __attribute__((nonnull(1, 3, 4)));
+static void emit_converted_run(const char *chars, size_t len, long *col, const struct tablist *tl)
 {
 	long start = *col, end = start;
 	size_t k;
@@ -66,6 +68,8 @@ static void emit_converted_run(const char *chars, size_t len, long *col, const s
 	*col = end;
 }
 
+static void unexpand_stream(FILE *f, const struct tablist *tl, int effective_a)
+    __attribute__((nonnull(1, 2)));
 static void unexpand_stream(FILE *f, const struct tablist *tl, int effective_a)
 {
 	char *line = NULL;

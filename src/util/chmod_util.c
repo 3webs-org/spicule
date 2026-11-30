@@ -61,6 +61,8 @@ enum chmod_fd_result { CHMOD_FD_DONE, CHMOD_FD_FAILED, CHMOD_FD_USAGE_ERROR, CHM
  * O_NOCTTY keep opening a FIFO or tty operand from blocking or
  * stealing a controlling terminal. */
 static enum chmod_fd_result chmod_by_fd(const char *path, const char *mode_spec, int *fail)
+    __attribute__((nonnull(2, 3)));
+static enum chmod_fd_result chmod_by_fd(const char *path, const char *mode_spec, int *fail)
 {
 	struct stat st;
 	mode_t newmode;

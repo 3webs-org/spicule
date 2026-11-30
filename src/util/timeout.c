@@ -116,6 +116,8 @@ static int parse_signal(const char *s)
 /* Returns 0 and sets *out (seconds) on success, -1 on a malformed
  * duration -- see this file's header comment for the exact grammar. */
 static int parse_duration(const char *s, double *out)
+    __attribute__((nonnull(1, 2)));
+static int parse_duration(const char *s, double *out)
 {
 	char *end;
 	double v;

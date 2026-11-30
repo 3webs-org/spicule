@@ -53,6 +53,8 @@ static clock_t nt100ns_to_ticks(unsigned long long t100ns)
 }
 
 static clock_t timeval_to_ticks(const struct timeval *tv)
+    __attribute__((nonnull(1)));
+static clock_t timeval_to_ticks(const struct timeval *tv)
 {
 	unsigned long long t100ns = (unsigned long long)tv->tv_sec * __TICKS_PER_SEC
 	    + (unsigned long long)tv->tv_usec * 10;
