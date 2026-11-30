@@ -230,3 +230,12 @@ int fd_get_after_intervening_call_is_still_flagged(void *handle)
 	f->state = 2; /* ownership-expect: pointer-null */
 	return fd;
 }
+
+/* The caller side of __attribute__((nonnull)): a possibly-null argument is
+ * reported, not just a provably null one. */
+static int nonnull_first_byte(const char *s) __attribute__((nonnull(1)));
+static int nonnull_first_byte(const char *s) { return s[0]; }
+int passes_unchecked_pointer(const char *maybe)
+{
+	return nonnull_first_byte(maybe); /* ownership-expect: pointer-null (nothing proves maybe nonnull) */
+}

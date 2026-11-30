@@ -790,3 +790,13 @@ int parameter_address_taken_before_axiom_is_not_flagged(char *p)
 	unsafe_assume_pointer_nonnull(p);
 	return (*holder)[0];
 }
+
+/* The same call once the path proves the argument nonnull. */
+static int nonnull_first_byte(const char *s) __attribute__((nonnull(1)));
+static int nonnull_first_byte(const char *s) { return s[0]; }
+int passes_checked_pointer(const char *maybe)
+{
+	if (!maybe)
+		return 0;
+	return nonnull_first_byte(maybe);
+}

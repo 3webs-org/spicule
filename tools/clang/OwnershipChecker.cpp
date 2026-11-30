@@ -3989,7 +3989,8 @@ class ValidPointerChecker
                      check::PreStmt<ArraySubscriptExpr>,
                      check::PostStmt<ArraySubscriptExpr>,
                      check::PreStmt<MemberExpr>, check::Location,
-                     check::PostCall, check::BeginFunction,
+                     check::PreStmt<CallExpr>, check::PostCall,
+                     check::BeginFunction,
                      check::PostStmt<ImplicitCastExpr>> {
   mutable std::unique_ptr<BugType> BT;
 
@@ -5008,6 +5009,43 @@ public:
   // `if (!p) return;` guard would establish it -- the difference is that
   // the guard the analyzer would otherwise need is the caller's job, not
   // this function's, per the attribute's own meaning.
+  /* The caller side of __attribute__((nonnull)): checkBeginFunction lets a
+   * function assume such a parameter is live, so every call must prove its
+   * argument nonnull on this path. clang's core.NonNullParamChecker only
+   * reports a pointer known to BE null, and narrows a possibly-null one to
+   * nonnull in its own PreCall hook -- so this runs at PreStmt<CallExpr>,
+   * which the engine visits before any PreCall hook. */
+  void checkPreStmt(const CallExpr *Call, CheckerContext &C) const {
+    const FunctionDecl *Function = Call->getDirectCallee();
+    if (!Function)
+      return;
+    const auto *NonNull = Function->getAttr<NonNullAttr>();
+    if (!NonNull)
+      return;
+    ProgramStateRef State = C.getState();
+    for (unsigned Index = 0;
+         Index < Call->getNumArgs() && Index < Function->getNumParams();
+         ++Index) {
+      if (!NonNull->isNonNull(Index) ||
+          !Function->getParamDecl(Index)->getType()->isPointerType())
+        continue;
+      std::optional<DefinedOrUnknownSVal> Argument =
+          C.getSVal(Call->getArg(Index)).getAs<DefinedOrUnknownSVal>();
+      if (!Argument)
+        continue;
+      auto [NonNullState, NullState] = State->assume(*Argument);
+      if (NullState) {
+        report("argument to a nonnull parameter is not proven nonnull", Call,
+               State, C);
+        return;
+      }
+      if (NonNullState)
+        State = NonNullState;
+    }
+    if (State != C.getState())
+      C.addTransition(State);
+  }
+
   void checkBeginFunction(CheckerContext &C) const {
     const auto *Function =
         dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
