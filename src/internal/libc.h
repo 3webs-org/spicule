@@ -466,6 +466,11 @@ void __fd_probe(struct __fd *f, int *canread, int *canwrite, int *hup)
 /* *ino, when ino is non-NULL, receives the pipe's st_ino. */
 NTSTATUS __pipe_handles(HANDLE *rp, HANDLE *wp, int inherit, unsigned long long *ino);
 /* FNV-1a, folding a variable-length NT object name into a 64-bit st_ino. */
+/* <features.h> defines __wraps only for the library's own build; a test
+ * that includes this header directly gets a no-op. */
+#ifndef __wraps
+#define __wraps
+#endif
 /* The multiply is meant to wrap: FNV-1a is arithmetic modulo 2^64. */
 __wraps static inline unsigned long long __fnv1a64(const void *data, size_t n)
     __attribute__((nonnull(1)));
