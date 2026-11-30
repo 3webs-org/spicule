@@ -1418,6 +1418,20 @@ stage_ownership() {
 		: > "$out"
 		ls "$pardir"/*.log >/dev/null 2>&1 && cat "$pardir"/*.log > "$out"
 		rm -rf "$pardir"
+		# Header helpers' own contracts: see tools/lint-header-contracts/util.c.
+		# shellcheck disable=SC2086
+		for header_tu in tools/lint-header-contracts/*.c; do
+			for checkers in \
+				"spicule.Ownership,spicule.OwnedConstruct,spicule.OwnershipContract,spicule.AggregateElementToken,spicule.CapabilityToken,spicule.OwnershipType,spicule.Resource -DSPICULE_OWNERSHIP_ANALYSIS" \
+				"spicule.Ownership,spicule.ValidPointer,spicule.MemoryContract" \
+				"spicule.AllocationLifetime"; do
+				clang-18 $target --analyze -Xclang -load -Xclang "$plugin" \
+					-Xclang -analyzer-opt-analyze-headers \
+					-Xclang -analyzer-checker=$checkers \
+					-Xclang -analyzer-output=text $flags "$header_tu" -o /dev/null \
+					>> "$out" 2>&1 || runrc=1
+			done
+		done
 		if [ "$runrc" -ne 0 ] || [ "$nsrc" -eq 0 ] || [ "$nlog" -ne "$nsrc" ]; then
 			note "ownership analyzer [$arch]: FAILED -- $nlog of $nsrc source file(s) completed."
 			show_findings "$out"
