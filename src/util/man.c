@@ -2121,7 +2121,7 @@ static int man_block_start(struct man_ctx *c)
  * math needs no separate case for it. */
 struct man_wrapword { size_t start, len; int wcols; int hyphen; };
 
-static int man_wrapword_push(struct man_wrapword **v, size_t *n, size_t *cap,
+static int man_wrapword_push(struct man_wrapword **v withtok(heap_allocated), size_t *n, size_t *cap,
                               size_t start, size_t len, int wcols, int hyphen)
 {
 	if (*n + 1 > *cap) {
@@ -3363,16 +3363,16 @@ static char *man_eqn_wrap(const struct man_eqn_val *v, char open, char close)
 	return s;
 }
 
-struct man_eqn_parser { struct man_eqn_toks *toks; size_t pos; int depth; };
+struct man_eqn_parser { struct man_eqn_toks toks; size_t pos; int depth; };
 
 static const struct man_eqn_tok *man_eqn_peek(struct man_eqn_parser *p)
 {
-	return p->pos < p->toks->n ? &p->toks->v[p->pos] : 0;
+	return p->pos < p->toks.n ? &p->toks.v[p->pos] : 0;
 }
 
 static const struct man_eqn_tok *man_eqn_advance(struct man_eqn_parser *p)
 {
-	return p->pos < p->toks->n ? &p->toks->v[p->pos++] : 0;
+	return p->pos < p->toks.n ? &p->toks.v[p->pos++] : 0;
 }
 
 static int man_eqn_is_kw(const struct man_eqn_tok *t, const char *kw withtok(null_terminated))
@@ -3626,16 +3626,14 @@ static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out 
  * construct it does NOT. */
 static int man_eqn_render_line(const char *s, char **out withtok(heap_allocated) out_only)
 {
-	struct man_eqn_toks toks;
 	struct man_eqn_parser parser;
 	struct man_eqn_val result;
 	int ok;
 
-	if (!man_eqn_tokenize(s, &toks)) { man_eqn_toks_free(&toks); return 0; }
 	memset(&parser, 0, sizeof parser);
-	parser.toks = &toks;
+	if (!man_eqn_tokenize(s, &parser.toks)) { man_eqn_toks_free(&parser.toks); return 0; }
 	ok = man_eqn_parse_expr(&parser, &result);
-	man_eqn_toks_free(&toks);
+	man_eqn_toks_free(&parser.toks);
 	*out = 0;
 	if (!ok) { man_eqn_val_free(&result); return 0; }
 	*out = result.text;
@@ -4593,6 +4591,7 @@ static int man_looks_like_section(const char *s)
 
 /* Splits a colon-separated string into a NULL-terminated, malloc'd
  * array of malloc'd component strings. */
+withtok(heap_allocated)
 static char **man_split_colon(const char *s withtok(null_terminated))
 {
 	struct man_argv a;
@@ -4611,7 +4610,7 @@ static char **man_split_colon(const char *s withtok(null_terminated))
 	return a.v;
 }
 
-static void man_free_strv(char **v)
+static void man_free_strv(char **v consume(heap_allocated))
 {
 	size_t i;
 	if (!v) return;
