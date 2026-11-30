@@ -1055,7 +1055,7 @@ static struct man_reg *man_reg_get_or_create(struct man_regtab *t, const char *n
 
 	if (r) return r;
 
-	if (t->n + 1 > t->cap) {
+	if (t->n >= t->cap) {
 		size_t newcap;
 		struct man_reg *g;
 		if (!__util_array_capacity(t->cap, t->n, 1, 8, sizeof *t->v, &newcap)) return 0;
@@ -1211,7 +1211,7 @@ static int man_lines_add(struct man_lines *l, const char *line withtok(null_term
 static int man_lines_add(struct man_lines *l, const char *line withtok(null_terminated))
 {
 	char *dup withtok(heap_allocated) withtok(null_terminated);
-	if (l->n + 1 > l->cap) {
+	if (l->n >= l->cap) {
 		size_t newcap;
 		char **g;
 		if (!__util_array_capacity(l->cap, l->n, 1, 16, sizeof *l->v, &newcap)) return 0;
@@ -1278,7 +1278,7 @@ static struct man_macro *man_mac_get_or_create(struct man_mactab *t, const char 
 
 	if (m) return m;
 
-	if (t->n + 1 > t->cap) {
+	if (t->n >= t->cap) {
 		size_t newcap;
 		struct man_macro *g;
 		if (!__util_array_capacity(t->cap, t->n, 1, 8, sizeof *t->v, &newcap)) return 0;
@@ -1818,7 +1818,7 @@ static int man_argv_push(struct man_argv *a, const char *tok, size_t len) __attr
 static int man_argv_push(struct man_argv *a, const char *tok, size_t len)
 {
 	char *dup withtok(heap_allocated) withtok(null_terminated);
-	if (a->n + 1 > a->cap) {
+	if (a->n >= a->cap) {
 		size_t newcap;
 		char **g;
 		if (!__util_array_capacity(a->cap, a->n, 1, 8, sizeof *a->v, &newcap)) return 0;
@@ -2161,7 +2161,7 @@ struct man_wrapword { size_t start, len; int wcols; int hyphen; };
 static int man_wrapword_push(struct man_wrapword **v withtok(heap_allocated), size_t *n, size_t *cap,
                               size_t start, size_t len, int wcols, int hyphen)
 {
-	if (*n + 1 > *cap) {
+	if (*n >= *cap) {
 		size_t newcap;
 		struct man_wrapword *g;
 		if (!__util_array_capacity(*cap, *n, 1, 16, sizeof **v, &newcap)) return 0;
@@ -2797,7 +2797,7 @@ static void man_tbl_fmtrow_free(struct man_tbl_fmtrow *r) { free(r->v); r->v = 0
 static int man_tbl_fmtrow_push(struct man_tbl_fmtrow *r, struct man_tbl_colspec cs) __attribute__((nonnull(1)));
 static int man_tbl_fmtrow_push(struct man_tbl_fmtrow *r, struct man_tbl_colspec cs)
 {
-	if (r->n + 1 > r->cap) {
+	if (r->n >= r->cap) {
 		size_t newcap;
 		struct man_tbl_colspec *g;
 		if (!__util_array_capacity(r->cap, r->n, 1, 8, sizeof *r->v, &newcap)) return 0;
@@ -2820,7 +2820,7 @@ static void man_tbl_fmt_free(struct man_tbl_fmt *f)
 static struct man_tbl_fmtrow *man_tbl_fmt_new_row(struct man_tbl_fmt *f) __attribute__((nonnull(1)));
 static struct man_tbl_fmtrow *man_tbl_fmt_new_row(struct man_tbl_fmt *f)
 {
-	if (f->n + 1 > f->cap) {
+	if (f->n >= f->cap) {
 		size_t newcap;
 		struct man_tbl_fmtrow *g;
 		if (!__util_array_capacity(f->cap, f->n, 1, 4, sizeof *f->v, &newcap)) return 0;
@@ -2852,7 +2852,7 @@ static void man_tbl_rows_free(struct man_tbl_rows *rs)
 static struct man_tbl_row *man_tbl_rows_new(struct man_tbl_rows *rs) __attribute__((nonnull(1)));
 static struct man_tbl_row *man_tbl_rows_new(struct man_tbl_rows *rs)
 {
-	if (rs->n + 1 > rs->cap) {
+	if (rs->n >= rs->cap) {
 		size_t newcap;
 		struct man_tbl_row *g;
 		if (!__util_array_capacity(rs->cap, rs->n, 1, 8, sizeof *rs->v, &newcap)) return 0;
@@ -3350,7 +3350,7 @@ static int man_eqn_toks_push(struct man_eqn_toks *t, const char *s, size_t n, in
 static int man_eqn_toks_push(struct man_eqn_toks *t, const char *s, size_t n, int quoted)
 {
 	char *dup withtok(heap_allocated) withtok(null_terminated);
-	if (t->n + 1 > t->cap) {
+	if (t->n >= t->cap) {
 		size_t newcap;
 		struct man_eqn_tok *g;
 		if (!__util_array_capacity(t->cap, t->n, 1, 16, sizeof *t->v, &newcap)) return 0;
