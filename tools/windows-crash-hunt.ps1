@@ -40,7 +40,7 @@ foreach ($t in $Tests) {
 		if ($out -match 'Last event: .*(second chance|Access violation|Guard page|Stack overflow)') {
 			Write-Host "=== $t crashed on attempt $i"; Write-Host $out; break
 		}
-		if ($i -eq $Attempts) { Write-Host "=== $t: no crash or hang in $Attempts attempts" }
+		if ($i -eq $Attempts) { Write-Host "=== ${t}: no crash or hang in $Attempts attempts" }
 	}
 	Pop-Location
 }
