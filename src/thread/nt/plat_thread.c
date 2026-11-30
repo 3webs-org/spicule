@@ -323,9 +323,7 @@ void __plat_thread_tls_fixup(void)
 	ULONG index;
 	uintptr_t raw_start, raw_end, index_addr;
 	size_t raw_size, total_size;
-	PVOID block = 0;
-	SIZE_T block_size;
-	NTSTATUS status;
+	PVOID block;
 
 	if (!spicule_pe_tls_directory(__peb->ImageBaseAddress, &dir)) return;
 	raw_start = (uintptr_t)dir->StartAddressOfRawData;
@@ -338,10 +336,12 @@ void __plat_thread_tls_fixup(void)
 	if (!__size_add_checked(raw_size, dir->SizeOfZeroFill, &total_size) ||
 	    !total_size) return;
 
-	block_size = total_size;
-	status = NtAllocateVirtualMemory(NtCurrentProcess(), &block, 0,
-		&block_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-	if (!NT_SUCCESS(status)) return;
+	/* From the process heap, as the loader's own blocks are: at thread
+	 * exit LdrpFreeTls() hands every slot (and the array) to
+	 * RtlFreeHeap(), which on a page-aligned NtAllocateVirtualMemory()
+	 * block reads a heap header that is not there. */
+	block = RtlAllocateHeap(__process_heap(), 0, total_size);
+	if (!block) return;
 	/* raw_start/index_addr are not integer-derived: pe.h's own comment on
 	 * IMAGE_TLS_DIRECTORY explains that this directory's fields are
 	 * already-relocated absolute VAs the linker bakes in like any other
@@ -368,19 +368,15 @@ void __plat_thread_tls_fixup(void)
 		 * creation: nothing else on this thread has run yet that could
 		 * already depend on a smaller array. */
 		size_t slots_bytes;
-		PVOID array = 0;
-		SIZE_T array_size;
-		SIZE_T free_size = 0;
+		PVOID array;
 		if (!__size_add_checked((size_t)index, 1, &slots_bytes) ||
 		    !__size_mul_checked(slots_bytes, sizeof(PVOID), &slots_bytes)) {
-			NtFreeVirtualMemory(NtCurrentProcess(), &block, &free_size, MEM_RELEASE);
+			RtlFreeHeap(__process_heap(), 0, block);
 			return;
 		}
-		array_size = slots_bytes;
-		status = NtAllocateVirtualMemory(NtCurrentProcess(), &array, 0,
-			&array_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-		if (!NT_SUCCESS(status)) {
-			NtFreeVirtualMemory(NtCurrentProcess(), &block, &free_size, MEM_RELEASE);
+		array = RtlAllocateHeap(__process_heap(), HEAP_ZERO_MEMORY, slots_bytes);
+		if (!array) {
+			RtlFreeHeap(__process_heap(), 0, block);
 			return;
 		}
 		slots = (PVOID *)array;
