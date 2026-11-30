@@ -808,3 +808,12 @@ static int forwards_declared(const char *s)
 {
 	return nonnull_first_byte(s);
 }
+
+/* main's argv points to argc + 1 pointers (C11 5.1.2.2.1), so passing it
+ * on unchanged meets a nonnull parameter. */
+static int takes_argv(int argc, char **argv) __attribute__((nonnull(2)));
+static int takes_argv(int argc, char **argv) { return argc > 0 && argv[0] != 0; }
+int main(int argc, char **argv)
+{
+	return takes_argv(argc, argv);
+}

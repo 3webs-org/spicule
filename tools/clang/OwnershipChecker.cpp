@@ -5040,9 +5040,10 @@ public:
     return false;
   }
 
-  /* An argument naming a parameter the current function declares nonnull
-   * and never changes: nonnull on every path, whatever an opaque call such
-   * as va_start did to the engine's record of its value. */
+  /* An argument naming a parameter the current function declares nonnull,
+   * or main's argv (C11 5.1.2.2.1: it points to argc + 1 pointers), and
+   * never changes: nonnull on every path, whatever an opaque call such as
+   * va_start did to the engine's record of its value. */
   static bool declaredNonNullParameter(const Expr *Argument, CheckerContext &C) {
     const auto *Function =
         dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
@@ -5053,7 +5054,9 @@ public:
     if (!Function || !Parameter || Parameter->getDeclContext() != Function)
       return false;
     const auto *NonNull = Function->getAttr<NonNullAttr>();
-    if (!NonNull || !NonNull->isNonNull(Parameter->getFunctionScopeIndex()))
+    bool Argv = Function->isMain() && Parameter->getFunctionScopeIndex() == 1;
+    if (!Argv &&
+        (!NonNull || !NonNull->isNonNull(Parameter->getFunctionScopeIndex())))
       return false;
     return !bodyMutates(Function->getBody(), Parameter);
   }

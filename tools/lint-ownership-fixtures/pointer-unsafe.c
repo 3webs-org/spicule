@@ -249,3 +249,13 @@ static int forwards_reassigned(const char *s)
 	s = maybe_other();
 	return nonnull_first_byte(s); /* ownership-expect: pointer-null (s was reassigned to a possibly-null value) */
 }
+
+/* Once main reassigns argv, the guarantee no longer covers it. */
+char **maybe_argv(void);
+static int takes_argv(int argc, char **argv) __attribute__((nonnull(2)));
+static int takes_argv(int argc, char **argv) { return argc > 0 && argv[0] != 0; }
+int main(int argc, char **argv)
+{
+	argv = maybe_argv();
+	return takes_argv(argc, argv); /* ownership-expect: pointer-null (argv was reassigned to a possibly-null value) */
+}
