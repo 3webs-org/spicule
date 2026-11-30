@@ -88,7 +88,7 @@ tokdef child_environment_allocated
  * routines factored out of src/wordexp/wordexp.c (see __sh_expand.h) --
  * the parser's only job is to find word boundaries correctly. */
 struct sh_word {
-	char *text;
+	char *never_null text;
 	struct sh_word *next;
 };
 

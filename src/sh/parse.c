@@ -977,10 +977,10 @@ static struct sh_command *parse_for(struct parser *p)
 		cmd->u.forloop.have_in = 1;
 		while (p->cur.type == T_WORD) {
 			struct sh_word *w = __malloc(sizeof *w);
-			if (!w) { perr(p, "out of memory"); goto fail; }
-			w->text = xstrdup(p->cur.text);
+			char *text = w ? xstrdup(p->cur.text) : 0;
+			if (!text) { __free(w); perr(p, "out of memory"); goto fail; }
+			w->text = text;
 			w->next = 0;
-			if (!w->text) { __free(w); perr(p, "out of memory"); goto fail; }
 			if (wtail) wtail->next = w; else cmd->u.forloop.words = w;
 			wtail = w;
 			advance(p);
@@ -1247,9 +1247,11 @@ not_compound:
 			if (p->cur.type == T_WORD) {
 				struct sh_word *w;
 				if (!seen_word && is_assignment_word(p->cur.text)) {
+					char *text;
 					w = __malloc(sizeof *w);
-					if (!w) { perr(p, "out of memory"); goto simple_fail; }
-					w->text = xstrdup(p->cur.text);
+					text = w ? xstrdup(p->cur.text) : 0;
+					if (!text) { __free(w); perr(p, "out of memory"); goto simple_fail; }
+					w->text = text;
 					w->next = 0;
 					if (atail) atail->next = w; else cmd->u.simple.assigns = w;
 					atail = w;
@@ -1257,9 +1259,13 @@ not_compound:
 					continue;
 				}
 				seen_word = 1;
-				w = __malloc(sizeof *w);
-				if (!w) { perr(p, "out of memory"); goto simple_fail; }
-				w->text = xstrdup(p->cur.text);
+				{
+					char *text;
+					w = __malloc(sizeof *w);
+					text = w ? xstrdup(p->cur.text) : 0;
+					if (!text) { __free(w); perr(p, "out of memory"); goto simple_fail; }
+					w->text = text;
+				}
 				w->next = 0;
 				if (wtail) wtail->next = w; else cmd->u.simple.words = w;
 				wtail = w;
