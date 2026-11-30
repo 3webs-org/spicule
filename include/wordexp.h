@@ -91,7 +91,7 @@ typedef struct {
 
 /* wordfree() accepts NULL (and a zeroed wordexp_t) by design. */
 int wordexp(const char *__restrict, wordexp_t *__restrict, int)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 void wordfree(wordexp_t *);
 
 #ifdef __cplusplus

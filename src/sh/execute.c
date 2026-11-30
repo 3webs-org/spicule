@@ -1660,10 +1660,9 @@ static char *slurp_fd(int fd, size_t *out_len)
 	return buf;
 }
 
-/* libc.h's documented contract: *out NULL and *status untouched on
- * failure; *out a __malloc'd capture and *status the exit status on
- * success. */
-int __sh_cmdsub(const char *program, char **out, int *status)
+/* libc.h's documented contract: NULL and *status untouched on failure; a
+ * __malloc'd capture and *status the exit status on success. */
+char *__sh_cmdsub(const char *program, int *status)
 {
 	struct sh_list *list;
 	struct redir_state rs;
@@ -1678,14 +1677,13 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 	int tfd, rc, st = 0;
 	size_t len = 0;
 
-	*out = 0;
 	list = __sh_parse(program, 0, 0);
-	if (!list) return -1;
+	if (!list) return 0;
 
 	tf = tmpfile();
-	if (!tf) { __sh_list_free(list); return -1; }
+	if (!tf) { __sh_list_free(list); return 0; }
 	tfd = fileno(tf);
-	if (tfd < 0) { (void)fclose(tf); __sh_list_free(list); return -1; }
+	if (tfd < 0) { (void)fclose(tf); __sh_list_free(list); return 0; }
 
 	/* Anything this process has buffered for its own stdout belongs on
 	 * the *real* stdout, not in the capture -- fd 1 is about to point
@@ -1693,7 +1691,7 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 	if (fflush(stdout)) {
 		(void)fclose(tf);
 		__sh_list_free(list);
-		return -1;
+		return 0;
 	}
 
 	rs.saves = 0; rs.n = rs.cap = 0;
@@ -1701,7 +1699,7 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 		restore_fds(&rs);
 		(void)fclose(tf);
 		__sh_list_free(list);
-		return -1;
+		return 0;
 	}
 
 	oldcwd = getcwd(0, 0);
@@ -1711,7 +1709,7 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 		restore_fds(&rs);
 		(void)fclose(tf);
 		__sh_list_free(list);
-		return -1;
+		return 0;
 	}
 	if (params_subshell_enter(&ps, &fs)) {
 		env_snapshot_restore(&es);
@@ -1720,7 +1718,7 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 		restore_fds(&rs);
 		(void)fclose(tf);
 		__sh_list_free(list);
-		return -1;
+		return 0;
 	}
 
 	saved_last = sh_last_status;
@@ -1743,12 +1741,12 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 	restore_fds(&rs);
 	__sh_list_free(list);
 
-	if (rc) { (void)fclose(tf); return -1; }
+	if (rc) { (void)fclose(tf); return 0; }
 
-	if (lseek(tfd, 0, SEEK_SET) < 0) { (void)fclose(tf); return -1; }
+	if (lseek(tfd, 0, SEEK_SET) < 0) { (void)fclose(tf); return 0; }
 	buf = slurp_fd(tfd, &len);
 	(void)fclose(tf);
-	if (!buf) return -1;
+	if (!buf) return 0;
 
 	/* 2.6.3: "removing sequences of one or more <newline> characters at
 	 * the end of the substitution. Embedded <newline> characters before
@@ -1757,11 +1755,10 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 	while (len && buf[len - 1] == '\n') len--;
 	buf[len] = 0;
 
-	*out = buf;
 	*status = st;
 	cmdsub_status = st;
 	cmdsub_generation++;
-	return 0;
+	return buf;
 }
 
 // NOLINTNEXTLINE(misc-no-recursion) -- shell execution recursively evaluates the parsed AST and is command-nesting bounded

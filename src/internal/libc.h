@@ -609,16 +609,16 @@ int __sh_run_script(int argc, char *const argv[]);
  * subshell environment, and hands back its standard output with
  * trailing <newline> sequences removed, exactly as XCU 2.6.3 requires.
  *
- * On success returns 0 with *out a __malloc'd, NUL-terminated capture
- * the caller owns and *status the command's exit status (2.9.1's "the
- * exit status of the last command substitution performed").  Returns -1
- * with *out NULL and *status untouched for a syntax error in `program`,
- * for a construct src/sh/execute.c still cannot execute (its own -1
- * convention -- see sh.h), or on resource failure; there is no way to
- * distinguish those here and no caller that would act differently.
+ * Returns the __malloc'd, NUL-terminated capture the caller owns, with
+ * *status the command's exit status (2.9.1's "the exit status of the last
+ * command substitution performed").  Returns NULL with *status untouched
+ * for a syntax error in `program`, for a construct src/sh/execute.c still
+ * cannot execute (its own -1 convention -- see sh.h), or on resource
+ * failure; there is no way to distinguish those here and no caller that
+ * would act differently.
  */
-int __sh_cmdsub(const char *program, char **out, int *status)
-    __attribute__((nonnull(2, 3)));
+char *__sh_cmdsub(const char *program, int *status)
+    __attribute__((nonnull(1, 2)));
 
 /* The other direction: the shell asks wordexp() to expand a word *as a
  * shell would*, which differs from the public wordexp() in exactly one
@@ -634,7 +634,8 @@ int __sh_cmdsub(const char *program, char **out, int *status)
  *
  * Same arguments, same return values and same wordexp_t ownership rules
  * as wordexp(); see <wordexp.h>. */
-int __wordexp_sh(const char *words, wordexp_t *pwordexp, int flags);
+int __wordexp_sh(const char *words, wordexp_t *pwordexp, int flags)
+	__attribute__((nonnull(1, 2)));
 
 /* The three read-only accessors that expansion needs, and only those:
  * src/sh/param.c owns the list and src/sh/sh.h declares the rest of its
