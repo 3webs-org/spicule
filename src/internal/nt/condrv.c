@@ -61,7 +61,7 @@ int __condrv_call(HANDLE client, ULONG api, void *body, ULONG body_size)
 	msg.Header.ApiDescriptorSize = body_size;
 	/* body is legitimately NULL for a no-descriptor API, so the copy is
 	 * skipped rather than called with a null source and a zero count. */
-	if (body_size) memcpy(msg.Body, body, body_size);
+	if (body_size && body) memcpy(msg.Body, body, body_size);
 
 	/* The input list is header+descriptor; the output list is the
 	 * descriptor alone, and is omitted entirely for an API that has

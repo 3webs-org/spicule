@@ -216,8 +216,7 @@ NT_LAYOUT_SIZE(CONSOLE_SCREENBUFFERINFO_MSG, 92);
  * Returns 0 on success and -1 on any failure, without touching errno --
  * "this console did not answer" is a fallback decision for the caller,
  * not an error to report to the application. */
-int __condrv_call(HANDLE client, ULONG api, void *body, ULONG body_size)
-    __attribute__((nonnull(3)));
+int __condrv_call(HANDLE client, ULONG api, void *body, ULONG body_size);
 
 #endif
 
