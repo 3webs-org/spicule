@@ -114,7 +114,7 @@ static void wake_waiters_locked(const struct aio_request *request)
 		for (i = 0; i < waiter->count; i++) {
 			if (waiter->list[i] != request->cb) continue;
 			waiter->triggered = 1;
-			__plat_event_set(waiter->event);
+			if (waiter->event) __plat_event_set(waiter->event);
 			break;
 		}
 	}
@@ -288,7 +288,7 @@ static unsigned __PLAT_APC_CALL aio_worker(void *unused)
 			/* Checked here, not just before the wait, so a shutdown
 			 * requested mid-queue still lets outstanding AIO finish
 			 * before the worker exits. */
-			if (shutdown) break;
+			if (shutdown || !wake) break;
 			__plat_wait_one(wake, 0, 0, 0);
 			continue;
 		}
@@ -442,7 +442,7 @@ static int submit(struct aiocb *cb, int op, struct aio_group *group)
 		if (have_list) notify(&list);
 		return 0;
 	}
-	__plat_event_set(worker_wake);
+	if (worker_wake) __plat_event_set(worker_wake);
 	__sig_unlock();
 	return 0;
 }
@@ -571,7 +571,7 @@ int aio_suspend(const struct aiocb *const list[], int count,
 	__plat_handle_t signal_event;
 	unsigned long caught = __sig_caught_count();
 	int any, handle_count;
-	if (count < 0 || !timeout_valid(timeout)) { errno = EINVAL; return -1; }
+	if (count < 0 || !list || !timeout_valid(timeout)) { errno = EINVAL; return -1; }
 	if (timeout) {
 		start = __plat_query_system_time();
 		deadline = timeout_deadline(timeout, start);

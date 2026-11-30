@@ -248,7 +248,7 @@ sem_t *sem_open(const char *name, int oflag, ...)
 	}
 	__plat_fast_unlock();
 	if (ensure_dir(path) < 0) { free(path); return SEM_FAILED; }
-	if (namespace_lock(path, &ns) < 0) { free(path); return SEM_FAILED; }
+	if (namespace_lock(path, &ns) < 0 || !ns) { free(path); return SEM_FAILED; }
 	/* A same-process opener may have populated the cache while this caller
 	 * waited for the cross-process publication lock. */
 	__plat_fast_lock();
@@ -340,7 +340,7 @@ retry_record:
 	__plat_fast_lock();
 	entry = free_slot();
 	if (!entry) {
-		__plat_fast_unlock(); __plat_sync_close(h);
+		__plat_fast_unlock(); if (h) __plat_sync_close(h);
 		if (created) (void)unlink(path);
 		saved = EMFILE; goto fail_locked;
 	}
@@ -383,7 +383,7 @@ int sem_unlink(const char *name)
 	int result, saved;
 	if (!path) return -1;
 	if (ensure_dir(path) < 0) { free(path); return -1; }
-	if (namespace_lock(path, &ns) < 0) { free(path); return -1; }
+	if (namespace_lock(path, &ns) < 0 || !ns) { free(path); return -1; }
 	result = unlink(path); saved = errno;
 	if (!result) {
 		__plat_fast_lock();
@@ -391,7 +391,7 @@ int sem_unlink(const char *name)
 		if (entry) {
 			entry->linked = 0;
 			if (!entry->refs) {
-				__plat_sync_close(entry->sem.__handle);
+				if (entry->sem.__handle) __plat_sync_close(entry->sem.__handle);
 				free(entry->path);
 				unsafe_assume_writable_span(entry, sizeof *entry);
 				memset(entry, 0, sizeof *entry);
