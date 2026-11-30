@@ -217,6 +217,7 @@
 #include "libc.h"
 #include "plat_dlfcn.h"
 #include "unsafe_pointer.h"
+#include "util.h"
 #include "ownership_stubs.h"
 
 static int table_bytes(size_t count, size_t element_size, size_t *out)
@@ -774,8 +775,8 @@ static const char main_handle_token;
  * "THREAD SAFETY" banner above for why pthread_once() specifically, not
  * a hand-rolled mutex. */
 static int self_symtab_ready;      /* 0 = not attempted, 1 = ready, -1 = failed permanently */
-static Elf_Sym *self_syms;
-static char *self_strs;
+static Elf_Sym *self_syms withtok(heap_allocated);
+static char *self_strs withtok(heap_allocated);
 static size_t self_nsyms;
 static pthread_once_t self_symtab_once = PTHREAD_ONCE_INIT;
 
@@ -848,11 +849,10 @@ static void self_symtab_load_once(void)
 		}
 		strtab_sh = &shdrs[symtab_sh->sh_link];
 		nsyms = symtab_sh->sh_size / sizeof(Elf_Sym);
-		Elf_Sym *syms = malloc(symtab_sh->sh_size);
-		char *strs = malloc(strtab_sh->sh_size);
+		Elf_Sym *syms withtok(heap_allocated);
+		char *strs withtok(heap_allocated);
 
-		if (!syms || !strs) {
-			free(syms); free(strs);
+		if (!__util_malloc2(syms, symtab_sh->sh_size, strs, strtab_sh->sh_size)) {
 			seterr("dlopen: out of memory reading own symbol/string table");
 			goto fail;
 		}
