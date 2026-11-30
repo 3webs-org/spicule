@@ -214,6 +214,8 @@ static char *load_progfiles(char **files elements_withtok(null_terminated, nfile
  * operand. Splits in place (writes a NUL over the '=') and returns 1
  * on success. */
 static int split_assignment(char *s, char **name_out, char **val_out)
+    __attribute__((nonnull(1)));
+static int split_assignment(char *s, char **name_out, char **val_out)
 {
 	char *eq = strchr(s, '=');
 	char *p;

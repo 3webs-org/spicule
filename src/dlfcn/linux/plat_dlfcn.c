@@ -735,6 +735,8 @@ static char err_buf[256];
 static unsigned long err_seq;
 
 static void seterr(const char *fmt, ...)
+    __attribute__((nonnull(1)));
+static void seterr(const char *fmt, ...)
 {
 	static const char fallback[] = "dynamic loader error";
 	va_list ap;
@@ -1643,6 +1645,8 @@ static int apply_irelative_table(struct dlobj *obj, uint64_t tbl_vaddr, uint64_t
  * every struct dlobj this file ever creates gets its constructors run
  * exactly once, at the end of the one load_object() call that created
  * it. */
+static void run_ctors(struct dlobj *obj, Elf_Dyn *dyn)
+    __attribute__((nonnull(2)));
 static void run_ctors(struct dlobj *obj, Elf_Dyn *dyn)
 {
 	Elf_Dyn *d_init = find_dyn_ptr(dyn, DT_INIT);

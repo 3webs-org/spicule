@@ -213,6 +213,8 @@ static void sc_done(struct sc *sc)
 }
 
 static int skipspace(struct sc *sc)
+    __attribute__((nonnull(1)));
+static int skipspace(struct sc *sc)
 {
 	int c;
 	while ((c = rd(sc)) != EOF && isspace(c)) ;
@@ -377,6 +379,8 @@ static int scanword(struct fld *fl, struct nbuf *b, const char *word, int least,
  * "nan(n-char-sequence)", so an unterminated one is consumed in full
  * and is a matching failure rather than a bare "nan". */
 static int scannan(struct fld *fl, struct nbuf *b, int c)
+    __attribute__((nonnull(1, 2)));
+static int scannan(struct fld *fl, struct nbuf *b, int c)
 {
 	int r = scanword(fl, b, "nan", 3, c);
 	if (r <= 0) return r;
@@ -398,7 +402,7 @@ static int scannan(struct fld *fl, struct nbuf *b, int c)
  * nothing about the value, and a hundred of them should not cost a
  * hundred bytes.  Returns the terminating character in *cp, 0 if there
  * was no digit at all, -1 out of memory. */
-static int scandigits(struct fld *fl, struct nbuf *b, int base, int *cp) __attribute__((nonnull(4)));
+static int scandigits(struct fld *fl, struct nbuf *b, int base, int *cp) __attribute__((nonnull(1, 2, 4)));
 static int scandigits(struct fld *fl, struct nbuf *b, int base, int *cp)
 {
 	int c = *cp, any = 0, dot = 0, lead = 1, nd = 0;
@@ -428,7 +432,7 @@ static int scandigits(struct fld *fl, struct nbuf *b, int base, int *cp)
  * consumed and makes the whole item a matching failure.  1 for a
  * complete exponent, 0 for a half-written one, -1 out of memory; the
  * terminating character comes back in *cp. */
-static int scanexp(struct fld *fl, struct nbuf *b, int *cp) __attribute__((nonnull(2, 3)));
+static int scanexp(struct fld *fl, struct nbuf *b, int *cp) __attribute__((nonnull(1, 2, 3)));
 static int scanexp(struct fld *fl, struct nbuf *b, int *cp)
 {
 	int c = *cp, ok = 0;
@@ -452,6 +456,8 @@ static int scanexp(struct fld *fl, struct nbuf *b, int *cp)
  * staged in b ready to convert; 0 for a matching failure with the
  * item's bytes already spent; -1 out of memory.  The one character
  * handed back is the offending input that ended the item. */
+static int scanfloat(struct fld *fl, struct nbuf *b)
+    __attribute__((nonnull(1, 2)));
 static int scanfloat(struct fld *fl, struct nbuf *b)
 {
 	int c, ok, any;
@@ -505,6 +511,8 @@ static int scanfloat(struct fld *fl, struct nbuf *b)
  * that the stream stops where the input item ended rather than in the
  * middle of it, which is where a caller inspecting the stream after the
  * error would expect to find it. */
+static void scandrain(struct fld *fl)
+    __attribute__((nonnull(1)));
 static void scandrain(struct fld *fl)
 {
 	int c;

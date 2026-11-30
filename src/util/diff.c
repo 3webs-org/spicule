@@ -103,6 +103,9 @@ struct dline { const char *s; size_t len; };
 
 static int read_whole_stream(FILE *f, char **out withtok(heap_allocated),
                              size_t *outlen)
+    __attribute__((nonnull(1)));
+static int read_whole_stream(FILE *f, char **out withtok(heap_allocated),
+                             size_t *outlen)
 {
 	size_t cap = 65536, len = 0;
 	char *buf = malloc(cap);
@@ -494,6 +497,8 @@ static int line_in_any_hunk_b(const struct hunk *hunks, size_t nh, size_t idx)
  * or "start end" if `sep` is a space (that space form is -f's, per
  * this file's header comment on the RATIONALE section). */
 static void print_range(FILE *out, size_t r0, size_t r1, char sep)
+    __attribute__((nonnull(1)));
+static void print_range(FILE *out, size_t r0, size_t r1, char sep)
 {
 	if (r0 == r1) fprintf(out, "%zu", r0);
 	else if (r1 == r0 + 1) fprintf(out, "%zu", r0 + 1);
@@ -506,6 +511,8 @@ static void print_range(FILE *out, size_t r0, size_t r1, char sep)
  * real diffutils -U0 output on deliberately pure-insert/pure-delete
  * cases (see this file's header comment). */
 static void print_unified_range(FILE *out, size_t r0, size_t r1)
+    __attribute__((nonnull(1)));
+static void print_unified_range(FILE *out, size_t r0, size_t r1)
 {
 	size_t count = r1 - r0;
 	if (count == 0) fprintf(out, "%zu,0", r0);
@@ -515,6 +522,10 @@ static void print_unified_range(FILE *out, size_t r0, size_t r1)
 
 enum side { SIDE_A, SIDE_B };
 
+static void print_ctxline(FILE *out, const char *prefix, enum side side,
+	const struct dline *a, size_t na, int noeol_a,
+	const struct dline *b, size_t nb, int noeol_b, size_t idx)
+    __attribute__((nonnull(1, 2)));
 static void print_ctxline(FILE *out, const char *prefix, enum side side,
 	const struct dline *a, size_t na, int noeol_a,
 	const struct dline *b, size_t nb, int noeol_b, size_t idx)

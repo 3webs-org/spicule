@@ -48,6 +48,8 @@ struct pv {
  * that have no comparable fact to offer (measured) -- left unannotated. */
 withtok(internal_heap_allocated)
 static char *xstrdup(const char *s)
+    __attribute__((nonnull(1)));
+static char *xstrdup(const char *s)
 {
 	size_t n = strlen(s) + 1;
 	char *p = __malloc(n);

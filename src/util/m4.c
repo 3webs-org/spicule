@@ -426,6 +426,8 @@ static void ungetc_raw(struct m4_state *st, int c)
  * just-pushed macro expansion and the text beneath it, since pushback is
  * itself just another frame on the same input-frame stack. */
 static int peek_match(struct m4_state *st, const char *delim)
+    __attribute__((nonnull(2)));
+static int peek_match(struct m4_state *st, const char *delim)
 {
 	size_t n = strlen(delim);
 	char got[M4_MAXDELIM];
@@ -501,6 +503,8 @@ static int parse_long_strict(const char *s, long *out)
 
 /* Recognizes exactly "\x01M4BUILTIN:<digits>\x01" -- see this file's
  * header comment on defn()'s builtin-preserving mechanism. */
+static int parse_builtin_sentinel(const char *s, int *id)
+    __attribute__((nonnull(1)));
 static int parse_builtin_sentinel(const char *s, int *id)
 {
 	size_t mlen = strlen(M4_BUILTIN_MAGIC);
@@ -862,6 +866,8 @@ static int slurp(FILE *f, char **out withtok(heap_allocated), size_t *outlen)
 /* ==== builtins ================================================================ */
 
 static void install_definition(struct m4_state *st, const char *name, const char *rawtext, int push)
+    __attribute__((nonnull(3)));
+static void install_definition(struct m4_state *st, const char *name, const char *rawtext, int push)
 {
 	int bid;
 	if (parse_builtin_sentinel(rawtext, &bid))
@@ -1063,6 +1069,8 @@ static char *bi_undivert(struct m4_state *st, char **args, int nargs)
 
 withtok(heap_allocated)
 static char *bi_index(const char *s, const char *sub)
+    __attribute__((nonnull(1)));
+static char *bi_index(const char *s, const char *sub)
 {
 	long pos = -1;
 	size_t lsub = strlen(sub);
@@ -1074,6 +1082,8 @@ static char *bi_index(const char *s, const char *sub)
 }
 
 withtok(heap_allocated)
+static char *bi_substr(struct m4_state *st, const char *s, const char *start_s, const char *len_s)
+    __attribute__((nonnull(2)));
 static char *bi_substr(struct m4_state *st, const char *s, const char *start_s, const char *len_s)
 {
 	long start, len = 0;
@@ -1109,6 +1119,8 @@ static char *bi_substr(struct m4_state *st, const char *s, const char *start_s, 
 }
 
 withtok(heap_allocated)
+static char *bi_translit(const char *s, const char *from, const char *to)
+    __attribute__((nonnull(1, 2, 3)));
 static char *bi_translit(const char *s, const char *from, const char *to)
 {
 	size_t ls = strlen(s), lf = strlen(from), lt = strlen(to), i;
@@ -1224,6 +1236,8 @@ static char *bi_sysval(struct m4_state *st)
 
 withtok(heap_allocated)
 static char *bi_maketemp(const char *tmpl)
+    __attribute__((nonnull(1)));
+static char *bi_maketemp(const char *tmpl)
 {
 	size_t n = strlen(tmpl), x = n, xrun;
 	char pidbuf[32];
@@ -1242,6 +1256,8 @@ static char *bi_maketemp(const char *tmpl)
 }
 
 withtok(heap_allocated)
+static char *bi_mkstemp(struct m4_state *st, const char *tmpl)
+    __attribute__((nonnull(2)));
 static char *bi_mkstemp(struct m4_state *st, const char *tmpl)
 {
 	char buf[PATH_MAX];
@@ -1378,6 +1394,8 @@ static char *call_builtin(struct m4_state *st, int id, char **args, int nargs)
 /* ==== $0, $1-$9, $#, $star, $@ substitution into a user macro's stored body === */
 
 withtok(heap_allocated)
+static char *build_user_expansion(const char *name, const char *body, char **args, int nargs, struct m4_state *st)
+    __attribute__((nonnull(1, 2)));
 static char *build_user_expansion(const char *name, const char *body, char **args, int nargs, struct m4_state *st)
 {
 	struct m4_strbuf out;
@@ -1637,6 +1655,8 @@ static void dispatch_macro(struct m4_state *st, struct m4_macro *m, const char *
 
 /* ==== setup / teardown ========================================================= */
 
+static void m4_init(struct m4_state *st)
+    __attribute__((nonnull(1)));
 static void m4_init(struct m4_state *st)
 {
 	int i;

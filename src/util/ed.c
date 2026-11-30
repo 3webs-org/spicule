@@ -222,6 +222,8 @@ static int strbuf_append(struct strbuf *s, const char *p, size_t n)
 	return 1;
 }
 
+static int strbuf_putc(struct strbuf *s, char c)
+    __attribute__((nonnull(1)));
 static int strbuf_putc(struct strbuf *s, char c) { return strbuf_append(s, &c, 1); }
 static int strbuf_puts(struct strbuf *s, const char *p withtok(null_terminated)) __attribute__((nonnull(1, 2)));
 static int strbuf_puts(struct strbuf *s, const char *p withtok(null_terminated)) { return strbuf_append(s, p, strlen(p)); }
@@ -352,6 +354,8 @@ static void marks_shift_delete(struct ed *ed, long from, long to)
 
 /* Inserts `count` already-heap-owned line pointers so they become
  * lines [after_line+1 .. after_line+count]; after_line may be 0. */
+static int buf_insert_after(struct ed *ed, long after_line, char **newlines, size_t count)
+    __attribute__((nonnull(1)));
 static int buf_insert_after(struct ed *ed, long after_line, char **newlines, size_t count)
 {
 	size_t at = (size_t)after_line, i;
@@ -556,6 +560,8 @@ static int read_text_lines(struct linesrc *src, char ***out_lines, size_t *out_n
 
 /* ==== l-format ("unambiguous") printing =================================== */
 
+static void print_l_format(FILE *out, const char *text)
+    __attribute__((nonnull(1, 2)));
 static void print_l_format(FILE *out, const char *text)
 {
 	size_t len = strlen(text), i;

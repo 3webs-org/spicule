@@ -134,6 +134,8 @@ __wraps static unsigned long long path_hash(const char *s)
 }
 
 static int namespace_lock(const char *path, __plat_handle_t *out)
+    __attribute__((nonnull(1, 2)));
+static int namespace_lock(const char *path, __plat_handle_t *out)
 {
 	char name[96];
 	unsigned long long hash = path_hash(path);
@@ -153,6 +155,8 @@ static void namespace_unlock(__plat_handle_t lock)
 	__plat_named_mutant_release(lock);
 }
 
+static struct named_sem *find_path(const char *path)
+    __attribute__((nonnull(1)));
 static struct named_sem *find_path(const char *path)
 {
 	int i;

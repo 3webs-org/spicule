@@ -285,6 +285,8 @@ static void set_delay(struct pending *p, tcflag_t mask, tcflag_t val)
  * own header comment), so calling this mid-sequence and then applying
  * more operands afterward still lets those later operands win. */
 static void apply_sane(struct pending *p)
+    __attribute__((nonnull(1)));
+static void apply_sane(struct pending *p)
 {
 	int i;
 	for (i = 0; i < NBOOLFLAGS; i++)
@@ -329,6 +331,8 @@ static void apply_raw(struct pending *p)
 
 /* -raw/cooked's narrow, documented inverse -- see this file's own
  * header comment for why it is only these two bits. */
+static void apply_cooked(struct pending *p)
+    __attribute__((nonnull(1)));
 static void apply_cooked(struct pending *p)
 {
 	mark_group(p, G_OFLAG, OPOST, 1);

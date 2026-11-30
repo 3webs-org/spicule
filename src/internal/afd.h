@@ -1005,7 +1005,8 @@ int __afd_open(HANDLE *out, int socktype);
  * these are separate functions, and it runs on hosts with no working
  * \Device\Afd at all. */
 unsigned long __afd_open_ea_size(void);
-void __afd_build_open_ea(void *buf);
+void __afd_build_open_ea(void *buf)
+    __attribute__((nonnull(1)));
 /* The same build function, with the packet shape AND the socket type
  * named rather than detected/fixed: AFD_SHAPE_NT4 or AFD_SHAPE_NT6,
  * SOCK_STREAM or SOCK_DGRAM.  These exist so that a test can build and
@@ -1021,7 +1022,8 @@ void __afd_build_open_ea(void *buf);
  * *contents* (the name text itself, and the NT6 shape's AddressFamily/
  * SocketType/Protocol fields) depend on which one is being built. */
 unsigned long __afd_open_ea_size_for(int shape);
-void __afd_build_open_ea_for(int shape, int socktype, void *buf);
+void __afd_build_open_ea_for(int shape, int socktype, void *buf)
+    __attribute__((nonnull(3)));
 /* Which shape this platform's afd.sys reads: AFD_SHAPE_NT6 on NT 6.0
  * and later (real Windows, Wine), AFD_SHAPE_NT4 below that (ReactOS,
  * which targets NT 5.2).  Decided from PEB.OSMajorVersion via

@@ -108,6 +108,8 @@ struct ar_member {
 /* ==== raw 60-byte header <-> struct ar_member ============================ */
 
 static void put_field(char *field, size_t width, const char *fmt, long value)
+    __attribute__((nonnull(1, 3)));
+static void put_field(char *field, size_t width, const char *fmt, long value)
 {
 	char tmp[32];
 	size_t len;
@@ -317,7 +319,7 @@ struct p_ctx { char **files; int nfiles; int verbose; };
 /* m and ctxp are never NULL -- see t_visit()'s identical comment above for
  * why (same ar_foreach()/ar_visit_fn shape). */
 static int p_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctxp)
-	__attribute__((nonnull(2, 4)));
+	__attribute__((nonnull(1, 2, 4)));
 static int p_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctxp)
 {
 	struct p_ctx *ctx = ctxp;
@@ -349,7 +351,7 @@ struct x_ctx { char **files; int nfiles; int verbose; int failed; };
 /* m and ctxp are never NULL -- see t_visit()'s identical comment above for
  * why (same ar_foreach()/ar_visit_fn shape). */
 static int x_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctxp)
-	__attribute__((nonnull(2, 4)));
+	__attribute__((nonnull(1, 2, 4)));
 static int x_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctxp)
 {
 	struct x_ctx *ctx = ctxp;
@@ -449,6 +451,8 @@ static int read_all_headers(const char *path,
 	return 0;
 }
 
+static int copy_bytes(FILE *src, FILE *dst, long off, long len)
+    __attribute__((nonnull(1)));
 static int copy_bytes(FILE *src, FILE *dst, long off, long len)
 {
 	char buf[65536];

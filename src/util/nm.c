@@ -379,6 +379,8 @@ struct macho_nlist_64 {
 };
 
 static int is_macho64(const unsigned char *buf, size_t size)
+    __attribute__((nonnull(1)));
+static int is_macho64(const unsigned char *buf, size_t size)
 {
 	uint32_t magic;
 	if (size < sizeof(struct macho_header_64)) return 0;

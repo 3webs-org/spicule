@@ -239,7 +239,7 @@ static int parse_int_const(const char *s, long *out)
  * include/stdlib.h) -- the same "nothing left in this function's own
  * body for the attribute to describe" reasoning 9be895e's own
  * feholdexcept/feupdateenv already established. */
-static long read_var(struct arith *a, const char *name) __attribute__((nonnull(1)));
+static long read_var(struct arith *a, const char *name) __attribute__((nonnull(1, 2)));
 static long read_var(struct arith *a, const char *name)
 {
 	const char *val = getenv(name);

@@ -158,6 +158,8 @@ static int fits_octal(unsigned long value, int ndigits __arith_range(1, 11))
 }
 
 static unsigned long parse_octal_field(const char *field, size_t width)
+    __attribute__((nonnull(1)));
+static unsigned long parse_octal_field(const char *field, size_t width)
 {
 	char buf[24];
 	size_t n = width < sizeof buf - 1 ? width : sizeof buf - 1;
@@ -647,6 +649,8 @@ static int pax_reader_copy_data(struct pax_reader *r, const struct pax_member *m
 /* ==== archive writer ====================================================== */
 
 static int pax_write_data_from_fd(FILE *out, int fd, unsigned long size, enum pax_format fmt)
+    __attribute__((nonnull(1)));
+static int pax_write_data_from_fd(FILE *out, int fd, unsigned long size, enum pax_format fmt)
 {
 	char buf[65536];
 	unsigned long remain = size;
@@ -675,6 +679,8 @@ static int pax_write_data_from_fd(FILE *out, int fd, unsigned long size, enum pa
  * has no separate linkname field) and, for a regular file, its data
  * read from `srcfd` (ignored for every other type). Returns 0, or -1
  * on any I/O/format error. */
+static int pax_write_member(FILE *out, enum pax_format fmt, const struct pax_member *m, int srcfd, int verbose)
+    __attribute__((nonnull(1, 3)));
 static int pax_write_member(FILE *out, enum pax_format fmt, const struct pax_member *m, int srcfd, int verbose)
 {
 	if (verbose) __util_diagf("%s\n", m->name);
@@ -716,6 +722,8 @@ static int pax_write_trailer(FILE *out, enum pax_format fmt)
  * selects both a member literally named "usr" and every member under
  * "usr/..."), which is the well-established behaviour every real pax/
  * tar shares for a plain non-wildcard pattern operand. */
+static int is_plain_pattern(const char *pat)
+    __attribute__((nonnull(1)));
 static int is_plain_pattern(const char *pat)
 {
 	return strpbrk(pat, "*?[") == NULL;
@@ -1025,6 +1033,8 @@ struct write_ctx { FILE *out; enum pax_format fmt; int verbose; int failed; };
  * &ctx) call below -- the sole call site. */
 __attribute__((nonnull(3)))
 static void write_emit(const char *path, const struct stat *st, void *ud)
+    __attribute__((nonnull(1, 2)));
+static void write_emit(const char *path, const struct stat *st, void *ud)
 {
 	struct write_ctx *ctx = ud;
 	struct pax_member m;
@@ -1224,6 +1234,8 @@ struct copy_ctx { const char *destdir; int keep_existing; int newer_only; int ve
  * call below -- the sole call site, and the same "a real caller-supplied
  * accumulator, never optional" shape write_emit()'s own ctx has. */
 __attribute__((nonnull(3)))
+static void copy_emit(const char *path, const struct stat *st, void *ud)
+    __attribute__((nonnull(1, 2)));
 static void copy_emit(const char *path, const struct stat *st, void *ud)
 {
 	struct copy_ctx *ctx = ud;

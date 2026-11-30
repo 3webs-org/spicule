@@ -168,16 +168,22 @@ __wraps static unsigned long long path_hash(const char *s)
 }
 
 static int create_sem(const char *name, long initial, long maximum, __plat_handle_t *out)
+    __attribute__((nonnull(4)));
+static int create_sem(const char *name, long initial, long maximum, __plat_handle_t *out)
 {
 	return __plat_named_semaphore_open_or_create(name, initial, maximum, out);
 }
 
+static int take(__plat_handle_t h)
+    __attribute__((nonnull(1)));
 static int take(__plat_handle_t h)
 {
 	int r = __plat_wait_one(h, 0, 0, 0);
 	return r == __PLAT_WAIT_OK ? 0 : -1;
 }
 
+static void give(__plat_handle_t h)
+    __attribute__((nonnull(1)));
 static void give(__plat_handle_t h)
 {
 	__plat_semaphore_post(h);

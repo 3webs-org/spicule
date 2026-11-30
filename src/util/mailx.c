@@ -222,6 +222,8 @@ static struct passwd *current_user(void)
  * before an optional "@host" (there is no host to resolve against, so
  * the host part, if any, is simply not examined) against pw->pw_name. */
 static int addr_is_current_user(const struct passwd *pw, const char *addr)
+    __attribute__((nonnull(2)));
+static int addr_is_current_user(const struct passwd *pw, const char *addr)
 {
 	const char *at = strchr(addr, '@');
 	size_t namelen = at ? (size_t)(at - addr) : strlen(addr);
@@ -238,6 +240,8 @@ static int addr_is_current_user(const struct passwd *pw, const char *addr)
  * message. addr_is_current_user() only inspects the substring before an
  * '@', so bytes after it (e.g. "realname@host\nBcc: x") would otherwise
  * reach the header block unchecked. */
+static int has_header_injection(const char *s)
+    __attribute__((nonnull(1)));
 static int has_header_injection(const char *s)
 {
 	return strpbrk(s, "\r\n") != 0;
@@ -444,6 +448,8 @@ static int deliver_message(const char *path, const char *login, const char *to_h
 	return rc;
 }
 
+static int do_send(const struct passwd *me, const char *subject, char **rcpts, int nrcpt)
+    __attribute__((nonnull(1)));
 static int do_send(const struct passwd *me, const char *subject, char **rcpts, int nrcpt)
 {
 	char to_hdr[1024];
@@ -731,6 +737,9 @@ static int rewrite_mailbox(int fd, const char *label, const char *buf, const str
  * accepted form. */
 static int cmd_is(const char *cmd, int cmdlen,
 	const char *a withtok(null_terminated), const char *b)
+    __attribute__((nonnull(1)));
+static int cmd_is(const char *cmd, int cmdlen,
+	const char *a withtok(null_terminated), const char *b)
 {
 	if (cmdlen == (int)strlen(a) && !strncmp(cmd, a, (size_t)cmdlen)) return 1;
 	if (!b) return 0;
@@ -918,6 +927,8 @@ static int do_receive(const struct passwd *me, const char *path, int headers_onl
 	return rc;
 }
 
+static int do_test_for_mail(const struct passwd *me)
+    __attribute__((nonnull(1)));
 static int do_test_for_mail(const struct passwd *me)
 {
 	char path[1024];

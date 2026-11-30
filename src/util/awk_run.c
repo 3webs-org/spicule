@@ -212,6 +212,8 @@ static int looks_numeric(const char *s)
  * uses fmt (a printf %-conversion, typically "%.6g"). */
 withtok(null_terminated)
 static char *num_to_str_fmt(double n, const char *fmt)
+    __attribute__((nonnull(2)));
+static char *num_to_str_fmt(double n, const char *fmt)
 {
 	char buf[512];
 	int is_int = 0;
@@ -466,6 +468,8 @@ static void promote_to_array(struct awk_cell *c)
  * one first if key was absent -- the "look it up, and if that's not
  * there make it" step both array_elem() (an array's own element table)
  * and lookup_cell() below (the globals table) need identically. */
+static struct awk_cell *htab_get_or_create_cell(struct awk_htab *t, const char *key)
+    __attribute__((nonnull(1, 2)));
 static struct awk_cell *htab_get_or_create_cell(struct awk_htab *t, const char *key)
 {
 	void **slot = awk_htab_getp(t, key);
@@ -906,6 +910,8 @@ static void flush_all_streams(struct awk_interp *ip)
 /* ==== record reading (main input, and getline's <file/|cmd/plain forms) = */
 
 static char *read_delim_record(FILE *f, char sep, int *got)
+    __attribute__((nonnull(1)));
+static char *read_delim_record(FILE *f, char sep, int *got)
 {
 	char *buf = NULL;
 	size_t cap = 0;
@@ -916,6 +922,8 @@ static char *read_delim_record(FILE *f, char sep, int *got)
 	return buf;
 }
 
+static char *read_paragraph_record(FILE *f, int *got)
+    __attribute__((nonnull(1)));
 static char *read_paragraph_record(FILE *f, int *got)
 {
 	char *rec = NULL;
@@ -1288,6 +1296,8 @@ static char *expand_replacement(const char *repl, const char *matched, size_t ml
  * `text`, replacing each with `repl`'s &/\&-expansion. Returns the
  * count of substitutions and, via *outp, the resulting owned string
  * (always set, even for zero substitutions -- a copy of `text`). */
+static int do_sub(regex_t *re, const char *text withtok(null_terminated), const char *repl, int global, char **outp)
+    __attribute__((nonnull(1)));
 static int do_sub(regex_t *re, const char *text withtok(null_terminated), const char *repl, int global, char **outp)
 {
 	char *out = NULL;

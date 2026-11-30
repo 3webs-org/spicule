@@ -102,6 +102,8 @@ static int valid_ceiling(int value)
 }
 
 static int create_semaphore(__plat_handle_t *output)
+    __attribute__((nonnull(1)));
+static int create_semaphore(__plat_handle_t *output)
 {
 	return __plat_semaphore_create(0, 0x7fffffff, 0, output) == 0 ? 0 : EAGAIN;
 }

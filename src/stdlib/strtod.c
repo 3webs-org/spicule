@@ -185,6 +185,8 @@ __wraps static void bn_sub(bn_t *a, const bn_t *b)
 
 /* a *= 10^e (e >= 0), as 5^e followed by an exact shift. */
 static void bn_mul_pow10(bn_t *a, int e)
+    __attribute__((nonnull(1)));
+static void bn_mul_pow10(bn_t *a, int e)
 {
 	int k = e;
 	while (k >= 13) {

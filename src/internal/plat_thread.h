@@ -248,7 +248,8 @@ int __plat_named_semaphore_open_or_create(const char *name, long initial,
  * required output) never pass NULL. */
 int __plat_named_mutant_acquire(const char *name, __plat_handle_t *out)
     __attribute__((nonnull(2)));
-void __plat_named_mutant_release(__plat_handle_t lock);
+void __plat_named_mutant_release(__plat_handle_t lock)
+    __attribute__((nonnull(1)));
 
 /* Releases a handle from ANY of __plat_event_create()/
  * __plat_semaphore_create()/__plat_named_semaphore_create()/

@@ -14,12 +14,16 @@
 enum period { P_MINUTE, P_HOUR, P_DAY, P_WEEK, P_MONTH, P_YEAR };
 
 static int word_is(const char *w, const char *lit)
+    __attribute__((nonnull(1, 2)));
+static int word_is(const char *w, const char *lit)
 {
 	return strcasecmp(w, lit) == 0;
 }
 
 /* "minute"/"minutes"/"hour"/"hours"/.../"years" -- both singular and
  * plural spellings, per the period production quoted in attime.h. */
+static int parse_period(const char *w, enum period *out)
+    __attribute__((nonnull(1)));
 static int parse_period(const char *w, enum period *out)
 {
 	static const struct { const char *s; const char *p; enum period v; } tab[] = {
@@ -145,6 +149,8 @@ static time_t maybe_increment(char *const *words, int n, int *ip, time_t base)
  * ("10 am"). Returns 1 for am, 2 for pm, 0 for none; advances *ip
  * past a separate am/pm word if that is where it was found. */
 static int match_ampm(const char *s)
+    __attribute__((nonnull(1)));
+static int match_ampm(const char *s)
 {
 	if (!strcasecmp(s, "am") || !strcasecmp(s, "a.m.")) return 1;
 	if (!strcasecmp(s, "pm") || !strcasecmp(s, "p.m.")) return 2;
@@ -235,6 +241,8 @@ static const char *const dow_abbrev[7] = {
 	"sun", "mon", "tue", "wed", "thu", "fri", "sat"
 };
 
+static int match_abbrev3(const char *w, const char *const *tab, int count)
+    __attribute__((nonnull(1)));
 static int match_abbrev3(const char *w, const char *const *tab, int count)
 {
 	int i;

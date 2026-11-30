@@ -198,6 +198,8 @@ static char *cpt_dst_path(const char *srcpath withtok(null_terminated))
 }
 
 static int cpt_cb(const char *path, const struct stat *st, int type, struct FTW *ftwbuf)
+    __attribute__((nonnull(1)));
+static int cpt_cb(const char *path, const struct stat *st, int type, struct FTW *ftwbuf)
 {
 	int saved_errno = errno;
 	char *dstpath;

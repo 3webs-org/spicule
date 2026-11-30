@@ -210,6 +210,8 @@ static void restore_slots(struct saved_slot *sv, int nsv)
 static int do_action(const struct __spawn_action *a, struct saved_slot *sv, int *nsv, int cap)
     __attribute__((nonnull(1)));
 static int do_action(const struct __spawn_action *a, struct saved_slot *sv, int *nsv, int cap)
+    __attribute__((nonnull(3)));
+static int do_action(const struct __spawn_action *a, struct saved_slot *sv, int *nsv, int cap)
 {
 	switch (a->kind) {
 	case __SPAWN_CLOSE:
@@ -352,6 +354,11 @@ static int build_dup2_targets(const posix_spawn_file_actions_t *fa, struct __spa
 	return n;
 }
 
+static int spawn_common(pid_t *pid, const char *path,
+                        const posix_spawn_file_actions_t *fa,
+                        const posix_spawnattr_t *at,
+                        char *const argv[], char *const envp[], int use_path)
+    __attribute__((nonnull(2)));
 static int spawn_common(pid_t *pid, const char *path,
                         const posix_spawn_file_actions_t *fa,
                         const posix_spawnattr_t *at,

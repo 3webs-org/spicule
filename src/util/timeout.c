@@ -89,6 +89,8 @@ static const struct signame g_signames[] = {
 
 /* Returns the signal number, or -1 for anything not recognized. */
 static int parse_signal(const char *s)
+    __attribute__((nonnull(1)));
+static int parse_signal(const char *s)
 {
 	size_t i;
 	char *end;
