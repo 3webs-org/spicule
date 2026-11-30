@@ -28,6 +28,8 @@ struct sh_fn {
 static struct sh_fn *table;
 
 static char *dup_str(const char *s)
+    __attribute__((nonnull(1)));
+static char *dup_str(const char *s)
 {
 	size_t n = strlen(s) + 1;
 	char *p = __malloc(n);

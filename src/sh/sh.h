@@ -343,7 +343,8 @@ struct sh_builtin {
 	int (*fn)(struct sh_builtin_ctx *ctx);
 };
 
-const struct sh_builtin *__sh_builtin_lookup(const char *name);
+const struct sh_builtin *__sh_builtin_lookup(const char *name)
+    __attribute__((nonnull(1)));
 
 /* ---- shell functions (XCU 2.9.5) ------------------------------------
  *
@@ -363,7 +364,8 @@ const struct sh_builtin *__sh_builtin_lookup(const char *name);
 struct sh_fn;
 struct sh_funcs { struct sh_fn *head; };
 
-int __sh_func_define(const char *name, const char *body);
+int __sh_func_define(const char *name, const char *body)
+    __attribute__((nonnull(1, 2)));
 const char *__sh_func_lookup(const char *name);
 /* out/src/in/f are each required: func.c's own body dereferences the
  * struct sh_funcs * directly and unconditionally on entry to every one
@@ -484,7 +486,7 @@ int __sh_last_status(void);
  * execute.c's own `if (!list) return 0;` is the real, working check for
  * it). */
 int __sh_exec_command(const struct sh_command *cmd, int *status)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 int __sh_exec_pipeline(const struct sh_pipeline *pl, int *status)
     __attribute__((nonnull(1, 2)));
 int __sh_exec_andor(const struct sh_andor *a, int *status)

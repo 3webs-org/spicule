@@ -485,7 +485,7 @@ static int default_redir_fd(enum sh_redir_op op)
  * sets *unsupported on a wordexp() failure (WRDE_CMDSUB, most commonly)
  * or OOM; the caller propagates that as this file's usual -1. */
 static char *expand_redir_word(const char *raw, int *unsupported)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 static char *expand_redir_word(const char *raw, int *unsupported)
 {
 	wordexp_t we;

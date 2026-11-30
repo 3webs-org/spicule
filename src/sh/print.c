@@ -41,6 +41,8 @@ static void emit_char(struct pctx *c, int ch)
 }
 
 static void emit_string(struct pctx *c, const char *s)
+    __attribute__((nonnull(2)));
+static void emit_string(struct pctx *c, const char *s)
 {
 	if (!c->failed && fputs(s, c->f) < 0) c->failed = 1;
 }

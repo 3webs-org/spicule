@@ -87,7 +87,7 @@ static int gbuf_push(struct gbuf *b, char c)
 }
 
 static int gbuf_push_n(struct gbuf *b, const char *s, size_t n)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 static int gbuf_push_n(struct gbuf *b, const char *s, size_t n)
 {
 	size_t i;
@@ -95,6 +95,8 @@ static int gbuf_push_n(struct gbuf *b, const char *s, size_t n)
 	return 0;
 }
 
+static char *xstrndup(const char *s, size_t n)
+    __attribute__((nonnull(1)));
 static char *xstrndup(const char *s, size_t n)
 {
 	size_t bytes;
@@ -145,7 +147,7 @@ static char *xstrdup(const char *s)
  * gap: a *double*-quoted region inside one of these (e.g. the classic
  * "$(echo "hi")") is not specially handled, since scan_word's Q_DOUBLE
  * state has no matching awareness of command substitution either. */
-static int copy_squoted(const char **pp, struct gbuf *b) __attribute__((nonnull(1)));
+static int copy_squoted(const char **pp, struct gbuf *b) __attribute__((nonnull(1, 2)));
 static int copy_squoted(const char **pp, struct gbuf *b)
 {
 	const char *p = *pp;
@@ -166,7 +168,7 @@ static int copy_squoted(const char **pp, struct gbuf *b)
 	return 0;
 }
 
-static int copy_dquoted(const char **pp, struct gbuf *b) __attribute__((nonnull(1)));
+static int copy_dquoted(const char **pp, struct gbuf *b) __attribute__((nonnull(1, 2)));
 static int copy_dquoted(const char **pp, struct gbuf *b)
 {
 	const char *p = *pp;
@@ -300,6 +302,8 @@ struct lexer {
 };
 
 static void format_parse_error(char *dst, size_t size, const char *fmt, va_list ap)
+    __attribute__((nonnull(3)));
+static void format_parse_error(char *dst, size_t size, const char *fmt, va_list ap)
 {
 	static const char fallback[] = "could not format parse error";
 	int n = vsnprintf(dst, size, fmt, ap);
@@ -311,7 +315,7 @@ static void format_parse_error(char *dst, size_t size, const char *fmt, va_list 
 	}
 }
 
-static void lex_errf(struct lexer *lx, const char *fmt, ...) __attribute__((nonnull(1)));
+static void lex_errf(struct lexer *lx, const char *fmt, ...) __attribute__((nonnull(1, 2)));
 static void lex_errf(struct lexer *lx, const char *fmt, ...)
 {
 	va_list ap;
@@ -666,7 +670,7 @@ static void advance(struct parser *p)
 
 /* p is required: `if (!p->had_error)` is this function's first
  * statement. fmt is left unmarked, same reasoning as lex_errf() above. */
-static void perr(struct parser *p, const char *fmt, ...) __attribute__((nonnull(1)));
+static void perr(struct parser *p, const char *fmt, ...) __attribute__((nonnull(1, 2)));
 static void perr(struct parser *p, const char *fmt, ...)
 {
 	va_list ap;
@@ -842,6 +846,8 @@ static const char *const misplaced_reswords[] = {
  * `c->kind = ...` (SUBSHELL/BRACE/FUNCDEF) switches to, its fields
  * already read as zero without this function needing to know about it. */
 static struct sh_command *new_command(struct parser *p, enum sh_cmd_kind kind)
+    __attribute__((nonnull(1)));
+static struct sh_command *new_command(struct parser *p, enum sh_cmd_kind kind)
 {
 	struct sh_command *c = __malloc(sizeof *c);
 	if (!c) { perr(p, "out of memory"); return 0; }
@@ -874,6 +880,8 @@ static int is_name(const char *s)
  * spells the same two reserved words out for each of the three. */
 // NOLINTNEXTLINE(misc-no-recursion) -- recursive descent mirrors nested shell grammar
 static struct sh_list *parse_do_group(struct parser *p)
+    __attribute__((nonnull(1)));
+static struct sh_list *parse_do_group(struct parser *p)
 {
 	struct sh_list *body;
 	skip_newlines(p);
@@ -890,6 +898,8 @@ static struct sh_list *parse_do_group(struct parser *p)
  *   [elif compound-list then compound-list]... [else compound-list] fi
  */
 // NOLINTNEXTLINE(misc-no-recursion) -- recursive descent mirrors nested shell grammar
+static struct sh_command *parse_if(struct parser *p)
+    __attribute__((nonnull(1)));
 static struct sh_command *parse_if(struct parser *p)
 {
 	struct sh_command *cmd = new_command(p, SH_CMD_IF);
@@ -932,6 +942,8 @@ fail:
  * node rather than a duplicated parser. */
 // NOLINTNEXTLINE(misc-no-recursion) -- recursive descent mirrors nested shell grammar
 static struct sh_command *parse_loop(struct parser *p, int until)
+    __attribute__((nonnull(1)));
+static struct sh_command *parse_loop(struct parser *p, int until)
 {
 	struct sh_command *cmd = new_command(p, SH_CMD_LOOP);
 	if (!cmd) return 0;
@@ -956,6 +968,8 @@ static struct sh_command *parse_loop(struct parser *p, int until)
  * positional parameters -- see exec_for() in execute.c and
  * src/sh/param.c. */
 // NOLINTNEXTLINE(misc-no-recursion) -- recursive descent mirrors nested shell grammar
+static struct sh_command *parse_for(struct parser *p)
+    __attribute__((nonnull(1)));
 static struct sh_command *parse_for(struct parser *p)
 {
 	struct sh_command *cmd = new_command(p, SH_CMD_FOR);
