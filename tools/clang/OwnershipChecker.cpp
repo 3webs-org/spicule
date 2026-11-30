@@ -5090,7 +5090,7 @@ public:
       auto [NonNullState, NullState] = State->assume(*Argument);
       if (NullState) {
         report("argument to a nonnull parameter is not proven nonnull",
-               Call->getArg(Index), State, C);
+               Call->getArg(Index)->IgnoreParenImpCasts(), State, C);
         return;
       }
       if (NonNullState)
