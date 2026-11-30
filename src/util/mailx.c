@@ -877,7 +877,7 @@ static int do_receive(const struct passwd *me, const char *path, int headers_onl
 		return 1;
 	}
 
-	if (slurp_fd(fd, &buf, &len) < 0) {
+	if (slurp_fd(fd, &buf, &len) < 0 || !buf) {
 		__util_diagf("mailx: %s: %s\n", path, strerror(errno));
 		free(buf);
 		flock(fd, LOCK_UN);
@@ -892,7 +892,7 @@ static int do_receive(const struct passwd *me, const char *path, int headers_onl
 		return 1;
 	}
 
-	if (n == 0) {
+	if (n == 0 || !msgs) {
 		printf("No mail for %s\n", me->pw_name);
 		free(buf);
 		free(msgs);
@@ -902,11 +902,6 @@ static int do_receive(const struct passwd *me, const char *path, int headers_onl
 	}
 	if (!no_summary) {
 		size_t i;
-		/* parse_mbox() always allocates at least one element (its own
-		 * `nb ? nb : 1` reallocarray() count) whenever it returns
-		 * success, so msgs is unconditionally non-NULL here -- a fact
-		 * that does not survive that call's own out-parameter return. */
-		unsafe_assume_pointer_nonnull(msgs);
 		printf("Mailbox %s: %zu message%s\n", path, n, n == 1 ? "" : "s");
 		for (i = 1; i <= n; i++) print_summary_line(buf, &msgs[i - 1], i, 1);
 	}
@@ -1010,7 +1005,7 @@ int __util_mailx_main(
 	{
 		char path[1024];
 		if (opt_f) {
-			if (i < argc) {
+			if (i < argc && argv[i]) {
 				if (strlen(argv[i]) >= sizeof path) { __util_diagf("mailx: pathname too long\n"); return 1; }
 				strcpy(path, argv[i]);
 			} else if (secondary_mailbox_path(me, path, sizeof path) < 0) {

@@ -355,7 +355,7 @@ static struct node *parse_primary(struct find_ctx *c)
 		const char *arg;
 		c->i++;
 		arg = consume_arg(c, t);
-		if (c->err) return n;
+		if (c->err || !arg) return n;
 		if (parse_num(arg, &n->num, &n->cmp) < 0) {
 			char msg[64];
 			snprintf(msg, sizeof msg, "%.40s: invalid value", t);
@@ -613,8 +613,10 @@ static void free_find_global(void)
 static int spawn_and_wait(char *const argv2[]) __attribute__((nonnull(1)));
 static int spawn_and_wait(char *const argv2[])
 {
-	char *resolved = __find_program(argv2[0], 1);
+	char *resolved;
 	int pid, status;
+	if (!argv2[0]) { g_find.exit_status = 1; return -1; }
+	resolved = __find_program(argv2[0], 1);
 	if (!resolved) {
 		__util_diagf("find: %s: command not found\n", argv2[0]);
 		g_find.exit_status = 1;
@@ -724,11 +726,11 @@ static int eval(struct node *n, const char *path withtok(null_terminated), const
 static int eval(struct node *n, const char *path withtok(null_terminated), const struct stat *st, int is_dir)
 {
 	switch (n->type) {
-	case N_NOT: return !eval(n->a, path, st, is_dir);
-	case N_AND: return eval(n->a, path, st, is_dir) && eval(n->b, path, st, is_dir);
-	case N_OR:  return eval(n->a, path, st, is_dir) || eval(n->b, path, st, is_dir);
-	case P_NAME: return fnmatch(n->pat, basename_of(path), 0) == 0;
-	case P_PATH: return fnmatch(n->pat, path, 0) == 0;
+	case N_NOT: return n->a && !eval(n->a, path, st, is_dir);
+	case N_AND: return n->a && n->b && eval(n->a, path, st, is_dir) && eval(n->b, path, st, is_dir);
+	case N_OR:  return n->a && n->b && (eval(n->a, path, st, is_dir) || eval(n->b, path, st, is_dir));
+	case P_NAME: return n->pat && fnmatch(n->pat, basename_of(path), 0) == 0;
+	case P_PATH: return n->pat && fnmatch(n->pat, path, 0) == 0;
 	case P_TYPE: return type_matches(n->type_char, st->st_mode);
 	case P_PERM: {
 		mode_t bits = st->st_mode & 07777;
@@ -770,7 +772,7 @@ static int find_cb(const char *path withtok(null_terminated), const struct stat 
 		g_find.exit_status = 1;
 		return 0;
 	}
-	(void)eval(g_root, path, st, typeflag == FTW_D);
+	if (g_root) (void)eval(g_root, path, st, typeflag == FTW_D);
 	return g_find.fatal ? -1 : 0;
 }
 

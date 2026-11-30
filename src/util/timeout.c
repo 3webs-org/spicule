@@ -69,7 +69,7 @@
 
 #define POLL_INTERVAL_NS 20000000L /* 20ms -- see this file's header comment */
 
-struct signame { const char *name; int sig; };
+struct signame { const char *never_null name; int sig; };
 
 /* Every signal include/signal.h defines, named without the "SIG"
  * prefix -- parse_signal() below strips an optional "SIG"/"sig". */
@@ -224,7 +224,7 @@ int __util_timeout_main(
 		return 125;
 	}
 	i++;
-	if (i >= argc) { __util_diagf("timeout: missing utility operand\n"); return 125; }
+	if (i >= argc || !argv[i]) { __util_diagf("timeout: missing utility operand\n"); return 125; }
 
 	/* A duration of 0 disables -k -- fold that in here so nothing
 	 * below needs its own zero case for -k. */

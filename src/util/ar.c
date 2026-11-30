@@ -263,6 +263,8 @@ static int ar_foreach(const char *path, ar_visit_fn visit, void *ctx)
  * modify its argument in place -- avoided here since argv strings are
  * reused across multiple name_wanted() calls in the same run. */
 static const char *basename_of(const char *path)
+    __attribute__((nonnull(1), returns_nonnull));
+static const char *basename_of(const char *path)
 {
 	const char *slash;
 	/* path is always an argv-derived operand string. */
@@ -288,7 +290,7 @@ static int name_wanted(const char *name, char **files, int nfiles)
 
 /* ==== -t: table of contents ============================================= */
 
-struct t_ctx { char **files; int nfiles; int verbose; int any; };
+struct t_ctx { char **never_null files; int nfiles; int verbose; int any; };
 
 /* m and ctxp are never NULL (ar_foreach() always passes &m and &ctx),
  * but reached only through the ar_visit_fn function pointer, so the
@@ -316,7 +318,7 @@ static int t_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctx
 
 /* ==== -p: print contents ================================================ */
 
-struct p_ctx { char **files; int nfiles; int verbose; };
+struct p_ctx { char **never_null files; int nfiles; int verbose; };
 
 /* m and ctxp are never NULL -- see t_visit()'s identical comment above for
  * why (same ar_foreach()/ar_visit_fn shape). */
@@ -348,7 +350,7 @@ static int p_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctx
 
 /* ==== -x: extract ======================================================= */
 
-struct x_ctx { char **files; int nfiles; int verbose; int failed; };
+struct x_ctx { char **never_null files; int nfiles; int verbose; int failed; };
 
 /* m and ctxp are never NULL -- see t_visit()'s identical comment above for
  * why (same ar_foreach()/ar_visit_fn shape). */
@@ -495,6 +497,8 @@ static int emit_member(FILE *out, const struct ar_member *m, FILE *src_ar, long 
 }
 
 static int build_member(const char *filepath, struct ar_member *m)
+    __attribute__((nonnull(1)));
+static int build_member(const char *filepath, struct ar_member *m)
 {
 	struct stat st;
 	const char *bn = basename_of(filepath);
@@ -634,7 +638,9 @@ static int do_append_or_replace(const char *archive, char **files, int nfiles,
 			int fi, replaced = 0;
 			if (!quick) {
 				for (fi = 0; fi < nfiles; fi++) {
-					const char *bn = basename_of(files[fi]);
+					const char *bn;
+					if (!files[fi]) continue;
+					bn = basename_of(files[fi]);
 					unsafe_assume_string_terminated(bn);
 					unsafe_assume_string_terminated(arr[i].m.name);
 					if (strcmp(bn, arr[i].m.name) != 0) continue;
@@ -657,7 +663,7 @@ static int do_append_or_replace(const char *archive, char **files, int nfiles,
 
 	for (i = 0; i < nfiles; i++) {
 		struct ar_member nm;
-		if (consumed[i]) continue;
+		if (consumed[i] || !files[i]) continue;
 		if (build_member(files[i], &nm) < 0) { status = 1; continue; }
 		if (verbose) printf("%c - %s\n", quick ? 'q' : 'a', nm.name);
 		if (emit_member(tmp, &nm, NULL, 0, files[i]) < 0) status = 1;
