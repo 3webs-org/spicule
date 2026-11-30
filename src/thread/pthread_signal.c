@@ -13,6 +13,7 @@
 
 /* thread_entry()'s hook: raise every signal signal_apc() counted before
  * this thread had TLS. */
+static void raise_early_signals(struct __pthread *self) __attribute__((nonnull(1)));
 static void raise_early_signals(struct __pthread *self)
 {
 	int sig;
