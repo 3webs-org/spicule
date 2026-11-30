@@ -412,6 +412,7 @@ static int macho_collect(const char *path, const unsigned char *buf, size_t size
 	struct macho_section_64 sects[MACHO_MAX_SECTS];
 	struct macho_symtab_command st;
 	size_t off = sizeof mh, nsects = 0, i, nout = 0;
+	const char *strtab;
 	struct nm_sym *out;
 	int have_symtab = 0;
 	uint32_t c;
@@ -457,6 +458,8 @@ static int macho_collect(const char *path, const unsigned char *buf, size_t size
 		__util_diagf("nm: %s: %s\n", path, strerror(ENOMEM));
 		return 1;
 	}
+	strtab = (const char *)(buf + st.stroff);
+	if (!strtab) { free(out); return 1; }
 	for (i = 0; i < st.nsyms; i++) {
 		struct macho_nlist_64 n;
 		const char *name;
@@ -464,7 +467,7 @@ static int macho_collect(const char *path, const unsigned char *buf, size_t size
 		char letter;
 		memcpy(&n, buf + st.symoff + i * sizeof n, sizeof n);
 		if (n.n_type & MACHO_N_STAB) continue;
-		name = strtab_name((const char *)(buf + st.stroff), st.strsize, n.n_strx);
+		name = strtab_name(strtab, st.strsize, n.n_strx);
 		if (!name || !*name) continue;
 		kind = n.n_type & MACHO_N_TYPE;
 		if (kind == MACHO_N_UNDF) letter = n.n_value ? 'C' : 'U';
@@ -500,6 +503,8 @@ static void print_syms(struct nm_sym *out, size_t nout, int opt_p, int opt_v)
 	}
 }
 
+static int process_file(const char *path, int opt_g, int opt_u, int opt_p, int opt_v)
+	__attribute__((nonnull(1)));
 static int process_file(const char *path, int opt_g, int opt_u, int opt_p, int opt_v) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	int fd;
@@ -662,6 +667,7 @@ int __util_nm_main(
 	}
 
 	for (; i < argc; i++) {
+		if (!argv[i]) { had_error = 1; continue; }
 		if (nfiles > 1) printf("\n%s:\n", argv[i]);
 		if (process_file(argv[i], opt_g, opt_u, opt_p, opt_v) != 0) had_error = 1;
 	}

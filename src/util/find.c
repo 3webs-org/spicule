@@ -527,7 +527,7 @@ static long days_since(time_t then)
 }
 
 /* path is always one of nftw()'s callback pathnames, hence null-terminated. */
-static const char *basename_of(const char *path withtok(null_terminated)) __attribute__((nonnull(1), __pure__));
+static const char *basename_of(const char *path withtok(null_terminated)) __attribute__((nonnull(1), returns_nonnull, __pure__));
 static const char *basename_of(const char *path withtok(null_terminated))
 {
 	const char *s = strrchr(path, '/');

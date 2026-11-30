@@ -616,7 +616,8 @@ static int search_forward(struct ed *ed, const char *pat, long from, long *out)
 		long ln = from + i;
 		while (ln > n) ln -= n;
 		while (ln < 1) ln += n;
-		if (ed->lines[ln - 1] && regexec(&re, ed->lines[ln - 1], 0, 0, 0) == 0) { *out = ln; regfree(&re); return 0; }
+		const char *line = ed->lines[ln - 1];
+		if (line && regexec(&re, line, 0, 0, 0) == 0) { *out = ln; regfree(&re); return 0; }
 	}
 	regfree(&re);
 	return ed_fail(ed, "no match");
@@ -636,7 +637,8 @@ static int search_backward(struct ed *ed, const char *pat, long from, long *out)
 		long ln = from - i;
 		while (ln < 1) ln += n;
 		while (ln > n) ln -= n;
-		if (ed->lines[ln - 1] && regexec(&re, ed->lines[ln - 1], 0, 0, 0) == 0) { *out = ln; regfree(&re); return 0; }
+		const char *line = ed->lines[ln - 1];
+		if (line && regexec(&re, line, 0, 0, 0) == 0) { *out = ln; regfree(&re); return 0; }
 	}
 	regfree(&re);
 	return ed_fail(ed, "no match");
@@ -989,10 +991,11 @@ static long write_lines_to_file(FILE *f, char **lines, long from, long to)
 {
 	long bytes = 0, i;
 	for (i = from; i <= to; i++) {
+		const char *line = lines[i - 1];
 		size_t len;
-		if (!lines[i - 1]) continue;
-		len = strlen(lines[i - 1]);
-		if (fwrite(lines[i - 1], 1, len, f) != len) return -1;
+		if (!line) continue;
+		len = strlen(line);
+		if (fwrite(line, 1, len, f) != len) return -1;
 		if (fputc('\n', f) == EOF) return -1;
 		bytes += (long)len + 1;
 	}

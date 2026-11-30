@@ -271,6 +271,10 @@ static double v_num(struct awk_value *v)
 
 withtok(null_terminated)
 static const char *v_str(struct awk_value *v, const char *fmt)
+    __attribute__((nonnull(1), returns_nonnull));
+static const char *v_str(struct awk_value *v, const char *fmt)
+    __attribute__((nonnull(2)));
+static const char *v_str(struct awk_value *v, const char *fmt)
 {
 	const char *result;
 	if (!v->strcached) {
@@ -278,6 +282,7 @@ static const char *v_str(struct awk_value *v, const char *fmt)
 		v->strcached = 1;
 	}
 	result = v->str;
+	if (!result) return ""; /* the conversion above ran out of memory */
 	/* Re-asserted here: v->str's capability doesn't reliably survive the
 	 * intervening strcached=1 sibling-field write, across this
 	 * checker's path-sensitive tracking. */
@@ -562,6 +567,8 @@ static char *build_subsep_key(struct awk_interp *ip, struct awk_node **subs, int
 /* ==== comparisons ========================================================= */
 
 static int compare_values(struct awk_value *a, struct awk_value *b, const char *fmt)
+    __attribute__((nonnull(1, 2)));
+static int compare_values(struct awk_value *a, struct awk_value *b, const char *fmt)
 {
 	if (v_numeric_ctx(a) && v_numeric_ctx(b)) {
 		double x = v_num(a), y = v_num(b);
@@ -757,6 +764,8 @@ static struct awk_value get_field(struct awk_interp *ip, long idx)
 	return v;
 }
 
+static void set_field(struct awk_interp *ip, long idx, struct awk_value *val)
+    __attribute__((nonnull(3)));
 static void set_field(struct awk_interp *ip, long idx, struct awk_value *val)
 {
 	const char *s = v_str(val, convfmt_str(ip));

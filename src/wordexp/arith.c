@@ -342,6 +342,8 @@ __wraps static long negate(long v)
 
 /* __wraps for the same reason as negate() above: '+', '-' and '*' below
  * are deliberately modular. */
+__wraps static long apply_binop(struct arith *a, int op, long cur, long rhs)
+    __attribute__((nonnull(1)));
 __wraps static long apply_binop(struct arith *a, int op, long cur, long rhs) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	switch (op) {

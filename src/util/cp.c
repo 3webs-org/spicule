@@ -163,6 +163,7 @@ withtok(heap_allocated)
 static char *cpt_dst_path(const char *srcpath withtok(null_terminated))
 {
 	const char *rel = srcpath + cpt_src_root_len;
+	const char *root;
 	size_t dstlen, rellen, bytes;
 	char *out;
 	int n;
@@ -176,19 +177,21 @@ static char *cpt_dst_path(const char *srcpath withtok(null_terminated))
 	 * a static-global boundary or through pointer-offset arithmetic, so
 	 * both are restated here the same way src/util/find.c's argv-derived
 	 * locals restate theirs. */
-	unsafe_assume_string_terminated(cpt_dst_root);
+	root = cpt_dst_root;
+	if (!root) return 0;
+	unsafe_assume_string_terminated(root);
 	unsafe_assume_string_terminated(rel);
-	dstlen = strlen(cpt_dst_root);
+	dstlen = strlen(root);
 
 	while (*rel == '/' || *rel == '\\') rel++;
-	if (!*rel) return strdup(cpt_dst_root);
+	if (!*rel) return strdup(root);
 
 	rellen = strlen(rel);
 	if (!__util_size_add(dstlen, rellen, &bytes) ||
 	    !__util_size_add(bytes, 2, &bytes)) { errno = ENOMEM; return NULL; }
 	out = malloc(bytes);
 	if (!out) { errno = ENOMEM; return NULL; }
-	n = snprintf(out, bytes, "%s/%s", cpt_dst_root, rel);
+	n = snprintf(out, bytes, "%s/%s", root, rel);
 	if (n < 0 || (size_t)n >= bytes) {
 		free(out);
 		if (n >= 0) errno = EOVERFLOW;

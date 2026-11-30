@@ -246,7 +246,7 @@ struct m4_macro {
 };
 
 struct m4_trace {
-	char *name withtok(heap_allocated) withtok(null_terminated);
+	char *never_null name withtok(heap_allocated) withtok(null_terminated);
 	struct m4_trace *next withtok(heap_allocated);
 };
 
@@ -805,10 +805,10 @@ static void trace_add(struct m4_state *st, const char *name)
 	__attribute__((nonnull(1)));
 static void trace_add(struct m4_state *st, const char *name)
 {
-	struct m4_trace *t = malloc(sizeof *t);
-	if (!t) { st->had_error = 1; return; }
-	t->name = strdup(name);
-	if (!t->name) { free(t); st->had_error = 1; return; }
+	char *copy = strdup(name);
+	struct m4_trace *t = copy ? malloc(sizeof *t) : 0;
+	if (!t) { free(copy); st->had_error = 1; return; }
+	t->name = copy;
 	t->next = st->traced; st->traced = t;
 }
 
@@ -824,7 +824,7 @@ static void trace_remove_all(struct m4_state *st)
 }
 
 static void trace_remove(struct m4_state *st, const char *name)
-	__attribute__((nonnull(1)));
+	__attribute__((nonnull(1, 2)));
 static void trace_remove(struct m4_state *st, const char *name)
 {
 	struct m4_trace **pp = &st->traced;
@@ -849,6 +849,8 @@ static void trace_print(const char *name, char **args, int nargs)
 
 /* ==== whole-file/stream slurp (for stdin/file operands and include()) ======== */
 
+static int slurp(FILE *f, char **out withtok(heap_allocated), size_t *outlen)
+	__attribute__((nonnull(1, 2, 3)));
 static int slurp(FILE *f, char **out withtok(heap_allocated), size_t *outlen)
 {
 	struct m4_strbuf b;
@@ -1075,7 +1077,9 @@ static char *bi_index(const char *s, const char *sub)
 static char *bi_index(const char *s, const char *sub)
 {
 	long pos = -1;
-	size_t lsub = strlen(sub);
+	size_t lsub;
+	if (!sub) sub = "";
+	lsub = strlen(sub);
 	char buf[24];
 	if (lsub == 0) pos = 0;
 	else { const char *f = strstr(s, sub); if (f) pos = (long)(f - s); }
@@ -1353,6 +1357,9 @@ static char *bi_traceoff(struct m4_state *st, char **args, int nargs)
  * restatement (tried in lookup()) instead mistrained OwnershipType into
  * a spurious "token already moved". Left open across this whole call
  * tree rather than papered over with either. */
+withtok(heap_allocated)
+static char *call_builtin(struct m4_state *st, int id, char **args, int nargs)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *call_builtin(struct m4_state *st, int id, char **args, int nargs)
 {

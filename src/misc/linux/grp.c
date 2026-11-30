@@ -254,14 +254,16 @@ void endgrent(void)
 struct group *getgrent(void)
 {
 	int saved_errno = errno;
+	FILE *stream;
 
 	if (!g_grent_open_tried) {
 		g_grent_open_tried = 1;
 		if (group_files_enabled()) g_grent_f = fopen(__NSS_GROUP_PATH(), "r");
 	}
 	if (!g_grent_f) { errno = saved_errno; return 0; }
+	stream = g_grent_f;
 
-	while (getline(&g_grent_line, &g_grent_linesz, g_grent_f) != -1) {
+	while (getline(&g_grent_line, &g_grent_linesz, stream) != -1) {
 		struct grp_fields fl;
 		size_t need = 0;
 		int r;

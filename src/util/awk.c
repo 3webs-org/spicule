@@ -116,7 +116,7 @@
 #include "util.h"
 #include "ownership_stubs.h" /* unsafe_assume_string_terminated(), unsafe_assume_pointer_nonnull() */
 
-struct vassign { char *name, *val; };
+struct vassign { char *never_null name; char *never_null val; };
 
 /* The one definition of the fatal-error unwind target awk_priv.h
  * declares extern -- see that header's own long comment for the full
@@ -289,7 +289,7 @@ int __util_awk_main(
 			unsafe_assume_string_terminated(val);
 			dup = strdup(val);
 			if (!dup) { __util_diagf("awk: out of memory\n"); return 2; }
-			if (!split_assignment(dup, &name, &v2)) {
+			if (!split_assignment(dup, &name, &v2) || !name || !v2) {
 				__util_diagf("awk: -v: %s: not a valid name=value assignment\n", val);
 				free(dup);
 				return 2;
@@ -342,11 +342,12 @@ int __util_awk_main(
 		free(progfiles);
 		if (!progtext) { awk_fatal_armed = 0; return 2; }
 	} else {
-		if (i >= argc) { __util_diagf("awk: missing program text\n"); awk_fatal_armed = 0; return 2; }
+		if (i >= argc || !argv[i]) { __util_diagf("awk: missing program text\n"); awk_fatal_armed = 0; return 2; }
 		progtext = argv[i];
 		i++;
 	}
 
+	if (!progtext) { awk_fatal_armed = 0; return 2; }
 	prog = awk_parse_program(progtext);
 	/* progtext is heap-owned only in the -f path (load_progfiles()); the
 	 * bare-program-text path points it at argv[i], which must not be

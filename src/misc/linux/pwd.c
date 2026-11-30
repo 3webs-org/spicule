@@ -32,8 +32,8 @@ struct pwd_fields {
 	char *never_null name;
 	char *uid_s;
 	char *gid_s;
-	char *home;
-	char *shell;
+	char *never_null home;
+	char *never_null shell;
 };
 
 /* split_passwd_line(): splits `line` (one /etc/passwd record from
@@ -245,14 +245,16 @@ void endpwent(void)
 struct passwd *getpwent(void)
 {
 	int saved_errno = errno;
+	FILE *stream;
 
 	if (!g_pwent_open_tried) {
 		g_pwent_open_tried = 1;
 		if (passwd_files_enabled()) g_pwent_f = fopen(__NSS_PASSWD_PATH(), "r");
 	}
 	if (!g_pwent_f) { errno = saved_errno; return 0; }
+	stream = g_pwent_f;
 
-	while (getline(&g_pwent_line, &g_pwent_linesz, g_pwent_f) != -1) {
+	while (getline(&g_pwent_line, &g_pwent_linesz, stream) != -1) {
 		struct pwd_fields fl;
 		size_t need = 0;
 		int r;

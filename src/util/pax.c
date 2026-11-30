@@ -1029,7 +1029,7 @@ static int build_member_from_stat(const char *path, const struct stat *st, struc
 
 /* ==== write mode ========================================================== */
 
-struct write_ctx { FILE *out; enum pax_format fmt; int verbose; int failed; };
+struct write_ctx { FILE *never_null out; enum pax_format fmt; int verbose; int failed; };
 
 /* ud is always &ctx from do_write()'s own walk_operands(..., write_emit,
  * &ctx) call below -- the sole call site. */

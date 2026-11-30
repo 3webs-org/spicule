@@ -59,12 +59,10 @@ static const char *read_num(const char *s, int maxdigits, long *out)
  * candidate first isn't necessary since none is a prefix of another
  * within the same table, but abbreviations ARE prefixes of the full
  * names, so try full names before abbreviations. */
-/* full/abbr/full_len/idx are required and never NULL at either call site;
- * s is left unmarked since it's only forwarded into strncasecmp(), never
- * dereferenced directly by this function's own body. */
+/* Every pointer is required and never NULL at either call site. */
 static const char *match_name(const char *s, const char *const *full,
     const char *const *abbr, const unsigned char *full_len, int n, int *idx)
-    __attribute__((nonnull(2, 3, 4, 6)));
+    __attribute__((nonnull(1, 2, 3, 4, 6)));
 static const char *match_name(const char *s, const char *const *full,
     const char *const *abbr, const unsigned char *full_len, int n,
     int *idx) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles

@@ -54,6 +54,7 @@ int getdents(int fd, struct dirent *out withtok(writable_span(size)),
 	size_t used = 0;
 
 	if (!f) return -1;
+	if (!out) { errno = EFAULT; return -1; }
 	if (f->type != __FD_DIR) { errno = ENOTDIR; return -1; }
 	if (size < sizeof(struct dirent)) { errno = EINVAL; return -1; }
 	if (!f->vfs_native && (f->vfs == __VFS_ROOT || f->vfs == __VFS_DEV)) {
@@ -90,7 +91,7 @@ int getdents(int fd, struct dirent *out withtok(writable_span(size)),
 
 	for (;;) {
 		if (used + sizeof(struct dirent) > size) break;
-		if (f->dbufpos >= f->dbuflen ||
+		if (f->dbufpos >= f->dbuflen || !f->dbuf ||
 		    !__plat_dir_decode_one(f->dbuf, f->dbuflen, &f->dbufpos, &r)) {
 			/* Capacity is checked before refilling so dbufpos never
 			 * moves past a record this call can't actually deliver. */
