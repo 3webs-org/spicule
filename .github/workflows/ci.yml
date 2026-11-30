@@ -405,6 +405,35 @@ jobs:
           python tools/run-tests.py --artifact-root test-exes
           --profile runtime=windows --profile target_arch=${{ matrix.arch }}
           --profile kernel32=${{ matrix.kernel32 }}
+      # The intermittent posix-signal / pthread-surface crashes exit with
+      # 0x80000001 (STATUS_GUARD_PAGE_VIOLATION) or 0xC0000005 and print
+      # nothing first. Rerun each under cdb until one crashes and record the
+      # exception, registers, stack and stack bounds, so the faulting code
+      # can be found from the uploaded binaries.
+      - name: Capture crash state
+        if: failure()
+        shell: pwsh
+        run: |
+          $arch = @{ i386 = 'x86'; x86_64 = 'x64'; aarch64 = 'arm64' }['${{ matrix.arch }}']
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\$arch\cdb.exe"
+          if (-not (Test-Path $cdb)) { Write-Host "no cdb at $cdb"; exit 0 }
+          foreach ($t in 'posix-signal.exe', 'pthread-surface.exe', 'fork-fds.exe') {
+            $exe = Get-ChildItem -Recurse -Filter $t test-exes | Select-Object -First 1
+            if (-not $exe) { continue }
+            for ($i = 1; $i -le 20; $i++) {
+              $out = & $cdb -g -G -lines -c ".lastevent; .exr -1; .ecxr; r; kv 40; !teb; lm; q" $exe.FullName 2>&1 | Out-String
+              if ($out -match 'Last event: .*(Access violation|Guard page|exception)') {
+                Write-Host "=== $t crashed on attempt $i"; Write-Host $out; break
+              }
+            }
+          }
+      - name: Keep test binaries for crash analysis
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: crash-exes-${{ matrix.name }}
+          path: test-exes
+          retention-days: 7
 
   # linkcheck and hygiene were local-gate-only for their whole life, so a
   # push could go red on `tools/gate.sh` and green here.  Both need the
