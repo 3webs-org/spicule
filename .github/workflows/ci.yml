@@ -12,6 +12,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      crash_hunt:
+        description: Run the intermittently crashing Windows tests this many times under cdb (0 = only after a failure)
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -411,24 +416,14 @@ jobs:
       # exception, registers, stack and stack bounds, so the faulting code
       # can be found from the uploaded binaries.
       - name: Capture crash state
-        if: failure()
+        if: failure() || inputs.crash_hunt > 0
         shell: pwsh
-        run: |
-          $arch = @{ i386 = 'x86'; x86_64 = 'x64'; aarch64 = 'arm64' }['${{ matrix.arch }}']
-          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\$arch\cdb.exe"
-          if (-not (Test-Path $cdb)) { Write-Host "no cdb at $cdb"; exit 0 }
-          foreach ($t in 'posix-signal.exe', 'pthread-surface.exe', 'fork-fds.exe') {
-            $exe = Get-ChildItem -Recurse -Filter $t test-exes | Select-Object -First 1
-            if (-not $exe) { continue }
-            for ($i = 1; $i -le 20; $i++) {
-              $out = & $cdb -g -G -lines -c ".lastevent; .exr -1; .ecxr; r; kv 40; !teb; lm; q" $exe.FullName 2>&1 | Out-String
-              if ($out -match 'Last event: .*(Access violation|Guard page|exception)') {
-                Write-Host "=== $t crashed on attempt $i"; Write-Host $out; break
-              }
-            }
-          }
+        run: >-
+          tools/windows-crash-hunt.ps1 -Root test-exes -Arch ${{ matrix.arch }}
+          -Attempts ${{ inputs.crash_hunt > 0 && inputs.crash_hunt || 20 }}
+          -Tests posix-signal.exe,pthread-surface.exe,fork-fds.exe,sh-main.exe
       - name: Keep test binaries for crash analysis
-        if: failure()
+        if: failure() || inputs.crash_hunt > 0
         uses: actions/upload-artifact@v7
         with:
           name: crash-exes-${{ matrix.name }}
