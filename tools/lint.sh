@@ -1385,30 +1385,39 @@ stage_ownership() {
 			pointer="'"$pardir"'/$id.pointer"
 			allocation="'"$pardir"'/$id.allocation"
 			combined="'"$pardir"'/$id.log"
-			# Keep the high-volume pointer proof search from consuming the
-			# exploration budget needed by ownership/lifecycle proofs.
-			# shellcheck disable=SC2086
-			"$clang" $target --analyze -Xclang -load -Xclang "$plugin" \
-				-Xclang -analyzer-checker=spicule.Ownership,spicule.OwnedConstruct,spicule.OwnershipContract,spicule.AggregateElementToken,spicule.CapabilityToken,spicule.OwnershipType,spicule.Resource \
-				-DSPICULE_OWNERSHIP_ANALYSIS \
-				-Xclang -analyzer-output=text "$@" "$f" -o /dev/null \
-				> "$owner" 2>&1
-			owner_rc=$?
-			# Ownership also supplies allocation provenance to ValidPointer.
-			# shellcheck disable=SC2086
-			"$clang" $target --analyze -Xclang -load -Xclang "$plugin" \
-				-Xclang -analyzer-checker=spicule.Ownership,spicule.ValidPointer,spicule.MemoryContract \
-				-Xclang -analyzer-output=text "$@" "$f" -o /dev/null \
-				> "$pointer" 2>&1
-			pointer_rc=$?
-			# Allocation lifetime has its own state space and path budget, but
-			# consumes the same declaration axioms from this combined plugin.
-			# shellcheck disable=SC2086
-			"$clang" $target --analyze -Xclang -load -Xclang "$plugin" \
-				-Xclang -analyzer-checker=spicule.AllocationLifetime \
-				-Xclang -analyzer-output=text "$@" "$f" -o /dev/null \
-				> "$allocation" 2>&1
-			allocation_rc=$?
+			owner_rc=0; pointer_rc=0; allocation_rc=0
+			: > "$owner"; : > "$pointer"; : > "$allocation"
+			# Default inlining skips a static function as a top-level
+			# frame once a caller inlined it, so whatever that caller
+			# did not reach of it goes unchecked. ipa=none checks every
+			# function on its own against the contracts of its callees; each
+			# mode reports some the other misses, so both run.
+			for mode in "" "-Xclang -analyzer-config -Xclang ipa=none"; do
+				# Keep the high-volume pointer proof search from consuming the
+				# exploration budget needed by ownership/lifecycle proofs.
+				# shellcheck disable=SC2086
+				"$clang" $target --analyze -Xclang -load -Xclang "$plugin" \
+					-Xclang -analyzer-checker=spicule.Ownership,spicule.OwnedConstruct,spicule.OwnershipContract,spicule.AggregateElementToken,spicule.CapabilityToken,spicule.OwnershipType,spicule.Resource \
+					-DSPICULE_OWNERSHIP_ANALYSIS \
+					-Xclang -analyzer-output=text $mode "$@" "$f" -o /dev/null \
+					>> "$owner" 2>&1
+				[ $? -eq 0 ] || owner_rc=1
+				# Ownership also supplies allocation provenance to ValidPointer.
+				# shellcheck disable=SC2086
+				"$clang" $target --analyze -Xclang -load -Xclang "$plugin" \
+					-Xclang -analyzer-checker=spicule.Ownership,spicule.ValidPointer,spicule.MemoryContract \
+					-Xclang -analyzer-output=text $mode "$@" "$f" -o /dev/null \
+					>> "$pointer" 2>&1
+				[ $? -eq 0 ] || pointer_rc=1
+				# Allocation lifetime has its own state space and path budget, but
+				# consumes the same declaration axioms from this combined plugin.
+				# shellcheck disable=SC2086
+				"$clang" $target --analyze -Xclang -load -Xclang "$plugin" \
+					-Xclang -analyzer-checker=spicule.AllocationLifetime \
+					-Xclang -analyzer-output=text $mode "$@" "$f" -o /dev/null \
+					>> "$allocation" 2>&1
+				[ $? -eq 0 ] || allocation_rc=1
+			done
 			cat "$owner" "$pointer" "$allocation" > "$combined"
 			[ "$owner_rc" -eq 0 ] && [ "$pointer_rc" -eq 0 ] && \
 				[ "$allocation_rc" -eq 0 ]
@@ -1425,11 +1434,13 @@ stage_ownership() {
 				"spicule.Ownership,spicule.OwnedConstruct,spicule.OwnershipContract,spicule.AggregateElementToken,spicule.CapabilityToken,spicule.OwnershipType,spicule.Resource -DSPICULE_OWNERSHIP_ANALYSIS" \
 				"spicule.Ownership,spicule.ValidPointer,spicule.MemoryContract" \
 				"spicule.AllocationLifetime"; do
-				clang-18 $target --analyze -Xclang -load -Xclang "$plugin" \
-					-Xclang -analyzer-opt-analyze-headers \
-					-Xclang -analyzer-checker=$checkers \
-					-Xclang -analyzer-output=text $flags "$header_tu" -o /dev/null \
-					>> "$out" 2>&1 || runrc=1
+				for mode in "" "-Xclang -analyzer-config -Xclang ipa=none"; do
+					clang-18 $target --analyze -Xclang -load -Xclang "$plugin" \
+						-Xclang -analyzer-opt-analyze-headers $mode \
+						-Xclang -analyzer-checker=$checkers \
+						-Xclang -analyzer-output=text $flags "$header_tu" -o /dev/null \
+						>> "$out" 2>&1 || runrc=1
+				done
 			done
 		done
 		if [ "$runrc" -ne 0 ] || [ "$nsrc" -eq 0 ] || [ "$nlog" -ne "$nsrc" ]; then

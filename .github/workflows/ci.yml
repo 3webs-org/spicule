@@ -519,7 +519,7 @@ jobs:
     # minutes since this file's own history, so leaving their budget at 25
     # keeps a stage that genuinely hangs failing fast instead of masking it
     # here.
-    timeout-minutes: ${{ matrix.stage == 'ownership' && 45 || 25 }}
+    timeout-minutes: ${{ matrix.stage == 'ownership' && 60 || 25 }}
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's own
     # README example asks every job using it to set (see
     # https://github.com/DeterminateSystems/magic-nix-cache-action#usage);
