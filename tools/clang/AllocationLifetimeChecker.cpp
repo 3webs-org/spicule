@@ -1852,8 +1852,23 @@ public:
         }
       }
 
-    for (const auto &Entry : State->get<AllocationLifecycle>()) {
-      SymbolRef Symbol = Entry.first;
+    /* Every leaked allocation, in symbol creation order: the map orders
+     * symbols by address, which varies from run to run, and reporting only
+     * the first made the output depend on it. */
+    llvm::SmallVector<SymbolRef, 8> Tracked;
+    for (const auto &Entry : State->get<AllocationLifecycle>())
+      Tracked.push_back(Entry.first);
+    auto Key = [](SymbolRef Symbol) {
+      if (const auto *Data = dyn_cast<SymbolData>(Symbol))
+        return std::make_pair(Data->getSymbolID(), std::string());
+      std::string Text;
+      llvm::raw_string_ostream Out(Text);
+      Symbol->dumpToStream(Out);
+      return std::make_pair(~0u, Out.str());
+    };
+    llvm::sort(Tracked,
+               [&](SymbolRef A, SymbolRef B) { return Key(A) < Key(B); });
+    for (SymbolRef Symbol : Tracked) {
       if (!belongsToFrame(State, Symbol, C.getStackFrame()) ||
           replacedOnThisPath(State, Symbol, C) ||
           !canBeNonNull(State, Symbol, C))
@@ -1896,7 +1911,6 @@ public:
                    ? "consume function exits without releasing its argument"
                    : "dynamic allocation is not freed before function exit",
                Site, State, C, Slot);
-      return;
     }
   }
 };
