@@ -81,6 +81,13 @@ static void stat_from_darwin(const struct dw_stat *in, struct stat *st)
 	st->st_ctim.tv_nsec = in->st_ctimespec.tv_nsec;
 }
 
+int __plat_fstat_pipe(unsigned long long ino, struct stat *st)
+{
+	(void)ino; (void)st;
+	errno = ENOSYS;
+	return -1;
+}
+
 int __plat_fstat(__plat_handle_t h, int type, struct stat *st)
 {
 	struct dw_stat ds;

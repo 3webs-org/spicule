@@ -155,6 +155,9 @@ int __plat_mknod(int dirfd, const char *path, mode_t mode, dev_t dev);
  * default mode policy and the synthetic st_dev/st_ino this assigns a
  * pipe/console/char/unknown handle. 0/-1(errno). */
 int __plat_fstat(__plat_handle_t h, int type, struct stat *st);
+/* fstat() of a pipe whose identity pipe2() recorded (struct __fd's
+ * pipe_ino), without touching the handle. NT only records one. */
+int __plat_fstat_pipe(unsigned long long ino, struct stat *st) __attribute__((nonnull(2)));
 /* fstatat(): resolves `path` (relative to `dirfd`) to a handle (with
  * stat.c's own reparse-tag/permission fallback cascade on the NT side)
  * and calls __plat_fstat(). 0/-1(errno). */
