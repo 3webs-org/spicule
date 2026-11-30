@@ -179,6 +179,11 @@ static inline void *__util_reallocarray(
  * cannot be represented/allocated, which is what ENOMEM already means
  * to every caller that (like every one of the callers in this tree)
  * already trusts errno unconditionally afterward. */
+capacity_on_success(out, used, additional)
+static inline int __util_array_capacity(size_t current, size_t used, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+	size_t additional, size_t initial, size_t element_size, size_t *out)
+	__attribute__((nonnull(6)));
+capacity_on_success(out, used, additional)
 static inline int __util_array_capacity(size_t current, size_t used, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 	size_t additional, size_t initial, size_t element_size, size_t *out)
 {

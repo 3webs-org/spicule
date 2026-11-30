@@ -441,3 +441,16 @@ void push_without_room_check(struct fixture_vector *vec, unsigned value)
 	vec->v[vec->n] = value;
 	vec->n++;
 } /* memory-contract-expect */
+
+/* A capacity helper whose body does not establish its declared
+ * postcondition. */
+#define fixture_capacity_on_success(out, used, additional) \
+	__attribute__((annotate("capacity_on_success:" #out ":" #used ":" #additional)))
+fixture_capacity_on_success(out, used, additional)
+int fixture_grow_short(size_t current, size_t used, size_t additional, size_t *out)
+{
+	(void)used;
+	(void)additional;
+	*out = current;
+	return 1; /* memory-contract-expect */
+}

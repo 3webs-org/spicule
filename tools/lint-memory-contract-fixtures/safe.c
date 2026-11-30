@@ -593,3 +593,22 @@ void push_with_room_check(struct fixture_vector *vec, unsigned value)
 	vec->v[vec->n] = value;
 	vec->n++;
 }
+
+/* capacity_on_success: the helper's body proves *out >= used + additional
+ * on success (no wrap), and a caller growing a vector relies on it. */
+#define fixture_capacity_on_success(out, used, additional) \
+	__attribute__((annotate("capacity_on_success:" #out ":" #used ":" #additional)))
+fixture_capacity_on_success(out, used, additional)
+int fixture_grow_to(size_t current, size_t used, size_t additional,
+                    size_t initial, size_t *out)
+{
+	size_t minimum, capacity;
+	if (additional > (size_t)-1 - used)
+		return 0;
+	minimum = used + additional;
+	capacity = current < initial ? initial : current;
+	if (capacity < minimum)
+		capacity = minimum;
+	*out = capacity;
+	return 1;
+}

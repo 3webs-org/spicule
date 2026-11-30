@@ -74,6 +74,9 @@ REGISTER_MAP_WITH_PROGRAMSTATE(GrantedDisjointProof, DisjointParameterKey,
 using SymbolRelation = std::pair<SymbolRef, SymbolRef>;
 REGISTER_SET_WITH_PROGRAMSTATE(ProvenLessEqual, SymbolRelation)
 REGISTER_SET_WITH_PROGRAMSTATE(ProvenLessThan, SymbolRelation)
+/* The last value a capacity_on_success function stored through its out
+ * parameter, keyed by that parameter's pointee region. */
+REGISTER_MAP_WITH_PROGRAMSTATE(CapacityOutStored, const MemRegion *, SVal)
 
 /* Persisted, path-sensitive tracking for struct fields carrying a
  * readable_elements/writable_elements-style withtok(family(length))
@@ -1196,7 +1199,8 @@ static bool zeroProvenZ3(SymbolRef Symbol, ProgramStateRef State,
 class MemoryContractChecker
     : public Checker<check::PreCall, check::PostCall, check::BeginFunction,
                      check::EndFunction, check::Bind,
-                     check::BranchCondition, check::LiveSymbols> {
+                     check::BranchCondition, check::LiveSymbols,
+                     check::PreStmt<ReturnStmt>> {
   mutable std::unique_ptr<BugType> SpanBT;
   mutable std::unique_ptr<BugType> OverlapBT;
   mutable std::unique_ptr<BugType> TokenBT;
@@ -2549,6 +2553,55 @@ public:
                 ProofState = ProofState->set<AssumedSpanExtent>(
                     Target->getBaseRegion(), *Extent);
             }
+      /* A fresh allocation of X * scale bytes, with the pair's own element
+       * scale, holds X elements: compare counts, where their guards were
+       * written. */
+      if (Fresh && !CapacityCovers && Scale != 1)
+        if (const MemRegion *Target = PointerValue.getAsRegion())
+          if (SymbolRef Base = allocationSymbol(Target->getBaseRegion()))
+            if (const DefinedOrUnknownSVal *Bytes =
+                    State->get<AllocatedSpanExtent>(Base)) {
+              std::optional<SVal> Elements;
+              if (const auto *Product = dyn_cast_or_null<SymIntExpr>(
+                      stripCasts(Bytes->getAsSymbol())))
+                if (Product->getOpcode() == BO_Mul &&
+                    Product->getRHS() == Scale)
+                  Elements = C.getSValBuilder().makeSymbolVal(Product->getLHS());
+              if (const llvm::APSInt *Known =
+                      C.getSValBuilder().getKnownValue(State, *Bytes))
+                if (Known->getZExtValue() % Scale == 0)
+                  Elements = C.getSValBuilder().makeIntVal(
+                      Known->getZExtValue() / Scale,
+                      C.getASTContext().getSizeType());
+              /* Elements * Scale is the byte count only if it does not wrap:
+               * otherwise the allocation is smaller than Elements suggests. */
+              if (Elements) {
+                llvm::APSInt Max = sizeMax(C.getASTContext());
+                SVal Limit = C.getSValBuilder().makeIntVal(llvm::APSInt(
+                    Max.udiv(llvm::APInt(Max.getBitWidth(), Scale)),
+                    /*isUnsigned=*/true));
+                SVal NoWrap = C.getSValBuilder().evalBinOp(
+                    State, BO_LE, *Elements, Limit,
+                    C.getSValBuilder().getConditionType());
+                auto Bounded = NoWrap.getAs<DefinedOrUnknownSVal>();
+                if (!Bounded || State->assume(*Bounded, false))
+                  Elements.reset();
+              }
+              if (Elements) {
+                  SVal Fits = C.getSValBuilder().evalBinOp(
+                      State, BO_LE, RawLength, *Elements,
+                      C.getSValBuilder().getConditionType());
+                  if (auto Condition = Fits.getAs<DefinedOrUnknownSVal>())
+                    if (!State->assume(*Condition, false))
+                      CapacityCovers = true;
+                  SymbolRef Need = stripCasts(RawLength.getAsSymbol());
+                  SymbolRef Have = stripCasts(Elements->getAsSymbol());
+                  if (Need && Have &&
+                      (Need == Have ||
+                       State->contains<ProvenLessEqual>({Need, Have})))
+                    CapacityCovers = true;
+                }
+              }
       if (!CapacityCovers &&
           !spanProven(PointerValue, LengthValue, ProofState, C,
                       /*UseAssumedSpans=*/!Fresh))
@@ -2595,6 +2648,24 @@ public:
 public:
   void checkBind(SVal Location, SVal Value, const Stmt *BindStmt,
                 CheckerContext &C) const {
+    {
+      const auto *Self =
+          dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
+      unsigned Out, Used, Additional;
+      const MemRegion *Into = Location.getAsRegion();
+      if (Self && Into && C.inTopFrame() &&
+          capacityContract(Self, Out, Used, Additional)) {
+        ProgramStateRef State = C.getState();
+        const MemRegion *Pointee =
+            State
+                ->getSVal(State->getLValue(Self->getParamDecl(Out),
+                                           C.getLocationContext()))
+                .getAsRegion();
+        if (Pointee && Into->getBaseRegion() == Pointee->getBaseRegion())
+          C.addTransition(
+              State->set<CapacityOutStored>(Pointee->getBaseRegion(), Value));
+      }
+    }
     const auto *Function =
         dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
     const MemRegion *Bound = Location.getAsRegion();
@@ -2996,9 +3067,100 @@ public:
       C.addTransition(ContractState);
   }
 
+  /* SIZE_MAX at the target's size_t width, and SIZE_MAX / Divisor. */
+  static llvm::APSInt sizeMax(ASTContext &AST) {
+    unsigned Width = AST.getTypeSize(AST.getSizeType());
+    return llvm::APSInt(llvm::APInt::getMaxValue(Width), /*isUnsigned=*/true);
+  }
+
+  /* capacity_on_success(out, used, additional): the parameter indices it
+   * names, or false when Function carries no such contract. */
+  static bool capacityContract(const FunctionDecl *Function, unsigned &Out,
+                               unsigned &Used, unsigned &Additional) {
+    if (!Function)
+      return false;
+    for (const AnnotateAttr *Attribute : Function->specific_attrs<AnnotateAttr>()) {
+      StringRef Text = Attribute->getAnnotation();
+      if (!Text.consume_front("capacity_on_success:"))
+        continue;
+      SmallVector<StringRef, 3> Names;
+      Text.split(Names, ':');
+      if (Names.size() != 3)
+        return false;
+      unsigned *Slots[3] = {&Out, &Used, &Additional};
+      for (unsigned K = 0; K < 3; ++K) {
+        bool Found = false;
+        for (unsigned I = 0; I < Function->getNumParams(); ++I)
+          if (Function->getParamDecl(I)->getName() == Names[K].trim()) {
+            *Slots[K] = I;
+            Found = true;
+          }
+        if (!Found)
+          return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /* The two conditions of the contract, kept separate: the constraint
+   * manager learns each bound only from a condition on its own, not from
+   * their conjunction. used <= used + additional (no wrap), and
+   * used + additional <= *out. */
+  static SmallVector<DefinedOrUnknownSVal, 2>
+  capacityConditions(SVal OutValue, SVal Used, SVal Additional,
+                     ProgramStateRef State, CheckerContext &C) {
+    SValBuilder &Builder = C.getSValBuilder();
+    QualType Size = C.getASTContext().getSizeType();
+    SVal Sum = Builder.evalBinOp(State, BO_Add, Used, Additional, Size);
+    SmallVector<DefinedOrUnknownSVal, 2> Out;
+    for (SVal Condition :
+         {Builder.evalBinOp(State, BO_LE, Used, Sum, Builder.getConditionType()),
+          Builder.evalBinOp(State, BO_LE, Sum, OutValue,
+                            Builder.getConditionType())})
+      if (auto Defined = Condition.getAs<DefinedOrUnknownSVal>())
+        Out.push_back(*Defined);
+    return Out;
+  }
+
   void checkPostCall(const CallEvent &Call, CheckerContext &C) const {
     ProgramStateRef State = C.getState();
     const auto *Function = dyn_cast_or_null<FunctionDecl>(Call.getDecl());
+    {
+      unsigned Out, Used, Additional;
+      if (capacityContract(Function, Out, Used, Additional) &&
+          Out < Call.getNumArgs() && Used < Call.getNumArgs() &&
+          Additional < Call.getNumArgs())
+        if (auto Returned = Call.getReturnValue().getAs<DefinedOrUnknownSVal>())
+          if (auto Target = Call.getArgSVal(Out).getAs<Loc>()) {
+            auto [Succeeded, Failed] = State->assume(*Returned);
+            if (Succeeded) {
+              SVal OutValue = Succeeded->getSVal(
+                  *Target,
+                  Function->getParamDecl(Out)->getType()->getPointeeType());
+              for (const DefinedOrUnknownSVal &Holds : capacityConditions(
+                       OutValue, Call.getArgSVal(Used),
+                       Call.getArgSVal(Additional), Succeeded, C))
+                if (Succeeded)
+                  Succeeded = Succeeded->assume(Holds, true);
+              /* Also as a relation this checker keeps itself, which outlives
+               * the solver's cleanup of symbols it considers dead. */
+              SVal Sum = C.getSValBuilder().evalBinOp(
+                  State, BO_Add, Call.getArgSVal(Used),
+                  Call.getArgSVal(Additional), C.getASTContext().getSizeType());
+              if (Succeeded)
+                if (SymbolRef SumSymbol = stripCasts(Sum.getAsSymbol()))
+                  if (SymbolRef OutSymbol = stripCasts(OutValue.getAsSymbol()))
+                    Succeeded =
+                        Succeeded->add<ProvenLessEqual>({SumSymbol, OutSymbol});
+            }
+            if (Failed)
+              C.addTransition(Failed);
+            if (!Succeeded)
+              return;
+            State = Succeeded;
+          }
+    }
     if (declaredFreshAllocation(Function))
       if (const MemRegion *Region = Call.getReturnValue().getAsRegion())
         State = State->add<AllocatedBaseRegion>(Region->getBaseRegion());
@@ -3152,6 +3314,65 @@ public:
                   State->get<AllocatedSpanExtent>(Symbol))
             markSValLive(*Extent);
     }
+  }
+
+  /* Callee side of capacity_on_success, at each return of the function
+   * analyzed as the top frame -- before the end-of-function cleanup purges
+   * the store through the dead out parameter. */
+  void checkPreStmt(const ReturnStmt *Return, CheckerContext &C) const {
+    const auto *Function =
+        dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
+    unsigned Out, Used, Additional;
+    if (!Function || !C.inTopFrame() || !Return->getRetValue() ||
+        !capacityContract(Function, Out, Used, Additional))
+      return;
+    ProgramStateRef State = C.getState();
+    const LocationContext *LC = C.getLocationContext();
+    auto Param = [&](unsigned I) {
+      return State->getSVal(State->getLValue(Function->getParamDecl(I), LC));
+    };
+    auto Returned =
+        C.getSVal(Return->getRetValue()).getAs<DefinedOrUnknownSVal>();
+    auto Target = Param(Out).getAs<Loc>();
+    if (!Returned || !Target)
+      return;
+    ProgramStateRef Succeeded = State->assume(*Returned, true);
+    if (!Succeeded)
+      return;
+    QualType Size = C.getASTContext().getSizeType();
+    const MemRegion *Pointee = Target->getAsRegion();
+    const SVal *Stored =
+        Pointee ? Succeeded->get<CapacityOutStored>(Pointee->getBaseRegion())
+                : nullptr;
+    if (!Stored) {
+      reportToken("declared capacity postcondition is not proven by function "
+                  "body",
+                  Return, Succeeded, C);
+      return;
+    }
+    SVal OutValue = *Stored;
+    SVal UsedValue = Param(Used);
+    SVal Sum = C.getSValBuilder().evalBinOp(Succeeded, BO_Add, UsedValue,
+                                            Param(Additional), Size);
+    auto Covered = [&](SVal Low, SVal High) {
+      SVal Fits = C.getSValBuilder().evalBinOp(
+          Succeeded, BO_LE, Low, High, C.getSValBuilder().getConditionType());
+      if (auto Condition = Fits.getAs<DefinedOrUnknownSVal>())
+        if (!Succeeded->assume(*Condition, false))
+          return true;
+#ifdef SPICULE_MEMORY_CONTRACT_Z3
+      SymbolRef LowSymbol = stripCasts(Low.getAsSymbol());
+      SymbolRef HighSymbol = stripCasts(High.getAsSymbol());
+      if (LowSymbol && HighSymbol &&
+          spanCoveredZ3(HighSymbol, LowSymbol, Succeeded, C.getASTContext()))
+        return true;
+#endif
+      return false;
+    };
+    if (!Covered(UsedValue, Sum) || !Covered(Sum, OutValue))
+      reportToken("declared capacity postcondition is not proven by function "
+                  "body",
+                  Return, Succeeded, C);
   }
 
   void checkEndFunction(const ReturnStmt *Return, CheckerContext &C) const {

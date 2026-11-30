@@ -179,6 +179,12 @@
  * just treats the incoming fields as unconstrained, as it always did. */
 #define fields_established \
 	__ownership_attr("fields_established")
+/* A function-level postcondition for capacity helpers: when the function
+ * returns nonzero, *out >= used + additional, and that sum does not wrap.
+ * Callers rely on it after the call; the function's own body is checked to
+ * establish it on every nonzero return. */
+#define capacity_on_success(out, used, additional) \
+	__ownership_attr("capacity_on_success:" #out ":" #used ":" #additional)
 /* A bare, function-level marker: this function's return value is a real
  * result, not an advisory one, and must not be silently discarded.
  * tools/clang/FallibleResultChecker.cpp's spicule.FallibleResult reads this
