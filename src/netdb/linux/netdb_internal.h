@@ -36,7 +36,7 @@
  * addrinfo.c's own use of that). */
 int __hosts_lookup(const char *name, struct in_addr *addrs, int maxaddrs,
                     char *canon, size_t canonsz)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 
 /* __hosts_lookup_reverse(): the reverse half of __hosts_lookup() above,
  * added this pass for getnameinfo() (src/netdb/linux/getnameinfo.c) --

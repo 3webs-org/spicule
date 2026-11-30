@@ -36,17 +36,21 @@ struct pctx {
 };
 
 static void emit_char(struct pctx *c, int ch)
+    __attribute__((nonnull(1)));
+static void emit_char(struct pctx *c, int ch)
 {
 	if (!c->failed && fputc(ch, c->f) == EOF) c->failed = 1;
 }
 
 static void emit_string(struct pctx *c, const char *s)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 static void emit_string(struct pctx *c, const char *s)
 {
 	if (!c->failed && fputs(s, c->f) < 0) c->failed = 1;
 }
 
+static void emit_fd(struct pctx *c, int fd)
+    __attribute__((nonnull(1)));
 static void emit_fd(struct pctx *c, int fd)
 {
 	if (!c->failed && fprintf(c->f, "%d", fd) < 0) c->failed = 1;

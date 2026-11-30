@@ -103,6 +103,8 @@ int __wait_encode_status(int exitcode)
 static unsigned long long children_ktime100ns, children_utime100ns;
 
 static void ticks_to_timeval(unsigned long long t100ns, struct timeval *tv)
+    __attribute__((nonnull(2)));
+static void ticks_to_timeval(unsigned long long t100ns, struct timeval *tv)
 {
 	tv->tv_sec = (time_t)(t100ns / 10000000ULL);
 	tv->tv_usec = (suseconds_t)((t100ns % 10000000ULL) / 10);
@@ -142,6 +144,8 @@ void __rusage_children_reset(void)
  * before exiting -- a figure this process has no other way to learn,
  * since it lives only in the child's own now-closing address space and
  * NT offers no ReadProcessMemory-shaped primitive this library uses. */
+static void fill_child_rusage(__plat_handle_t h, __plat_handle_t job, struct rusage *ru)
+    __attribute__((nonnull(3)));
 static void fill_child_rusage(__plat_handle_t h, __plat_handle_t job, struct rusage *ru)
 {
 	unsigned long long ktime = 0, utime = 0;

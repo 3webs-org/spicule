@@ -680,6 +680,8 @@ static int bi_umask(struct sh_builtin_ctx *ctx)
  * (execute.c), so what's listed is the environment, not a separate set
  * of unexported shell variables, and there's no collation-order sort. */
 static int write_quoted(const char *v)
+    __attribute__((nonnull(1)));
+static int write_quoted(const char *v)
 {
 	if (fputc('\'', stdout) == EOF) return -1;
 	for (; *v; v++) {

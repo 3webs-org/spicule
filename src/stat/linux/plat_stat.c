@@ -388,6 +388,8 @@ int __plat_mknod(int dirfd, const char *path, mode_t mode, dev_t dev) // NOLINT(
  * needs no translation and st_dev/st_rdev use pack_dev()'s own
  * documented (not glibc-bit-compatible) packing. */
 static void statx_to_stat(const struct __lx_statx *stx, struct stat *st)
+    __attribute__((nonnull(1, 2)));
+static void statx_to_stat(const struct __lx_statx *stx, struct stat *st)
 {
 	memset(st, 0, sizeof *st);
 	st->st_dev = pack_dev(stx->stx_dev_major, stx->stx_dev_minor);
@@ -455,6 +457,8 @@ int __plat_fstatat(int dirfd, const char *path, int flags, struct stat *st)
 /* Shared by __plat_statvfs()/__plat_statvfs_path(): fills *buf from an
  * already-populated struct statfs -- see this file's own banner for the
  * field-by-field derivation. */
+static void statfs_to_statvfs(const struct __lx_statfs *sf, struct statvfs *buf)
+    __attribute__((nonnull(1, 2)));
 static void statfs_to_statvfs(const struct __lx_statfs *sf, struct statvfs *buf)
 {
 	memset(buf, 0, sizeof *buf);

@@ -27,6 +27,8 @@
  * address never contains ':', and nothing else legitimately appears
  * in /etc/hosts's address column. */
 static int looks_like_v6(const char *tok)
+    __attribute__((nonnull(1)));
+static int looks_like_v6(const char *tok)
 {
 	return strchr(tok, ':') != NULL;
 }

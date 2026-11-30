@@ -136,6 +136,8 @@ static unsigned __PLAT_APC_CALL notice_thread(void *argument)
 /* SIGEV_NONE never notifies; SIGEV_SIGNAL naming signal 0 is also silence,
  * mirroring kill()/raise()'s "signal 0 is a null signal" rule. */
 static int event_wants_notify(const struct sigevent *event)
+    __attribute__((nonnull(1)));
+static int event_wants_notify(const struct sigevent *event)
 {
 	return event->sigev_notify != SIGEV_NONE &&
 	       (event->sigev_notify != SIGEV_SIGNAL || event->sigev_signo != 0);
@@ -382,6 +384,8 @@ static int start_worker(void)
 	return 0;
 }
 
+static int valid_event(const struct sigevent *event)
+    __attribute__((nonnull(1)));
 static int valid_event(const struct sigevent *event)
 {
 	if (event->sigev_notify == SIGEV_NONE) return 1;

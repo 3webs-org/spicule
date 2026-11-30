@@ -168,7 +168,7 @@ __wraps static unsigned long long path_hash(const char *s)
 }
 
 static int create_sem(const char *name, long initial, long maximum, __plat_handle_t *out)
-    __attribute__((nonnull(4)));
+    __attribute__((nonnull(1, 4)));
 static int create_sem(const char *name, long initial, long maximum, __plat_handle_t *out)
 {
 	return __plat_named_semaphore_open_or_create(name, initial, maximum, out);
@@ -215,6 +215,8 @@ static int raw_write(__plat_handle_t h, const void *buf, size_t len, off_t off)
 }
 
 static off_t slot_offset(const struct mq_desc *d, unsigned slot)
+    __attribute__((nonnull(1)));
+static off_t slot_offset(const struct mq_desc *d, unsigned slot)
 {
 	/* Queue creation/read validation bounds slot to 255 and msgsize to 65536. */
 	return (off_t)sizeof(struct mq_header) +
@@ -231,6 +233,8 @@ static struct mq_desc *get_desc(mqd_t mqdes)
 	return d;
 }
 
+static int read_header(struct mq_desc *d, struct mq_header *h)
+    __attribute__((nonnull(1, 2)));
 static int read_header(struct mq_desc *d, struct mq_header *h)
 {
 	if (raw_read(d->file, h, sizeof *h, 0) < 0) return -1;

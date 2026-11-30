@@ -113,6 +113,8 @@ struct instream {
 };
 
 static void instream_init(struct instream *is, char **files, int nfiles)
+    __attribute__((nonnull(1)));
+static void instream_init(struct instream *is, char **files, int nfiles)
 {
 	is->files = files;
 	is->nfiles = nfiles;
@@ -122,6 +124,8 @@ static void instream_init(struct instream *is, char **files, int nfiles)
 }
 
 /* Returns bytes read (0 == exhausted every file/stdin). */
+static size_t instream_read(struct instream *is, unsigned char *buf, size_t want)
+    __attribute__((nonnull(1)));
 static size_t instream_read(struct instream *is, unsigned char *buf, size_t want)
 {
 	for (;;) {
@@ -169,6 +173,8 @@ struct od_opts {
 	int verbose;
 };
 
+static unsigned long long load_unit(const unsigned char *p, int size)
+    __attribute__((nonnull(1)));
 static unsigned long long load_unit(const unsigned char *p, int size)
 {
 	unsigned long long v = 0;
@@ -238,6 +244,8 @@ static const char *char_field(unsigned char b, char tmp[8])
 }
 
 static void print_offset(const struct od_opts *o, unsigned long long off)
+    __attribute__((nonnull(1)));
+static void print_offset(const struct od_opts *o, unsigned long long off)
 {
 	switch (o->abase) {
 	case 'd': printf("%07llu", off); break;
@@ -247,6 +255,8 @@ static void print_offset(const struct od_opts *o, unsigned long long off)
 	}
 }
 
+static void print_row(const struct od_opts *o, const unsigned char *buf, size_t n)
+    __attribute__((nonnull(1, 2)));
 static void print_row(const struct od_opts *o, const unsigned char *buf, size_t n)
 {
 	size_t i;
@@ -299,6 +309,8 @@ static void print_row(const struct od_opts *o, const unsigned char *buf, size_t 
 /* Only a full ROWBYTES row can ever be elided (a short final row is
  * trivially "not identical" -- different length -- to any full-length
  * predecessor, so no special-case is needed for it). */
+static int od_run(struct instream *is, const struct od_opts *o)
+    __attribute__((nonnull(1, 2)));
 static int od_run(struct instream *is, const struct od_opts *o)
 {
 	/* prev[] is zero-initialized defensively, not because it is ever

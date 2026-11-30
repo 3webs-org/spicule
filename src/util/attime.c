@@ -23,7 +23,7 @@ static int word_is(const char *w, const char *lit)
 /* "minute"/"minutes"/"hour"/"hours"/.../"years" -- both singular and
  * plural spellings, per the period production quoted in attime.h. */
 static int parse_period(const char *w, enum period *out)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 static int parse_period(const char *w, enum period *out)
 {
 	static const struct { const char *s; const char *p; enum period v; } tab[] = {
@@ -95,6 +95,8 @@ static long period_seconds(enum period p)
  * unchanged) if *ip does not start with one -- increment is always
  * optional in every grammar branch that allows it. */
 static time_t maybe_increment(char *const *words, int n, int *ip, time_t base)
+    __attribute__((nonnull(1, 3)));
+static time_t maybe_increment(char *const *words, int n, int *ip, time_t base)
 {
 	int i = *ip;
 	enum period p;
@@ -163,6 +165,8 @@ static int match_ampm(const char *s)
  * has no seconds field). Returns 0 and advances *ip past what it
  * consumed, or -1 (leaving *ip unmoved) if words[*ip] is not a valid
  * `time` at all. */
+static int parse_clocktime(char *const *words, int n, int *ip, struct tm *out)
+    __attribute__((nonnull(1, 3, 4)));
 static int parse_clocktime(char *const *words, int n, int *ip, struct tm *out)
 {
 	int i = *ip;
@@ -242,7 +246,7 @@ static const char *const dow_abbrev[7] = {
 };
 
 static int match_abbrev3(const char *w, const char *const *tab, int count)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 static int match_abbrev3(const char *w, const char *const *tab, int count)
 {
 	int i;
@@ -257,6 +261,8 @@ enum date_kind { DATE_NONE, DATE_TODAY, DATE_TOMORROW, DATE_WEEKDAY, DATE_MONTHD
 /* `date` production, plus the ISO-date extension attime.h documents.
  * Leaves *tmv's date fields untouched (DATE_NONE) if words[*ip] is
  * not a recognized date at all -- date is always optional. */
+static enum date_kind parse_date(char *const *words, int n, int *ip, struct tm *tmv)
+    __attribute__((nonnull(1, 3, 4)));
 static enum date_kind parse_date(char *const *words, int n, int *ip, struct tm *tmv)
 {
 	int i = *ip;

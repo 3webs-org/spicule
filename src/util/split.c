@@ -74,6 +74,8 @@ static FILE *open_piece(const char *prefix, int suflen, long index, char *namebu
 
 /* -b n[k|m] */
 static int parse_bytecount(const char *s, long *out)
+    __attribute__((nonnull(1, 2)));
+static int parse_bytecount(const char *s, long *out)
 {
 	size_t n = strlen(s);
 	long mult = 1;

@@ -152,6 +152,8 @@ static int read_whole_file(const char *path, struct sfile *out out_only)
  * this file was written (sccsfile(5): "the sum of all characters,
  * except those contained in the first line"). */
 static int verify_checksum(const struct sfile *s, const char **rest_out, size_t *restlen_out)
+    __attribute__((nonnull(1, 2, 3)));
+static int verify_checksum(const struct sfile *s, const char **rest_out, size_t *restlen_out)
 {
 	const char *nl;
 	unsigned long expect;
@@ -222,6 +224,8 @@ struct line_ref {
  * pointers *into* `rest` (not copies) plus each line's length; the
  * caller must not use them past `rest`'s own lifetime. */
 static int find_body(const char *rest, size_t restlen, struct line_ref **out, size_t *nout)
+    __attribute__((nonnull(3, 4)));
+static int find_body(const char *rest, size_t restlen, struct line_ref **out, size_t *nout)
 {
 	const char *p = rest, *end = rest + restlen;
 	int in_body = 0;
@@ -263,6 +267,8 @@ done:
 	return 0;
 }
 
+static int write_body(FILE *out, struct line_ref *lines, size_t n)
+    __attribute__((nonnull(1, 2)));
 static int write_body(FILE *out, struct line_ref *lines, size_t n)
 {
 	size_t i;

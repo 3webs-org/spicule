@@ -287,6 +287,8 @@ static void run_one(char *const argv2[], const struct xopts *o, int *xstatus)
 }
 
 static size_t argv_bytes(char *const *v, size_t n)
+    __attribute__((nonnull(1)));
+static size_t argv_bytes(char *const *v, size_t n)
 {
 	size_t total = 0, i;
 	for (i = 0; i < n; i++) total += strlen(v[i]) + 1;

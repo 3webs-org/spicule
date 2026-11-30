@@ -336,7 +336,7 @@ static int preflight(const struct sh_list *list)
  * buffer before each read so fread() is never called with zero room, and
  * stops on the first short read. */
 static int slurp(FILE *f, char **out)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 static int slurp(FILE *f, char **out)
 {
 	size_t cap = 4096, len = 0;

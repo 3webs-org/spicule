@@ -78,6 +78,8 @@ static int record_lock_range(struct __fd *f, const struct flock *l,
 }
 
 static int record_lock(int fd, struct __fd *f, int cmd, struct flock *l)
+    __attribute__((nonnull(2)));
+static int record_lock(int fd, struct __fd *f, int cmd, struct flock *l)
 {
 	struct record_lock_state *held = &record_locks[fd];
 	long long off = 0, len = 0;

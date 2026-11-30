@@ -42,6 +42,8 @@
 #endif
 
 static int fionread_pipe(struct __fd *f, int *out)
+    __attribute__((nonnull(1, 2)));
+static int fionread_pipe(struct __fd *f, int *out)
 {
 	return __plat_fionread_pipe(f->h, out);
 }
@@ -94,6 +96,8 @@ static int winsize_kernel32(HANDLE h, struct winsize *ws)
 }
 #endif
 
+static int fionread_file(struct __fd *f, int *out)
+    __attribute__((nonnull(1, 2)));
 static int fionread_file(struct __fd *f, int *out)
 {
 	long long eof, pos;

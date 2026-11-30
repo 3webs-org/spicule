@@ -100,13 +100,16 @@ int __errno_from_doserror(unsigned);
  * NUL-terminated UTF-16 one; NULL with errno on failure.  *wlen, if not
  * NULL, receives the length in WCHARs excluding the terminator. */
 withtok(internal_heap_allocated)
-WCHAR *__utf8_to_utf16(const char *, size_t *wlen);
+WCHAR *__utf8_to_utf16(const char *, size_t *wlen)
+    __attribute__((nonnull(1)));
 /* Convert n WCHARs into a freshly malloc'd NUL-terminated UTF-8 string. */
 withtok(internal_heap_allocated)
-char *__utf16_to_utf8(const WCHAR *, size_t n);
+char *__utf16_to_utf8(const WCHAR *, size_t n)
+    __attribute__((nonnull(1)));
 /* Convert into a caller-supplied buffer; returns bytes written excluding
  * the terminator, or -1 with errno (ERANGE if the buffer is too small). */
-int __utf16_to_utf8_buf(const WCHAR *, size_t n, char *, size_t);
+int __utf16_to_utf8_buf(const WCHAR *, size_t n, char *, size_t)
+    __attribute__((nonnull(1, 3)));
 /* Required, the same as libc's own strlen -- no caller in this tree
  * passes it a possibly-null buffer, and its body dereferences s
  * unconditionally with no NUL/NULL special case. */

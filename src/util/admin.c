@@ -76,6 +76,8 @@ struct line_array {
 };
 
 static int line_array_push(struct line_array *a, char *s)
+    __attribute__((nonnull(1)));
+static int line_array_push(struct line_array *a, char *s)
 {
 	if (a->n >= a->cap) {
 		size_t newcap;
@@ -91,6 +93,8 @@ static int line_array_push(struct line_array *a, char *s)
 }
 
 static void line_array_free(struct line_array *a)
+    __attribute__((nonnull(1)));
+static void line_array_free(struct line_array *a)
 {
 	size_t i;
 	for (i = 0; i < a->n; i++) free(a->v[i]);
@@ -100,6 +104,8 @@ static void line_array_free(struct line_array *a)
 /* Reads every line of `f` into `out` (freshly malloc'd copies, no
  * trailing '\n'). A final line with no trailing newline is still kept
  * -- getline() itself returns it, newline or not. */
+static int read_lines(FILE *f, struct line_array *out)
+    __attribute__((nonnull(1, 2)));
 static int read_lines(FILE *f, struct line_array *out)
 {
 	char *buf = 0;
@@ -137,6 +143,8 @@ static int has_sfile_name(const char *path)
 }
 
 static void write_comment(FILE *rest, const char *comment)
+    __attribute__((nonnull(1)));
+static void write_comment(FILE *rest, const char *comment)
 {
 	const char *p = comment;
 	for (;;) {
@@ -151,6 +159,9 @@ static void write_comment(FILE *rest, const char *comment)
 /* Builds and writes one s.file: the checksum line, then everything
  * captured via open_memstream() below (delta table, empty user list,
  * descriptive text, and the input as one ^AI 1/^AE 1 body block). */
+static int create_one(const char *path, const struct line_array *body,
+	const struct line_array *text, const char *comment)
+    __attribute__((nonnull(2, 3)));
 static int create_one(const char *path, const struct line_array *body,
 	const struct line_array *text, const char *comment)
 {

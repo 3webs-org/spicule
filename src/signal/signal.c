@@ -111,6 +111,8 @@ static __thread void *fault_addr;
 static __thread int fault_si_code;   /* computed by exception_handler(), see there */
 
 static void make_siginfo(siginfo_t *si, int sig)
+    __attribute__((nonnull(1)));
+static void make_siginfo(siginfo_t *si, int sig)
 {
 	memset(si, 0, sizeof *si);
 	si->si_signo = sig;
@@ -126,6 +128,9 @@ static void make_siginfo(siginfo_t *si, int sig)
 
 static int queue_pending_to(struct pending_state *state, int sig,
 			    const siginfo_t *si)
+    __attribute__((nonnull(1, 3)));
+static int queue_pending_to(struct pending_state *state, int sig,
+			    const siginfo_t *si)
 {
 	int realtime = sig >= SIGRTMIN && sig <= SIGRTMAX;
 	if (!realtime && sigismember(&state->set, sig)) return 0;
@@ -137,11 +142,16 @@ static int queue_pending_to(struct pending_state *state, int sig,
 }
 
 static int queue_pending(int sig, const siginfo_t *si)
+    __attribute__((nonnull(2)));
+static int queue_pending(int sig, const siginfo_t *si)
 {
 	return queue_pending_to(thread_directed ? &thread_pending : &process_pending,
 	                        sig, si);
 }
 
+static int take_pending_signal_from(struct pending_state *state, int sig,
+				    siginfo_t *si)
+    __attribute__((nonnull(1)));
 static int take_pending_signal_from(struct pending_state *state, int sig,
 				    siginfo_t *si)
 {
@@ -180,6 +190,8 @@ static int take_pending_signal(int sig, siginfo_t *si)
 	return take_pending_signal_from(&process_pending, sig, si);
 }
 
+static int take_pending_from_set(const sigset_t *set, siginfo_t *si)
+    __attribute__((nonnull(1)));
 static int take_pending_from_set(const sigset_t *set, siginfo_t *si)
 {
 	int sig;
@@ -453,6 +465,8 @@ static void sig_deliver(void *p)
  * delivery would reset the stack pointer to the top and overwrite its
  * own caller's frames (sigaltstack.html: alt stack is in use "until the
  * handler returns"). */
+static void sig_dispatch(struct sig_delivery *d, int flags)
+    __attribute__((nonnull(1)));
 static void sig_dispatch(struct sig_delivery *d, int flags)
 {
 #if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
@@ -1049,6 +1063,8 @@ int sigqueue(pid_t pid, int sig, union sigval value)
  * hit the kernel's own default action on a real cross-process delivery
  * instead of being queued here. Reproduced by test/posix-signal-crossproc.c:
  * a remote SIGUSR1 killed a waiting child outright before this existed. */
+static void install_real_for_set(const sigset_t *set)
+    __attribute__((nonnull(1)));
 static void install_real_for_set(const sigset_t *set)
 {
 	int sig;

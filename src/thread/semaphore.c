@@ -404,6 +404,8 @@ int sem_unlink(const char *name)
 }
 
 static int wait_handle(sem_t *sem, long long ticks)
+    __attribute__((nonnull(1)));
+static int wait_handle(sem_t *sem, long long ticks)
 {
 	int r;
 	if (!valid(sem)) { errno = EINVAL; return -1; }

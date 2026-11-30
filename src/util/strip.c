@@ -168,6 +168,9 @@ static uint64_t align_up(uint64_t v, uint64_t align)
  * diagnostic, not for correctness. */
 static int strip_elf(const unsigned char *buf, size_t size,
                       unsigned char **out, size_t *outsize, int *changed)
+    __attribute__((nonnull(1, 3, 4, 5)));
+static int strip_elf(const unsigned char *buf, size_t size,
+                      unsigned char **out, size_t *outsize, int *changed)
 {
 	Elf64_Ehdr eh;
 	Elf64_Phdr *phdrs = NULL;
@@ -432,17 +435,26 @@ static int strip_elf(const unsigned char *buf, size_t size,
 
 /* ==== PE (bonus scope; see this file's own header banner) ================ */
 
+static uint16_t le16(const unsigned char *p)
+    __attribute__((nonnull(1)));
 static uint16_t le16(const unsigned char *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static uint32_t le32(const unsigned char *p)
+    __attribute__((nonnull(1)));
 static uint32_t le32(const unsigned char *p)
 {
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
+static void put_le32(unsigned char *p, uint32_t v)
+    __attribute__((nonnull(1)));
 static void put_le32(unsigned char *p, uint32_t v)
 {
 	p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8);
 	p[2] = (unsigned char)(v >> 16); p[3] = (unsigned char)(v >> 24);
 }
 
+static int strip_pe(const unsigned char *buf, size_t size,
+                     unsigned char **out, size_t *outsize, int *changed)
+    __attribute__((nonnull(1, 3, 4, 5)));
 static int strip_pe(const unsigned char *buf, size_t size,
                      unsigned char **out, size_t *outsize, int *changed)
 {
@@ -536,6 +548,10 @@ static int strip_pe(const unsigned char *buf, size_t size,
 
 /* ==== driver =============================================================== */
 
+static int read_whole_file(const char *path,
+                           unsigned char **out withtok(heap_allocated),
+                           size_t *outsize)
+    __attribute__((nonnull(2, 3)));
 static int read_whole_file(const char *path,
                            unsigned char **out withtok(heap_allocated),
                            size_t *outsize)

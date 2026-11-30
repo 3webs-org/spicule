@@ -175,7 +175,8 @@ static int join(char *out withtok(writable_span(outcap)), size_t outcap,
                 const char *prefix withtok(readable_span(preflen)),
                 size_t preflen,
                 const char *name withtok(readable_span(namelen)),
-                size_t namelen, int want_slash, size_t *outlen);
+                size_t namelen, int want_slash, size_t *outlen)
+    __attribute__((nonnull(8)));
 static int join(char *out withtok(writable_span(outcap)), size_t outcap,
                 const char *prefix withtok(readable_span(preflen)),
                 size_t preflen,

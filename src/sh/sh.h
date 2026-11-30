@@ -401,7 +401,8 @@ struct sh_params {
 };
 
 const char *__sh_param_zero(void) __attribute__((returns_nonnull));
-int __sh_param_set_zero(const char *s);
+int __sh_param_set_zero(const char *s)
+    __attribute__((nonnull(1)));
 int __sh_param_count(void);
 const char *__sh_param_get(int n);            /* 1-based; NULL if unset */
 /* argv is deliberately left unmarked: param.c's own `for (i = 0; i < n;

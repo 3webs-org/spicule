@@ -70,6 +70,8 @@ struct wc_counts {
 };
 
 static int add_count(long long *count, long long amount)
+    __attribute__((nonnull(1)));
+static int add_count(long long *count, long long amount)
 {
 	if (*count < 0 || amount < 0 ||
 	    (unsigned long long)*count >

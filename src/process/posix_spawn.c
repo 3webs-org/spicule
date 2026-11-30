@@ -188,6 +188,8 @@ static int take_slot(struct saved_slot *sv, int *nsv, int cap, int fd) // NOLINT
  * first.  Called on the success path and on every failure path, so the
  * parent's table is identical afterwards either way. */
 static void restore_slots(struct saved_slot *sv, int nsv)
+    __attribute__((nonnull(1)));
+static void restore_slots(struct saved_slot *sv, int nsv)
 {
 	int i;
 	for (i = nsv - 1; i >= 0; i--) {

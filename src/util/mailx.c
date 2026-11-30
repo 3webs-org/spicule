@@ -160,6 +160,8 @@ static int write_all(int fd, const char *buf withtok(readable_span(len)),
  * purely as a byte span). Returns 0/-1; on success *outbuf and *outlen
  * are always valid (an empty stream yields a 0-length, non-NULL buffer). */
 static int slurp_fd(int fd, char **outbuf withtok(heap_allocated), size_t *outlen)
+    __attribute__((nonnull(2, 3)));
+static int slurp_fd(int fd, char **outbuf withtok(heap_allocated), size_t *outlen)
 {
 	size_t cap = 65536, len = 0;
 	char *buf = malloc(cap);
@@ -222,7 +224,7 @@ static struct passwd *current_user(void)
  * before an optional "@host" (there is no host to resolve against, so
  * the host part, if any, is simply not examined) against pw->pw_name. */
 static int addr_is_current_user(const struct passwd *pw, const char *addr)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 static int addr_is_current_user(const struct passwd *pw, const char *addr)
 {
 	const char *at = strchr(addr, '@');
@@ -292,6 +294,9 @@ static int secondary_mailbox_path(const struct passwd *pw, char *out, size_t out
  * whenever it is appended, is unambiguously "preceded by an empty
  * line" once ensure_blank_terminated() adds the separating blank line
  * -- see that function). Returns 0/-1 (malloc failure only). */
+static int append_escaped_body(char **out withtok(heap_allocated), size_t *outlen, size_t *outcap,
+	const char *restrict body, size_t bodylen)
+    __attribute__((nonnull(2, 4)));
 static int append_escaped_body(char **out withtok(heap_allocated), size_t *outlen, size_t *outcap,
 	const char *restrict body, size_t bodylen)
 {
@@ -375,6 +380,9 @@ static int ensure_blank_terminated(int fd, const char *label)
  * once are fully serialized rather than merely usually-fine. */
 static int deliver_message(const char *path, const char *login, const char *to_hdr,
 	const char *subject, const char *body, size_t bodylen)
+    __attribute__((nonnull(5)));
+static int deliver_message(const char *path, const char *login, const char *to_hdr,
+	const char *subject, const char *body, size_t bodylen)
 {
 	int fd, rc = -1;
 	time_t now = time(0);
@@ -449,7 +457,7 @@ static int deliver_message(const char *path, const char *login, const char *to_h
 }
 
 static int do_send(const struct passwd *me, const char *subject, char **rcpts, int nrcpt)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 3)));
 static int do_send(const struct passwd *me, const char *subject, char **rcpts, int nrcpt)
 {
 	char to_hdr[1024];
@@ -574,7 +582,7 @@ static void find_header(const char *buf, size_t from, size_t to,
  * find_header()'s own comment above for why that is never NULL. */
 static int parse_mbox(const char *buf, size_t len, const char *label,
 	struct mbox_msg **out withtok(heap_allocated), size_t *nmsg)
-	__attribute__((nonnull(1)));
+	__attribute__((nonnull(1, 4, 5)));
 static int parse_mbox(const char *buf, size_t len, const char *label,
 	struct mbox_msg **out withtok(heap_allocated), size_t *nmsg)
 {
@@ -854,6 +862,8 @@ static int interactive_loop(int fd, const char *label, char *buf, size_t len, st
 	}
 }
 
+static int do_receive(const struct passwd *me, const char *path, int headers_only, int no_summary)
+    __attribute__((nonnull(1)));
 static int do_receive(const struct passwd *me, const char *path, int headers_only, int no_summary)
 {
 	int fd, want_write;

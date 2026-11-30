@@ -65,6 +65,8 @@ static void dd_sigint_handler(int sig)
 /* Overflow-checked multiplication -- a bare a*b could wrap and pass a
  * caller's `== 0` check with a bogus nonzero result. */
 static int dd_mul_overflows(uintmax_t a, uintmax_t b, uintmax_t *out)
+    __attribute__((nonnull(3)));
+static int dd_mul_overflows(uintmax_t a, uintmax_t b, uintmax_t *out)
 {
 	if (b != 0 && a > UINTMAX_MAX / b) return -1;
 	*out = a * b;
@@ -73,6 +75,8 @@ static int dd_mul_overflows(uintmax_t a, uintmax_t b, uintmax_t *out)
 
 /* dd(1p)'s block-size expression grammar -- see this file's header. */
 // NOLINTNEXTLINE(misc-no-recursion) -- suffix-expression parsing consumes input on every recursive step
+static int parse_dd_num(const char *s withtok(null_terminated), uintmax_t *out)
+    __attribute__((nonnull(2)));
 static int parse_dd_num(const char *s withtok(null_terminated), uintmax_t *out)
 {
 	char *end;
@@ -128,6 +132,8 @@ struct dd_opts {
 /* conv=value[,value...] -- see this file's header for the implemented
  * subset. On 0 return, *notrunc, *sync, and *noerror are all set; on -1
  * a diagnostic is already on stderr and the caller must not trust them. */
+static int parse_conv(const char *val, int *notrunc, int *sync, int *noerror)
+    __attribute__((nonnull(1, 2, 3, 4)));
 static int parse_conv(const char *val, int *notrunc, int *sync, int *noerror)
 {
 	char buf[256];

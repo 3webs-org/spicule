@@ -52,6 +52,9 @@ struct range { long start, end; };
 __attribute__((nonnull(1)))
 static int parse_list(const char *spec, struct range **out withtok(heap_allocated),
                       size_t *out_n)
+    __attribute__((nonnull(2, 3)));
+static int parse_list(const char *spec, struct range **out withtok(heap_allocated),
+                      size_t *out_n)
 {
 	struct range *arr = NULL;
 	size_t n = 0, cap = 0;
@@ -140,6 +143,8 @@ static size_t char_len(const unsigned char *p, size_t avail)
 }
 
 static void process_char_mode(FILE *f, const struct range *ranges, size_t nr, int bytemode)
+    __attribute__((nonnull(1, 2)));
+static void process_char_mode(FILE *f, const struct range *ranges, size_t nr, int bytemode)
 {
 	char *line = NULL;
 	size_t cap = 0;
@@ -175,6 +180,8 @@ static void process_char_mode(FILE *f, const struct range *ranges, size_t nr, in
 	free(line);
 }
 
+static void process_field_mode(FILE *f, const struct range *ranges, size_t nr, char delim, int suppress)
+    __attribute__((nonnull(1, 2)));
 static void process_field_mode(FILE *f, const struct range *ranges, size_t nr, char delim, int suppress)
 {
 	char *line = NULL;

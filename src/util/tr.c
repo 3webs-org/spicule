@@ -76,6 +76,8 @@
 /* ==== string1/string2 grammar ============================================ */
 
 static size_t decode_escape(const char *p, unsigned char *out)
+    __attribute__((nonnull(1, 2)));
+static size_t decode_escape(const char *p, unsigned char *out)
 {
 	/* p[0] == '\\' */
 	switch (p[1]) {
@@ -106,6 +108,8 @@ static size_t decode_escape(const char *p, unsigned char *out)
 }
 
 static size_t decode_one_char(const char *p, unsigned char *out)
+    __attribute__((nonnull(1, 2)));
+static size_t decode_one_char(const char *p, unsigned char *out)
 {
 	if (!*p) return 0;
 	if (*p == '\\') {
@@ -127,6 +131,8 @@ static const struct char_class classes[] = {
 	{ 0, 0 }
 };
 
+static int push_byte(unsigned char **buf, size_t *n, size_t *cap, unsigned char b)
+    __attribute__((nonnull(1, 2, 3)));
 static int push_byte(unsigned char **buf, size_t *n, size_t *cap, unsigned char b)
 {
 	if (*n == *cap) {
