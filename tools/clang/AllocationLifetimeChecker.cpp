@@ -74,6 +74,13 @@ REGISTER_MAP_WITH_PROGRAMSTATE(EntrySlotValue, SymbolRef, const MemRegion *)
 /* Entry values of out_only slots: storage the callee may overwrite but
  * does not own, so it must not release it. */
 REGISTER_SET_WITH_PROGRAMSTATE(NotOwnedEntry, SymbolRef)
+/* Owning fields of a struct that a call receives a pointer into, but
+ * outside the object that pointer names, with their values before the
+ * call: the callee cannot reach them, so a call evaluated without its body
+ * leaves them as they were (the engine's invalidation is wider than C
+ * allows). */
+using SiblingOwnerKey = std::pair<const Stmt *, const MemRegion *>;
+REGISTER_MAP_WITH_PROGRAMSTATE(SiblingOwnerBefore, SiblingOwnerKey, SVal)
 /* elements_withtok(family, extent)'s caller-side obligation: a call whose
  * callee parameter carries this annotation hands the caller an array whose
  * [0, extent) elements are each an independent dynamic-storage allocation,
@@ -792,16 +799,18 @@ class AllocationLifetimeChecker
   }
 
   void report(StringRef Reason, const Stmt *Statement, ProgramStateRef State,
-              CheckerContext &C) const {
+              CheckerContext &C, StringRef Allocation = StringRef()) const {
     ExplodedNode *Node = C.generateNonFatalErrorNode(State);
     if (!Node)
       return;
     if (!BT)
       BT = std::make_unique<BugType>(this, "Unreleased dynamic allocation",
                                      categories::MemoryError);
-    std::string Message = (Reason + "; context '" + contextName(C) +
-                           "'; allocation '" + sourceText(Statement, C) + "'")
-                              .str();
+    std::string Message =
+        (Reason + "; context '" + contextName(C) + "'; allocation '" +
+         (Allocation.empty() ? StringRef(sourceText(Statement, C)) : Allocation) +
+         "'")
+            .str();
     auto Report = std::make_unique<PathSensitiveBugReport>(*BT, Message, Node);
     if (Statement)
       Report->addRange(Statement->getSourceRange());
@@ -1062,9 +1071,27 @@ public:
     }
   }
 
+  /* Whether a struct type holds owning fields (nested structs included). A
+   * struct without any (FILE, DIR) is a handle: the pointer itself is the
+   * allocation. */
+  static bool hasOwningFields(QualType Type, unsigned Depth = 0) {
+    const RecordType *Record = Type->getAsStructureType();
+    if (!Record || Depth > 8)
+      return false;
+    const RecordDecl *Definition = Record->getDecl()->getDefinition();
+    if (!Definition)
+      return false;
+    for (const FieldDecl *Field : Definition->fields())
+      if (annotationFamily(Field, "withtok:") || elementDestinationFamily(Field) ||
+          hasOwningFields(Field->getType(), Depth + 1))
+        return true;
+    return false;
+  }
+
   static bool consumesStruct(const ParmVarDecl *Parameter) {
     QualType Type = Parameter->getType();
-    return Type->isPointerType() && Type->getPointeeType()->isStructureType() &&
+    return Type->isPointerType() &&
+           hasOwningFields(Type->getPointeeType()) &&
            annotationFamily(Parameter, "consume:");
   }
 
@@ -1218,9 +1245,68 @@ public:
     return State;
   }
 
+  /* The outermost struct object enclosing Inner, below any symbolic base. */
+  static const TypedValueRegion *enclosingRecord(const MemRegion *Inner) {
+    const TypedValueRegion *Outer = nullptr;
+    for (const MemRegion *R = Inner; R;) {
+      const auto *Typed = dyn_cast<TypedValueRegion>(R);
+      if (Typed && Typed->getValueType()->isStructureType())
+        Outer = Typed;
+      const auto *Sub = dyn_cast<SubRegion>(R);
+      if (!Sub)
+        break;
+      R = Sub->getSuperRegion();
+    }
+    return Outer;
+  }
+
+  ProgramStateRef recordSiblingOwners(const CallEvent &Call,
+                                      ProgramStateRef State,
+                                      CheckerContext &C) const {
+    MemRegionManager &Regions = C.getSValBuilder().getRegionManager();
+    for (unsigned Argument = 0; Argument < Call.getNumArgs(); ++Argument) {
+      const MemRegion *Target = Call.getArgSVal(Argument).getAsRegion();
+      const TypedValueRegion *Record = Target ? enclosingRecord(Target) : nullptr;
+      if (!Record || Record == Target)
+        continue;
+      llvm::SmallVector<const MemRegion *, 8> Owners;
+      collectOwningFields(Record, Record->getValueType(), Regions, Owners);
+      for (const MemRegion *Owner : Owners) {
+        if (isWithin(Owner, Target))
+          continue;
+        const auto *Field = cast<FieldRegion>(Owner);
+        State = State->set<SiblingOwnerBefore>(
+            {Call.getOriginExpr(), Owner},
+            State->getSVal(Owner, Field->getDecl()->getType()));
+      }
+    }
+    return State;
+  }
+
+  ProgramStateRef restoreSiblingOwners(const CallEvent &Call,
+                                       ProgramStateRef State,
+                                       CheckerContext &C) const {
+    for (const auto &Entry : State->get<SiblingOwnerBefore>()) {
+      if (Entry.first.first != Call.getOriginExpr())
+        continue;
+      if (!C.wasInlined)
+        State = State->bindLoc(loc::MemRegionVal(Entry.first.second),
+                               Entry.second, C.getLocationContext());
+      State = State->remove<SiblingOwnerBefore>(Entry.first);
+    }
+    return State;
+  }
+
   void checkPreCall(const CallEvent &Call, CheckerContext &C) const {
     ProgramStateRef State = C.getState();
     bool Changed = false;
+    {
+      ProgramStateRef Recorded = recordSiblingOwners(Call, State, C);
+      if (Recorded != State) {
+        State = Recorded;
+        Changed = true;
+      }
+    }
     {
       llvm::SmallVector<OwningOutSlot, 4> Slots;
       owningOutSlots(Call, functionOf(Call),
@@ -1346,7 +1432,10 @@ public:
   void checkPostCall(const CallEvent &Call, CheckerContext &C) const {
     ProgramStateRef State = trackAggregateObligations(
         Call, applyConsumedFields(
-                  Call, applyOwningOutParameters(Call, C.getState(), C), C));
+                  Call,
+                  applyOwningOutParameters(
+                      Call, restoreSiblingOwners(Call, C.getState(), C), C),
+                  C));
     const FunctionDecl *Function = functionOf(Call);
     std::optional<TokenContract> Returns = returnsOwnership(Function);
     if (!Returns) {
@@ -1792,13 +1881,21 @@ public:
                                 : (Return ? static_cast<const Stmt *>(Return)
                                    : Function ? Function->getBody()
                                               : nullptr);
+      std::string Slot;
+      if (!Origin || !*Origin)
+        if (const MemRegion *const *Entry = State->get<EntrySlotValue>(Symbol)) {
+          llvm::raw_string_ostream Out(Slot);
+          Out << "what entry slot ";
+          (*Entry)->dumpToStream(Out);
+          Out << " held";
+        }
       if (contains(Observation.Events, LifecycleEvent::StateUnproven))
-        report("allocation lifecycle state is not proven", Site, State, C);
+        report("allocation lifecycle state is not proven", Site, State, C, Slot);
       else
         report(Freer && *Freer
                    ? "consume function exits without releasing its argument"
                    : "dynamic allocation is not freed before function exit",
-               Site, State, C);
+               Site, State, C, Slot);
       return;
     }
   }

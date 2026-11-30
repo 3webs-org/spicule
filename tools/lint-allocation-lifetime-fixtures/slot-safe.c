@@ -165,3 +165,31 @@ void words_released_by_contract(void)
 	release_words(&a);
 	release_words_opaque(&b);
 }
+
+/* A handle struct (no owning fields, like FILE): consume on a pointer to
+ * it releases the pointer itself, not fields. */
+struct handle_like { int fd; };
+withtok(heap_allocated)
+struct handle_like *handle_open(void);
+void handle_close(struct handle_like *h consume(heap_allocated));
+int handle_round_trip(void)
+{
+	struct handle_like *h = handle_open();
+	if (!h)
+		return 0;
+	handle_close(h);
+	return 1;
+}
+
+/* A call that receives a pointer to one member of a struct cannot reach
+ * its siblings, so an owning sibling is unchanged when the call is not
+ * inlined. */
+struct two_members {
+	struct owned_words words;
+	char *note withtok(heap_allocated);
+};
+void touch_words(struct owned_words *w);
+void sibling_survives_member_call(struct two_members *t)
+{
+	touch_words(&t->words);
+}

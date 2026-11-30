@@ -636,9 +636,30 @@ static std::string diagnosticMessage(StringRef Reason, const Stmt *Statement,
 /* consume(F) on a struct pointer releases that struct's owning fields
  * (AllocationLifetimeChecker checks both sides of that contract); the
  * pointer itself is not a dynamic-storage argument being freed. */
+static bool structHasOwningFields(QualType Type, unsigned Depth = 0) {
+  const RecordType *Record = Type->getAsStructureType();
+  if (!Record || Depth > 8)
+    return false;
+  const RecordDecl *Definition = Record->getDecl()->getDefinition();
+  if (!Definition)
+    return false;
+  for (const FieldDecl *Field : Definition->fields()) {
+    for (const AnnotateAttr *Attr : Field->specific_attrs<AnnotateAttr>()) {
+      StringRef Text = Attr->getAnnotation();
+      if (Text.starts_with("withtok:") || Text.starts_with("elements_withtok:"))
+        return true;
+    }
+    if (structHasOwningFields(Field->getType(), Depth + 1))
+      return true;
+  }
+  return false;
+}
+
+/* consume on a pointer to a struct with owning fields releases those
+ * fields; on a handle struct (FILE, DIR) the pointer is the allocation. */
 static bool consumesStructFields(const ParmVarDecl *Parameter) {
   QualType Type = Parameter->getType();
-  return Type->isPointerType() && Type->getPointeeType()->isStructureType();
+  return Type->isPointerType() && structHasOwningFields(Type->getPointeeType());
 }
 
 static bool insideDynamicStorageConsumer(CheckerContext &C) {
