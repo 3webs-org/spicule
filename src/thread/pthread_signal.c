@@ -18,9 +18,11 @@ static void __PLAT_APC_CALL signal_apc(void *argument, void *signal_value, void 
 	/* Native user APCs queued immediately after creation may run before
 	 * thread_entry(), and on NT before the loader has allocated this
 	 * thread's TLS: until it has, every __thread access below faults, so
-	 * the signal is queued again for when initialization is done. */
+	 * the signal is counted on the thread and thread_entry() raises it. */
 	if (!__plat_thread_tls_ready()) {
-		(void)__plat_thread_queue_apc_self(signal_apc, argument, signal_value);
+		int sig = (int)(ULONG_PTR)signal_value;
+		if (sig > 0 && sig < _NSIG)
+			__atomic_add_fetch(&thread->early_signals[sig], 1, __ATOMIC_RELAXED);
 		return;
 	}
 	/* Establish the control block and inherited mask before invoking user

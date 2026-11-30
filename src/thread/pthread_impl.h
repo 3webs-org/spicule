@@ -54,6 +54,10 @@ struct __pthread {
 	int sched_policy;
 	int sched_priority;
 	sigset_t sigmask;
+	/* Signals sent before this thread had TLS to run a handler with:
+	 * counted per signal by signal_apc(), raised by thread_entry() once
+	 * it can. A count, not a set, so no instance is lost. */
+	unsigned early_signals[_NSIG];
 	struct __pthread_cleanup *cleanup;
 	/* Allocated by pthread_setspecific(), released by
 	 * __pthread_run_specific_destructors() -- marking the field lets
