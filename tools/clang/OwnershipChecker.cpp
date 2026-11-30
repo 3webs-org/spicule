@@ -1803,6 +1803,36 @@ static const FieldDecl *elementTokenField(const Expr *ArrayBase,
   return nullptr;
 }
 
+/* A struct field declared withtok(readable_elements(n)) (or writable_
+ * elements(n)), n a sibling field: elements [0, s->n) of s->v exist. The
+ * field named by ArrayBase and its extent field, or null. */
+static const FieldDecl *elementExtentField(const Expr *ArrayBase,
+                                           const FieldDecl *&Extent) {
+  const auto *Member = dyn_cast_or_null<MemberExpr>(
+      ArrayBase ? ArrayBase->IgnoreParenImpCasts() : nullptr);
+  const auto *Field =
+      Member ? dyn_cast<FieldDecl>(Member->getMemberDecl()) : nullptr;
+  if (!Field)
+    return nullptr;
+  for (const AnnotateAttr *Attr : Field->specific_attrs<AnnotateAttr>()) {
+    StringRef Text = Attr->getAnnotation();
+    if (!Text.consume_front("withtok:"))
+      continue;
+    if (!Text.consume_front("readable_elements(") &&
+        !Text.consume_front("writable_elements("))
+      continue;
+    if (!Text.consume_back(")"))
+      continue;
+    StringRef ExtentName = Text.trim();
+    for (const FieldDecl *Sibling : Field->getParent()->fields())
+      if (Sibling->getName() == ExtentName) {
+        Extent = Sibling;
+        return Field;
+      }
+  }
+  return nullptr;
+}
+
 /* The current value of the extent field next to ArrayBase's field. */
 static std::optional<NonLoc> elementTokenFieldExtent(const Expr *ArrayBase,
                                                      const FieldDecl *Extent,
@@ -4763,7 +4793,8 @@ public:
     const IdentifierInfo *Family = nullptr;
     const FieldDecl *Extent = nullptr;
     if (!elementTokenField(Subscript->getBase(), C.getASTContext(), Family,
-                           Extent))
+                           Extent) &&
+        !elementExtentField(Subscript->getBase(), Extent))
       return false;
     return indexProvenBelow(
         Subscript, elementTokenFieldExtent(Subscript->getBase(), Extent, C),

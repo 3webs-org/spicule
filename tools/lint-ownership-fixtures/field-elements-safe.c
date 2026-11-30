@@ -88,3 +88,20 @@ size_t field_entry_maybe_name(const struct field_entry *e)
 	const char *n withtok(null_terminated) = field_entry_name_or_null(e);
 	return n ? field_string_length(n) : 0;
 }
+
+/* withtok(readable_elements(n)) on a field: elements [0, s->n) exist, so
+ * the array is nonnull and long enough wherever the index is below n. */
+struct counted_ints {
+	int *v withtok(readable_elements(n));
+	size_t n;
+};
+
+__attribute__((nonnull))
+int counted_ints_sum(const struct counted_ints *c)
+{
+	size_t i;
+	int sum = 0;
+	for (i = 0; i < c->n; i++)
+		sum += c->v[i];
+	return sum;
+}
