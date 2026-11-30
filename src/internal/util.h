@@ -66,6 +66,21 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "ownership_stubs.h"
+
+/* The suffix of s starting k bytes in, or its empty tail if s is shorter:
+ * never past the terminator, so always itself a terminated string. */
+withtok(null_terminated)
+static inline const char *__util_str_from(const char *s withtok(null_terminated),
+                                          size_t k)
+{
+	size_t i = 0;
+	const char *tail;
+	while (i < k && s[i]) i++;
+	tail = s + i;
+	unsafe_assume_string_terminated(tail);
+	return tail;
+}
 
 /* Diagnostics are always secondary to an error status the utility is
  * already returning.  Check the write, but preserve the primary errno and
