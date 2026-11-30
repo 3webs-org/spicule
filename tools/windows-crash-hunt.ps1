@@ -6,7 +6,8 @@
 # exception record, registers and stack of the first unhandled exception.
 # First-chance access violations are ignored: the signal tests raise them
 # on purpose. A run still going after 90 seconds is a hang: every thread
-# of every process of that test is dumped instead.
+# of every process running from ROOT (the test and any child it started)
+# is dumped instead.
 param(
 	[string]$Root,
 	[string]$Arch,
@@ -27,13 +28,14 @@ foreach ($t in $Tests) {
 			-ArgumentList @('-o', '-G', '-lines', '-c', "`"$report`"", "`"$($exe.FullName)`"")
 		if (-not $p.WaitForExit(90000)) {
 			Write-Host "=== $t hung on attempt $i"
-			$name = [IO.Path]::GetFileNameWithoutExtension($t)
-			foreach ($proc in Get-Process -Name $name -ErrorAction SilentlyContinue) {
-				Write-Host "--- pid $($proc.Id)"
+			$dir = (Resolve-Path $Root).Path
+			$stuck = Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($dir) }
+			foreach ($proc in $stuck) {
+				Write-Host "--- pid $($proc.Id) $($proc.Path)"
 				& $cdb -pv -p $proc.Id -c '~*kv 30; q' 2>&1 | Out-String | Write-Host
 			}
 			Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-			Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force
+			$stuck | Stop-Process -Force -ErrorAction SilentlyContinue
 			break
 		}
 		$out = Get-Content -Raw $log
