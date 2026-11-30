@@ -95,8 +95,8 @@ static int fbuf_push(struct fbuf *b, char c, int literal) // NOLINT(bugprone-eas
 	return 0;
 }
 
-static void fbuf_free(struct fbuf *b) __attribute__((nonnull(1)));
-static void fbuf_free(struct fbuf *b)
+static void fbuf_free(struct fbuf *b consume(internal_heap_allocated)) __attribute__((nonnull(1)));
+static void fbuf_free(struct fbuf *b consume(internal_heap_allocated))
 {
 	__free(b->data);
 	__free(b->lit);
@@ -1733,7 +1733,7 @@ int __wordexp_sh(const char *words, wordexp_t *pwordexp, int flags)
 	return rc;
 }
 
-void wordfree(wordexp_t *pwordexp)
+void wordfree(wordexp_t *pwordexp consume(internal_heap_allocated))
 {
 	size_t i, offs;
 

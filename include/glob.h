@@ -75,7 +75,7 @@ typedef struct {
 int glob(const char *__restrict withtok(null_terminated), int,
          int (*)(const char *, int), glob_t *__restrict)
     __attribute__((nonnull(1, 4)));
-void globfree(glob_t *);
+void globfree(glob_t * consume(internal_heap_allocated));
 
 #ifdef __cplusplus
 }

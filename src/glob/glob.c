@@ -828,7 +828,7 @@ int glob(const char *pattern withtok(null_terminated), int flags,
 	return finish(&out, flags, pglob);
 }
 
-void globfree(glob_t *pglob)
+void globfree(glob_t *pglob consume(internal_heap_allocated))
 {
 	size_t i, offs;
 
