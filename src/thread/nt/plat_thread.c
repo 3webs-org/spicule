@@ -20,6 +20,7 @@
 #include "plat_fd.h"
 #include "pe.h"
 #include "unsafe_pointer.h"
+#include "ownership_stubs.h"
 
 /* Shared by every \BaseNamedObjects-rooted object this file creates or
  * opens. `openif` clears OBJ_INHERIT and sets OBJ_OPENIF, for the one
@@ -401,6 +402,9 @@ void __plat_thread_tls_fixup(void)
 	 * LdrpFreeTls() frees every slot and the array on the loader's private
 	 * heap, so __plat_thread_tls_release() puts it back first and frees
 	 * the replacement itself. */
+	/* The loader sizes this array to cover every loaded module's TLS index,
+	 * this image's own _tls_index (the `index` read above) among them. */
+	unsafe_assume_writable_span(slots, ((size_t)index + 1) * sizeof *slots);
 	original = slots[index];
 	slots[index] = block;
 	tls_original = original;
@@ -423,7 +427,9 @@ void __plat_thread_tls_release(void)
 	SIZE_T free_size = 0;
 
 	if (!block || !slots) return;
-	slots[index] = original;
+	/* The same slot __plat_thread_tls_fixup() wrote into. */
+	unsafe_assume_writable_span(slots + index, sizeof original);
+	memcpy(slots + index, &original, sizeof original);
 	/* No __thread access past this point: the block that held them is
 	 * gone. */
 	NtFreeVirtualMemory(NtCurrentProcess(), &block, &free_size, MEM_RELEASE);
