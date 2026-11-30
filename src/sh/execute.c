@@ -259,6 +259,8 @@ static int split_assignment(const char *raw, struct assignment *out)
  * or appends a new one, growing *vp and *cap as needed. Takes
  * ownership of `entry` either way. */
 static int env_set(char ***vp, size_t *n, size_t *cap, char *entry, size_t namelen)
+    __attribute__((nonnull(1, 2, 3)));
+static int env_set(char ***vp, size_t *n, size_t *cap, char *entry, size_t namelen)
 {
 	char **v = *vp;
 	size_t i;
@@ -1628,6 +1630,8 @@ static int exec_group(const struct sh_command *cmd, int *status)
  * `out_len`. Returns NULL on OOM or a read error. A capture containing
  * null bytes reads truncated at the first one to any string caller --
  * 2.6.3 leaves that behavior unspecified. */
+static char *slurp_fd(int fd, size_t *out_len)
+    __attribute__((nonnull(2)));
 static char *slurp_fd(int fd, size_t *out_len)
 {
 	char *buf = 0;

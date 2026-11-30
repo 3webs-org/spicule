@@ -272,7 +272,7 @@ static const struct { const char *name; size_t len; int (*fn)(int); } classes[] 
  * parse_bracket()'s own scan, never NULL. bs is left unmarked: forward-
  * only into setbit(), never dereferenced by emit_class() itself. */
 static int emit_class(struct parser *ps, struct bracket *bs, const char *name, size_t len)
-    __attribute__((nonnull(1, 3)));
+    __attribute__((nonnull(1, 2, 3)));
 static int emit_class(struct parser *ps, struct bracket *bs, const char *name, size_t len)
 {
 	size_t i;

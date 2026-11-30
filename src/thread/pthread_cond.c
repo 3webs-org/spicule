@@ -129,7 +129,7 @@ int pthread_cond_destroy(pthread_cond_t *cond destroy(pthread_cond) static_handl
 }
 
 static void unlink_waiter(struct cond_data *cond, struct cond_waiter *waiter)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 static void unlink_waiter(struct cond_data *cond, struct cond_waiter *waiter)
 {
 	if (!waiter->linked) return;

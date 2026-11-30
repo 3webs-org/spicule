@@ -161,6 +161,8 @@ struct nm_sym {
  * needing an element count tied to shnum that elements_withtok can't
  * express here) -- a net regression, reverted. */
 static char sym_type_letter(const Elf64_Sym *s, const Elf64_Shdr *shdrs, uint16_t shnum)
+    __attribute__((nonnull(1, 2)));
+static char sym_type_letter(const Elf64_Sym *s, const Elf64_Shdr *shdrs, uint16_t shnum)
 {
 	unsigned bind = ELF64_ST_BIND(s->st_info);
 	unsigned type = ELF64_ST_TYPE(s->st_info);
@@ -280,6 +282,11 @@ static unsigned char *read_whole_file(int fd, size_t *out_size)
  * harder question (st->sh_offset/st->sh_size needing an element count
  * tied to e_shnum that nothing here expresses) -- a net regression,
  * reverted. */
+static int find_symtab(const unsigned char *buf, size_t size, const Elf64_Ehdr *eh,
+                        const Elf64_Shdr *shdrs,
+                        const Elf64_Shdr **symtab, size_t *nsyms,
+                        const char **strtab, size_t *strtab_size)
+    __attribute__((nonnull(3, 4, 5, 6, 7, 8)));
 static int find_symtab(const unsigned char *buf, size_t size, const Elf64_Ehdr *eh,
                         const Elf64_Shdr *shdrs,
                         const Elf64_Shdr **symtab, size_t *nsyms,
@@ -491,6 +498,8 @@ static int macho_collect(const char *path, const unsigned char *buf, size_t size
 	return 0;
 }
 
+static void print_syms(struct nm_sym *out, size_t nout, int opt_p, int opt_v)
+    __attribute__((nonnull(1)));
 static void print_syms(struct nm_sym *out, size_t nout, int opt_p, int opt_v)
 {
 	size_t i;

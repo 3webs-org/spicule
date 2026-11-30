@@ -221,6 +221,8 @@
 #include "ownership_stubs.h"
 
 static int table_bytes(size_t count, size_t element_size, size_t *out)
+    __attribute__((nonnull(3)));
+static int table_bytes(size_t count, size_t element_size, size_t *out)
 {
 	if (element_size && count > (size_t)-1 / element_size) return -1;
 	*out = count * element_size;
@@ -972,6 +974,10 @@ static Elf_Dyn *find_dyn_ptr(Elf_Dyn *dyn, int64_t tag)
  * below) to use is not the same thing as visible to an outside caller
  * (or a dependent object) through dlsym()/symbol resolution. */
 static void *resolve_export(struct dlobj *obj, const char *name)
+    __attribute__((nonnull(1)));
+static void *resolve_export(struct dlobj *obj, const char *name)
+    __attribute__((nonnull(1)));
+static void *resolve_export(struct dlobj *obj, const char *name)
 {
 	size_t i;
 	for (i = 1; i < obj->dynsym_count; i++) {
@@ -1004,6 +1010,10 @@ static void *resolve_export(struct dlobj *obj, const char *name)
  * only so a hand-crafted or malformed circular DT_NEEDED chain fails
  * loudly (falls through to resolve_main_symbol()'s own "not found") in
  * stead of exhausting the stack. */
+static void *resolve_via_deps(struct dlobj *obj, const char *name, int depth)
+    __attribute__((nonnull(1)));
+static void *resolve_via_deps(struct dlobj *obj, const char *name, int depth)
+    __attribute__((nonnull(1)));
 static void *resolve_via_deps(struct dlobj *obj, const char *name, int depth)
 {
 	size_t i;
@@ -1202,6 +1212,8 @@ __asm__(
  * mapping) and before any relocation is applied (R_AARCH64_TLSDESC
  * relocations need obj->tls_module_id already assigned). Returns 0 on
  * success, -1 on failure (caller sets the sticky error). */
+static int setup_object_tls(struct dlobj *obj, const Elf_Phdr *pt_tls)
+    __attribute__((nonnull(1, 2)));
 static int setup_object_tls(struct dlobj *obj, const Elf_Phdr *pt_tls)
 {
 	unsigned long data_align = pt_tls->p_align > 16 ? pt_tls->p_align : 16;
@@ -1646,7 +1658,7 @@ static int apply_irelative_table(struct dlobj *obj, uint64_t tbl_vaddr, uint64_t
  * exactly once, at the end of the one load_object() call that created
  * it. */
 static void run_ctors(struct dlobj *obj, Elf_Dyn *dyn)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 static void run_ctors(struct dlobj *obj, Elf_Dyn *dyn)
 {
 	Elf_Dyn *d_init = find_dyn_ptr(dyn, DT_INIT);

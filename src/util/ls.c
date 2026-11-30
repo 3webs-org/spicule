@@ -117,6 +117,8 @@ static int term_width(void)
 /* mode string: 10 bytes ("drwxr-xr-x") plus the NUL fmt_mode() itself
  * appends. */
 static void fmt_mode(mode_t m, char *out)
+    __attribute__((nonnull(2)));
+static void fmt_mode(mode_t m, char *out)
 {
 	static const char letters[] = "rwxrwxrwx";
 	int i;
@@ -165,6 +167,8 @@ static void group_name(gid_t gid, char *out, size_t outlen)
  * are what the page documents; '@'/'|'/'=' for symlink/FIFO/socket are
  * common historical extensions. */
 static char type_indicator(const struct ls_opts *o, const struct entry *e)
+    __attribute__((nonnull(1, 2)));
+static char type_indicator(const struct ls_opts *o, const struct entry *e)
 {
 	if (!e->stat_ok) return 0;
 	if (S_ISDIR(e->st.st_mode)) return (o->F || o->p) ? '/' : 0;
@@ -178,6 +182,8 @@ static char type_indicator(const struct ls_opts *o, const struct entry *e)
 
 /* -q: substitute '?' for any non-printable byte -- applied
  * unconditionally, see this file's header comment. */
+static char *build_display_name(const struct ls_opts *o, const struct entry *e)
+    __attribute__((nonnull(1, 2)));
 withtok(heap_allocated)
 withtok(null_terminated)
 static char *build_display_name(const struct ls_opts *o, const struct entry *e)
@@ -203,6 +209,8 @@ static char *build_display_name(const struct ls_opts *o, const struct entry *e)
 	return out;
 }
 
+static void print_long_one(const struct ls_opts *o, const struct entry *e)
+    __attribute__((nonnull(1, 2)));
 static void print_long_one(const struct ls_opts *o, const struct entry *e)
 {
 	char modebuf[11], tbuf[32], obuf[64], gbuf[64], *disp;
@@ -238,6 +246,8 @@ static void print_long_one(const struct ls_opts *o, const struct entry *e)
 	free(disp);
 }
 
+static void print_columns(const struct ls_opts *o, struct entry *ent, size_t n)
+    __attribute__((nonnull(1, 2)));
 static void print_columns(const struct ls_opts *o, struct entry *ent, size_t n)
 {
 	char **disp;
@@ -278,6 +288,8 @@ static void print_columns(const struct ls_opts *o, struct entry *ent, size_t n)
 }
 
 static void print_comma(const struct ls_opts *o, struct entry *ent, size_t n)
+    __attribute__((nonnull(1, 2)));
+static void print_comma(const struct ls_opts *o, struct entry *ent, size_t n)
 {
 	int col = 0, tw = term_width();
 	size_t i;
@@ -299,6 +311,8 @@ static void print_comma(const struct ls_opts *o, struct entry *ent, size_t n)
 }
 
 static void print_one_per_line(const struct ls_opts *o, struct entry *ent, size_t n)
+    __attribute__((nonnull(1, 2)));
+static void print_one_per_line(const struct ls_opts *o, struct entry *ent, size_t n)
 {
 	size_t i;
 	for (i = 0; i < n; i++) {
@@ -316,6 +330,8 @@ static void print_one_per_line(const struct ls_opts *o, struct entry *ent, size_
 }
 
 static void print_entries(const struct ls_opts *o, struct entry *ent, size_t n)
+    __attribute__((nonnull(1, 2)));
+static void print_entries(const struct ls_opts *o, struct entry *ent, size_t n)
 {
 	if (o->l || o->n) {
 		size_t i;
@@ -329,6 +345,8 @@ static void print_entries(const struct ls_opts *o, struct entry *ent, size_t n)
 	}
 }
 
+static int grow_entries(struct entry **arr withtok(heap_allocated), size_t *n, size_t *cap)
+    __attribute__((nonnull(1, 2, 3)));
 static int grow_entries(struct entry **arr withtok(heap_allocated), size_t *n, size_t *cap)
 {
 	size_t ncap;
@@ -377,6 +395,8 @@ static char *join_path(const char *dir, const char *name)
 /* Reads one directory's own entries (never recurses -- list_dir() below
  * drives -R itself). Returns 0 with *outp and *np set on success, -1
  * (diagnostic already written) on failure to open the directory. */
+static int read_directory(const struct ls_opts *o, const char *dir, struct entry **outp, size_t *np)
+    __attribute__((nonnull(1, 3, 4)));
 static int read_directory(const struct ls_opts *o, const char *dir, struct entry **outp, size_t *np)
 {
 	DIR *dp = opendir(dir);
@@ -434,6 +454,8 @@ nomem:
 }
 
 static void free_entries(struct entry *arr, size_t n)
+    __attribute__((nonnull(1)));
+static void free_entries(struct entry *arr, size_t n)
 {
 	size_t i;
 	for (i = 0; i < n; i++) free(arr[i].name);
@@ -441,6 +463,8 @@ static void free_entries(struct entry *arr, size_t n)
 }
 
 // NOLINTNEXTLINE(misc-no-recursion) -- -R's own recursion mirrors the directory hierarchy and is path-depth bounded
+static int list_dir(const struct ls_opts *o, const char *path, int print_header, int *exit_status)
+    __attribute__((nonnull(1, 4)));
 static int list_dir(const struct ls_opts *o, const char *path, int print_header, int *exit_status)
 {
 	struct entry *ent;

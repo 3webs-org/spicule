@@ -379,6 +379,8 @@ static int parse_ctrl_char(const char *s withtok(null_terminated), unsigned char
  * trailing garbage -- stty.html's "number" is a plain decimal integer,
  * never one of those. */
 static int parse_uint(const char *s withtok(null_terminated), unsigned long *out)
+    __attribute__((nonnull(2)));
+static int parse_uint(const char *s withtok(null_terminated), unsigned long *out)
 {
 	char *end;
 	/* OPEN LINT FINDING (spicule.ValidPointer, "s[0]" not proven
@@ -430,6 +432,8 @@ static int parse_saved(const char *s, struct termios *out)
 }
 
 static void print_saved(const struct termios *t)
+    __attribute__((nonnull(1)));
+static void print_saved(const struct termios *t)
 {
 	int i;
 	printf("%lx:%lx:%lx:%lx", (unsigned long)t->c_iflag, (unsigned long)t->c_oflag,
@@ -441,6 +445,8 @@ static void print_saved(const struct termios *t)
 /* stty.html STDOUT, the mandatory speed-line wording, verbatim:
  * "speed %d baud;" when input and output speed agree, otherwise
  * "ispeed %d baud; ospeed %d baud;". */
+static void print_speed(const struct termios *t)
+    __attribute__((nonnull(1)));
 static void print_speed(const struct termios *t)
 {
 	if (t->c_ispeed == t->c_ospeed)
@@ -454,6 +460,8 @@ static void print_speed(const struct termios *t)
  * <name>, <value> where value is the character, a visual (caret)
  * representation, or "undef" if disabled. */
 static const char *caret_repr(unsigned char v, char buf[4])
+    __attribute__((nonnull(2)));
+static const char *caret_repr(unsigned char v, char buf[4])
 {
 	if (v == (unsigned char)_POSIX_VDISABLE) return "undef";
 	if (v == 127) { buf[0] = '^'; buf[1] = '?'; buf[2] = 0; return buf; }
@@ -463,6 +471,8 @@ static const char *caret_repr(unsigned char v, char buf[4])
 	return buf;
 }
 
+static void print_cc(const struct termios *t, int all)
+    __attribute__((nonnull(1)));
 static void print_cc(const struct termios *t, int all)
 {
 	char buf[4];
@@ -490,6 +500,8 @@ static void print_cc(const struct termios *t, int all)
 	printf("\n");
 }
 
+static void print_flags(const struct termios *t, int all)
+    __attribute__((nonnull(1)));
 static void print_flags(const struct termios *t, int all)
 {
 	int i;
@@ -540,6 +552,8 @@ static int report_mode(int which) /* 0: bare default subset, 'a', 'g' */
  * or a malformed value -- having already printed the diagnostic, so
  * the caller's only job on failure is to stop and return a nonzero
  * status. */
+static int parse_operand(int argc, char **argv, int *ip, struct pending *p)
+    __attribute__((nonnull(2, 3)));
 static int parse_operand(int argc, char **argv, int *ip, struct pending *p)
 {
 	char *a = argv[*ip];
@@ -671,6 +685,8 @@ static int parse_operand(int argc, char **argv, int *ip, struct pending *p)
 	return 0;
 }
 
+static void apply_pending(const struct pending *p, struct termios *t)
+    __attribute__((nonnull(1, 2)));
 static void apply_pending(const struct pending *p, struct termios *t)
 {
 	int i;

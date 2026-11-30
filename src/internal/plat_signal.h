@@ -188,7 +188,8 @@ int __plat_thread_start(void *entry, void *arg, __plat_handle_t *out)
  * __PLAT_HANDLE_NULL with errno set (__set_errno_status()'s generic
  * mapping -- there is no per-status decision to make for this one) on
  * failure. */
-__plat_handle_t __plat_stop_event_create(const struct _UNICODE_STRING *name);
+__plat_handle_t __plat_stop_event_create(const struct _UNICODE_STRING *name)
+    __attribute__((nonnull(1)));
 
 /* __sig_consume_child_stop()'s per-candidate-signal probe: create-or-
  * open the named event; on ANY failure simply report "not this one",
@@ -204,7 +205,7 @@ __plat_handle_t __plat_stop_event_create(const struct _UNICODE_STRING *name);
  * one real call site (src/signal/signal.c's __sig_consume_child_stop())
  * passes &h/&already_existed, never NULL. */
 int __plat_stop_event_probe(const struct _UNICODE_STRING *name, __plat_handle_t *out, int *already_existed)
-    __attribute__((nonnull(2, 3)));
+    __attribute__((nonnull(1, 2, 3)));
 
 /* Suspend/resume THIS process (NtSuspendProcess(NtCurrentProcess())) --
  * stop_self()'s own suspend; distinct from __plat_process_suspend()/

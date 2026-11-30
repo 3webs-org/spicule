@@ -99,11 +99,11 @@
 
 /* ==== line storage ======================================================== */
 
-struct dline { const char *s; size_t len; };
+struct dline { const char *never_null s; size_t len; };
 
 static int read_whole_stream(FILE *f, char **out withtok(heap_allocated),
                              size_t *outlen)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2, 3)));
 static int read_whole_stream(FILE *f, char **out withtok(heap_allocated),
                              size_t *outlen)
 {
@@ -131,6 +131,8 @@ static int read_whole_stream(FILE *f, char **out withtok(heap_allocated),
 	return 1;
 }
 
+static struct dline *dline_grow(struct dline *out, size_t *cap, size_t used)
+    __attribute__((nonnull(2)));
 withtok(heap_allocated)
 static struct dline *dline_grow(struct dline *out, size_t *cap, size_t used)
 {
@@ -151,6 +153,10 @@ static struct dline *dline_grow(struct dline *out, size_t *cap, size_t used)
  * display it, matching real diff's own handling of a missing final
  * newline (see the header comment's -c/-u/default "\ No newline..."
  * marker and the -e/-f stderr diagnostic). */
+static struct dline *split_lines(const char *buf, size_t len, size_t *nout, int *noeol)
+    __attribute__((nonnull(4)));
+static struct dline *split_lines(const char *buf, size_t len, size_t *nout, int *noeol)
+    __attribute__((nonnull(1, 3)));
 withtok(heap_allocated)
 static struct dline *split_lines(const char *buf, size_t len, size_t *nout, int *noeol)
 {
@@ -196,6 +202,8 @@ static int is_blank_byte(unsigned char c) { return c == ' ' || c == '\t'; }
  * compares equal to any other nonempty run there regardless of how
  * many characters make it up on either side. */
 static int lines_equal_b(const char *a, size_t alen, const char *b, size_t blen)
+    __attribute__((nonnull(1, 3)));
+static int lines_equal_b(const char *a, size_t alen, const char *b, size_t blen)
 {
 	size_t ai = 0, bi = 0;
 
@@ -219,6 +227,8 @@ static int lines_equal_b(const char *a, size_t alen, const char *b, size_t blen)
 }
 
 static int dline_equal(const struct dline *a, const struct dline *b, int bflag)
+    __attribute__((nonnull(1, 2)));
+static int dline_equal(const struct dline *a, const struct dline *b, int bflag)
 {
 	if (!bflag)
 		return a->len == b->len && (a->len == 0 || memcmp(a->s, b->s, a->len) == 0);
@@ -241,6 +251,9 @@ static int dline_equal(const struct dline *a, const struct dline *b, int bflag)
  * non-final (or non-truncated-final) line even with identical text. */
 static int lines_equal_final(const struct dline *a, long ai, long na, int noeol_a,
 	const struct dline *b, long bi, long nb, int noeol_b, int bflag)
+    __attribute__((nonnull(1, 5)));
+static int lines_equal_final(const struct dline *a, long ai, long na, int noeol_a,
+	const struct dline *b, long bi, long nb, int noeol_b, int bflag)
 {
 	int a_trunc = noeol_a && (ai + 1 == na);
 	int b_trunc = noeol_b && (bi + 1 == nb);
@@ -253,6 +266,9 @@ static int lines_equal_final(const struct dline *a, long ai, long na, int noeol_
 enum optype { OP_MATCH, OP_DEL, OP_INS };
 struct editop { unsigned char type; size_t ai, bi; };
 
+static int editop_push(struct editop **ops withtok(heap_allocated), size_t *cap,
+	size_t *n, unsigned char type, size_t ai, size_t bi)
+    __attribute__((nonnull(1, 2, 3)));
 static int editop_push(struct editop **ops withtok(heap_allocated), size_t *cap,
 	size_t *n, unsigned char type, size_t ai, size_t bi)
 {
@@ -279,6 +295,10 @@ static int editop_push(struct editop **ops withtok(heap_allocated), size_t *cap,
  * See this file's header comment for the O(ND) space tradeoff this
  * implies. `ops` comes out in file order (a match/delete/insert per
  * line consumed from whichever file it came from). */
+static int myers_build_ops(const struct dline *a, long n, int noeol_a,
+	const struct dline *b, long m, int noeol_b,
+	int bflag, struct editop **out_ops withtok(heap_allocated), size_t *out_nops)
+    __attribute__((nonnull(1, 4, 8, 9)));
 static int myers_build_ops(const struct dline *a, long n, int noeol_a,
 	const struct dline *b, long m, int noeol_b,
 	int bflag, struct editop **out_ops withtok(heap_allocated), size_t *out_nops)
@@ -419,6 +439,9 @@ struct hunk { size_t a0, a1, b0, b1; };
 
 static int hunk_push(struct hunk **hunks withtok(heap_allocated), size_t *cap, size_t *n,
 	size_t a0, size_t a1, size_t b0, size_t b1)
+    __attribute__((nonnull(1, 2, 3)));
+static int hunk_push(struct hunk **hunks withtok(heap_allocated), size_t *cap, size_t *n,
+	size_t a0, size_t a1, size_t b0, size_t b1)
 {
 	if (*n >= *cap) {
 		size_t newcap;
@@ -440,6 +463,10 @@ static int hunk_push(struct hunk **hunks withtok(heap_allocated), size_t *cap, s
  * "files are identical, zero hunks" case -- nops can be nonzero (every
  * op a MATCH) while genuinely producing no hunks at all, and that must
  * not be mistaken for hunk_push() having failed to allocate. */
+static struct hunk *build_hunks(const struct editop *ops, size_t nops, size_t *out_n, int *ok)
+    __attribute__((nonnull(4)));
+static struct hunk *build_hunks(const struct editop *ops, size_t nops, size_t *out_n, int *ok)
+    __attribute__((nonnull(1, 3)));
 static struct hunk *build_hunks(const struct editop *ops, size_t nops, size_t *out_n, int *ok)
 {
 	struct hunk *hunks = 0;
@@ -474,12 +501,16 @@ static struct hunk *build_hunks(const struct editop *ops, size_t nops, size_t *o
 }
 
 static int line_in_any_hunk_a(const struct hunk *hunks, size_t nh, size_t idx)
+    __attribute__((nonnull(1)));
+static int line_in_any_hunk_a(const struct hunk *hunks, size_t nh, size_t idx)
 {
 	size_t i;
 	for (i = 0; i < nh; i++) if (idx >= hunks[i].a0 && idx < hunks[i].a1) return 1;
 	return 0;
 }
 
+static int line_in_any_hunk_b(const struct hunk *hunks, size_t nh, size_t idx)
+    __attribute__((nonnull(1)));
 static int line_in_any_hunk_b(const struct hunk *hunks, size_t nh, size_t idx)
 {
 	size_t i;
@@ -555,6 +586,10 @@ static void print_ctxline(FILE *out, const char *prefix, enum side side,
 static void print_default(FILE *out, const struct hunk *hunks, size_t nh,
 	const struct dline *a, size_t na, int noeol_a,
 	const struct dline *b, size_t nb, int noeol_b)
+    __attribute__((nonnull(1, 2)));
+static void print_default(FILE *out, const struct hunk *hunks, size_t nh,
+	const struct dline *a, size_t na, int noeol_a,
+	const struct dline *b, size_t nb, int noeol_b)
 {
 	size_t i;
 	for (i = 0; i < nh; i++) {
@@ -586,11 +621,15 @@ static void print_default(FILE *out, const struct hunk *hunks, size_t nh,
  * or past 2 GiB, wrapped negative) turns "%.*s" into an unbounded,
  * out-of-bounds read of the non-NUL-terminated dline text. */
 static void print_line_body(FILE *out, const struct dline *l)
+    __attribute__((nonnull(1, 2)));
+static void print_line_body(FILE *out, const struct dline *l)
 {
 	fwrite(l->s, 1, l->len, out);
 	fputc('\n', out);
 }
 
+static void print_ed(FILE *out, const struct hunk *hunks, size_t nh, const struct dline *b)
+    __attribute__((nonnull(1, 2, 4)));
 static void print_ed(FILE *out, const struct hunk *hunks, size_t nh, const struct dline *b)
 {
 	size_t i;
@@ -612,6 +651,8 @@ static void print_ed(FILE *out, const struct hunk *hunks, size_t nh, const struc
 	}
 }
 
+static void print_falt(FILE *out, const struct hunk *hunks, size_t nh, const struct dline *b)
+    __attribute__((nonnull(1, 2, 4)));
 static void print_falt(FILE *out, const struct hunk *hunks, size_t nh, const struct dline *b)
 {
 	size_t i;
@@ -641,6 +682,10 @@ struct group { size_t hstart, hend; size_t ga0, ga1, gb0, gb1; };
 static int group_push(struct group **groups withtok(heap_allocated), size_t *cap,
 	size_t *n, size_t hstart, size_t hend, size_t ga0, size_t ga1, size_t gb0,
 	size_t gb1)
+    __attribute__((nonnull(1, 2, 3)));
+static int group_push(struct group **groups withtok(heap_allocated), size_t *cap,
+	size_t *n, size_t hstart, size_t hend, size_t ga0, size_t ga1, size_t gb0,
+	size_t gb1)
 {
 	if (*n >= *cap) {
 		size_t newcap;
@@ -661,6 +706,9 @@ static int group_push(struct group **groups withtok(heap_allocated), size_t *cap
 /* Two hunks are merged into one printed group whenever the padding
  * (`context` lines on each side) that -c/-u would add around them
  * would overlap or touch -- the standard "gap <= 2*context" test. */
+static struct group *build_groups(const struct hunk *hunks, size_t nh, size_t context,
+	size_t na, size_t nb, size_t *out_ng)
+    __attribute__((nonnull(1, 6)));
 static struct group *build_groups(const struct hunk *hunks, size_t nh, size_t context,
 	size_t na, size_t nb, size_t *out_ng)
 {
@@ -694,6 +742,9 @@ static struct group *build_groups(const struct hunk *hunks, size_t nh, size_t co
  * content on this side (a hunk with nothing on this side, e.g. a pure
  * insert on the file1 side, contributes no lines here at all -- just
  * the context around it). */
+static void print_context_side(FILE *out, enum side side, const struct group *g, const struct hunk *hunks,
+	const struct dline *a, size_t na, int noeol_a, const struct dline *b, size_t nb, int noeol_b)
+    __attribute__((nonnull(1, 3, 4)));
 static void print_context_side(FILE *out, enum side side, const struct group *g, const struct hunk *hunks,
 	const struct dline *a, size_t na, int noeol_a, const struct dline *b, size_t nb, int noeol_b)
 {
@@ -730,6 +781,9 @@ static void print_context_side(FILE *out, enum side side, const struct group *g,
 
 static void print_context_group(FILE *out, const struct group *g, const struct hunk *hunks,
 	const struct dline *a, size_t na, int noeol_a, const struct dline *b, size_t nb, int noeol_b)
+    __attribute__((nonnull(1, 2, 3)));
+static void print_context_group(FILE *out, const struct group *g, const struct hunk *hunks,
+	const struct dline *a, size_t na, int noeol_a, const struct dline *b, size_t nb, int noeol_b)
 {
 	size_t hi;
 	int any_a = 0, any_b = 0;
@@ -746,6 +800,9 @@ static void print_context_group(FILE *out, const struct group *g, const struct h
 	if (any_b) print_context_side(out, SIDE_B, g, hunks, a, na, noeol_a, b, nb, noeol_b);
 }
 
+static void print_unified_group(FILE *out, const struct group *g, const struct hunk *hunks,
+	const struct dline *a, size_t na, int noeol_a, const struct dline *b, size_t nb, int noeol_b)
+    __attribute__((nonnull(1, 2, 3)));
 static void print_unified_group(FILE *out, const struct group *g, const struct hunk *hunks,
 	const struct dline *a, size_t na, int noeol_a, const struct dline *b, size_t nb, int noeol_b)
 {
@@ -799,6 +856,10 @@ struct diff_opts {
 	long context;
 };
 
+static int diff_files(const char *path1 withtok(null_terminated), const char *path2 withtok(null_terminated),
+	const char *label1, const char *label2,
+	const struct diff_opts *opts, FILE *out, int dirmode)
+    __attribute__((nonnull(5, 6)));
 static int diff_files(const char *path1 withtok(null_terminated), const char *path2 withtok(null_terminated),
 	const char *label1, const char *label2,
 	const struct diff_opts *opts, FILE *out, int dirmode)
@@ -978,12 +1039,16 @@ static int namecmp(const void *pa, const void *pb)
 }
 
 static void free_namelist(struct namelist *l)
+    __attribute__((nonnull(1)));
+static void free_namelist(struct namelist *l)
 {
 	size_t i;
 	for (i = 0; i < l->n; i++) free(l->names[i]);
 	free(l->names);
 }
 
+static int list_dir_sorted(const char *path, struct namelist *out)
+    __attribute__((nonnull(2)));
 static int list_dir_sorted(const char *path, struct namelist *out)
 {
 	DIR *dp;
@@ -1116,6 +1181,8 @@ static int diff_dirs(const char *d1, const char *d2, const struct diff_opts *opt
 
 /* ==== option parsing / entry point ========================================= */
 
+static int set_fmt(struct diff_opts *opts, enum diff_fmt fmt)
+    __attribute__((nonnull(1)));
 static int set_fmt(struct diff_opts *opts, enum diff_fmt fmt)
 {
 	if (opts->fmt_set && opts->fmt != fmt) return 0;

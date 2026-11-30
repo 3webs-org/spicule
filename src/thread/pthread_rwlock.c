@@ -34,7 +34,7 @@ struct rwlock_data {
 struct rw_waiter {
 	struct rw_waiter *previous;
 	struct rw_waiter *next;
-	struct rwlock_data *lock;
+	struct rwlock_data *never_null lock;
 	__plat_handle_t semaphore;
 	pthread_t owner;
 	int write;
@@ -151,6 +151,8 @@ static void unlink_waiter(struct rw_waiter *waiter)
  * is below every real sched_priority (SCHED_OTHER's minimum is 0), so
  * it is the correct "no writer queued" sentinel. */
 static int max_waiting_writer_priority(const struct rwlock_data *data)
+    __attribute__((nonnull(1)));
+static int max_waiting_writer_priority(const struct rwlock_data *data)
 {
 	struct rw_waiter *waiter;
 	int max = -1;
@@ -162,6 +164,8 @@ static int max_waiting_writer_priority(const struct rwlock_data *data)
 
 /* Records the acquisition too, on success, so both call sites can't drift
  * out of step on the "mark self as new owner" step. */
+static int rwlock_try_immediate(struct rwlock_data *data, pthread_t self, int write)
+    __attribute__((nonnull(1, 2)));
 static int rwlock_try_immediate(struct rwlock_data *data, pthread_t self, int write)
 {
 	int available = write ? (!data->writer && !data->readers)
@@ -180,6 +184,8 @@ static int rwlock_try_immediate(struct rwlock_data *data, pthread_t self, int wr
  * that writer, not with each other); a writer is admitted only once
  * no reader was admitted this round, and ties among queued writers
  * break in FIFO (arrival) order via the strict '>' comparison below. */
+static void wake_waiters(struct rwlock_data *data)
+    __attribute__((nonnull(1)));
 static void wake_waiters(struct rwlock_data *data)
 {
 	struct rw_waiter *waiter, *next, *best;

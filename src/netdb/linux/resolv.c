@@ -180,6 +180,8 @@ static void resolv_udp_close(long fd)
  * such a line cleanly. Other directives ("domain", "search",
  * "options", ...) parse without error and are ignored. */
 static int parse_resolv_conf(struct sockaddr_in *out)
+    __attribute__((nonnull(1)));
+static int parse_resolv_conf(struct sockaddr_in *out)
 {
 	FILE *f;
 	char line[256];
@@ -239,6 +241,8 @@ static int parse_resolv_conf(struct sockaddr_in *out)
  * limits; a name outside them cannot be a real DNS name at all, so
  * this is a clean EAI_NONAME-shaped failure, not an internal error). */
 static int build_query(unsigned char *buf, size_t bufsz, const char *name, uint16_t id)
+    __attribute__((nonnull(1)));
+static int build_query(unsigned char *buf, size_t bufsz, const char *name, uint16_t id)
 {
 	size_t pos;
 	const char *p = name;
@@ -286,6 +290,8 @@ static int build_query(unsigned char *buf, size_t bufsz, const char *name, uint1
  * in the message. Bounded against a pointer cycle (real malformed/
  * hostile input, not a real server) by capping the number of jumps. */
 static int skip_name(const unsigned char *msg, int msglen, int off)
+    __attribute__((nonnull(1)));
+static int skip_name(const unsigned char *msg, int msglen, int off)
 {
 	int pos = off, jumps = 0, consumed = -1;
 
@@ -311,6 +317,8 @@ static int skip_name(const unsigned char *msg, int msglen, int off)
 	}
 }
 
+static int be16(const unsigned char *p)
+    __attribute__((nonnull(1)));
 static int be16(const unsigned char *p) { return (p[0] << 8) | p[1]; }
 
 /* Validates the header against `id`, maps a non-zero RCODE to
@@ -319,6 +327,10 @@ static int be16(const unsigned char *p) { return (p[0] << 8) | p[1]; }
  * past the header stops parsing but keeps what was already collected,
  * rather than discarding real answers over an unrelated RR type or
  * truncated tail this resolver does not need to understand. */
+static int parse_response(const unsigned char *msg, int len, uint16_t id,
+                           struct in_addr *addrs, int maxaddrs,
+                           enum __dns_fail *reason, int *is_nxdomain)
+    __attribute__((nonnull(1, 4, 6, 7)));
 static int parse_response(const unsigned char *msg, int len, uint16_t id,
                            struct in_addr *addrs, int maxaddrs,
                            enum __dns_fail *reason, int *is_nxdomain)
@@ -364,6 +376,10 @@ static int parse_response(const unsigned char *msg, int len, uint16_t id,
 	return found;
 }
 
+static int try_one_server(const struct sockaddr_in *sv, const char *name,
+                           struct in_addr *addrs, int maxaddrs,
+                           enum __dns_fail *reason)
+    __attribute__((nonnull(3, 5)));
 static int try_one_server(const struct sockaddr_in *sv, const char *name,
                            struct in_addr *addrs, int maxaddrs,
                            enum __dns_fail *reason)

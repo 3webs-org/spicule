@@ -418,7 +418,8 @@ _Noreturn void __plat_thread_terminate_self(void);
  * which is false. A latent inconsistency between the two backends
  * (disclosed, not fixed: no real caller reaches it either way), not a
  * reachable bug. */
-_Noreturn void __plat_cancel_unsafe_abort(const char *region);
+_Noreturn void __plat_cancel_unsafe_abort(const char *region)
+    __attribute__((nonnull(1)));
 /* An alertable, zero-length delay -- "yield the processor, but let a
  * pending APC run first if there is one." */
 void __plat_thread_alertable_yield(void);

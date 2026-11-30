@@ -111,6 +111,8 @@ struct fld {
 };
 
 static void sc_init(struct sc *sc, FILE *f, int wide)
+    __attribute__((nonnull(1)));
+static void sc_init(struct sc *sc, FILE *f, int wide)
 {
 	sc->f = f;
 	sc->nread = 0;
@@ -539,7 +541,7 @@ static void scandrain(struct fld *fl)
  * state before n, which is what makes n == 0 work).
  *
  * Returns 0, or -1 for an encoding error ([EILSEQ]). */
-static int wide_put(int c, wchar_t *ws, int *nn, mbstate_t *st, int assign) __attribute__((nonnull(3)));
+static int wide_put(int c, wchar_t *ws, int *nn, mbstate_t *st, int assign) __attribute__((nonnull(2, 3)));
 static int wide_put(int c, wchar_t *ws, int *nn, mbstate_t *st, int assign)
 {
 	char ch = (char)c;
@@ -689,7 +691,7 @@ static int wset_has(const char *b, size_t blen, size_t st, unsigned c) // NOLINT
 /* fmt is nonnull (dereferenced by the main loop's own gf()); f is left
  * unmarked -- this function only stores it via sc_init(), never
  * dereferences it directly. */
-static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st) __attribute__((nonnull(2)));
+static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st) __attribute__((nonnull(1, 2)));
 static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 {
 	int nmatched = 0, gotEOF = 0, ilseq = 0, oom = 0;

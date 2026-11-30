@@ -90,7 +90,7 @@ enum __dns_fail {
 };
 int __resolv_query_a(const char *name, struct in_addr *addrs, int maxaddrs,
                       enum __dns_fail *reason)
-    __attribute__((nonnull(1, 4)));
+    __attribute__((nonnull(1, 2, 4)));
 
 /* __hosts_resolve(): the actual "hosts" NSS database walk shared by
  * addrinfo.c's getaddrinfo() and hostent.c's gethostbyname() --

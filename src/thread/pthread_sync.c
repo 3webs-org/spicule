@@ -74,6 +74,8 @@ static void acquire_guard(volatile int *guard)
 }
 
 static void release_guard(volatile int *guard)
+    __attribute__((nonnull(1)));
+static void release_guard(volatile int *guard)
 {
 	__asm__ __volatile__("" : : : "memory");
 	*guard = 0;
@@ -162,6 +164,9 @@ static const struct barrierattr_data *const_barrierattr_data(
  * rather than an auto-reset wake one peer could steal. */
 static void wake_barrier_waiters_locked(struct barrier_data *data,
 	unsigned generation)
+    __attribute__((nonnull(1)));
+static void wake_barrier_waiters_locked(struct barrier_data *data,
+	unsigned generation)
 {
 	struct barrier_waiter *waiter;
 	for (waiter = data->waiters; waiter; waiter = waiter->next) {
@@ -170,6 +175,8 @@ static void wake_barrier_waiters_locked(struct barrier_data *data,
 	}
 }
 
+static void unlink_barrier_waiter_locked(struct barrier_waiter *waiter)
+    __attribute__((nonnull(1)));
 static void unlink_barrier_waiter_locked(struct barrier_waiter *waiter)
 {
 	struct barrier_waiter **link = &waiter->barrier->waiters;

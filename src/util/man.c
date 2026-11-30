@@ -916,6 +916,8 @@ static int mbuf_append(struct man_buf *restrict b,
 
 /* Moves b's text out as an owned string ("" if b is still empty), leaving
  * b empty. NULL only on allocation failure. */
+static char *mbuf_take(struct man_buf *b consume(heap_allocated))
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 withtok(null_terminated)
 static char *mbuf_take(struct man_buf *b consume(heap_allocated))
@@ -959,7 +961,11 @@ static int mbuf_appendn(struct man_buf *b, int n, char c)
 	while (n-- > 0) if (!mbuf_appendc(b, c)) return 0;
 	return 1;
 }
+static void mbuf_free(struct man_buf *b consume(heap_allocated))
+    __attribute__((nonnull(1)));
 static void mbuf_free(struct man_buf *b consume(heap_allocated)) { free(b->data); b->data = 0; b->len = b->cap = 0; }
+static void mbuf_reset(struct man_buf *b)
+    __attribute__((nonnull(1)));
 static void mbuf_reset(struct man_buf *b) { b->len = 0; if (b->data) b->data[0] = 0; }
 
 /* ==== \(xx named-glyph table: the commonest subset, ASCII source only == */
@@ -1134,6 +1140,8 @@ static void man_reg_remove(struct man_regtab *t, const char *name withtok(null_t
  * each value was chosen. Returns 1 and sets *out if `name` is one of
  * them, 0 otherwise (falls through to the user-defined table). */
 static int man_builtin_number(const char *name withtok(null_terminated), long *out)
+    __attribute__((nonnull(2)));
+static int man_builtin_number(const char *name withtok(null_terminated), long *out)
 {
 	if (!strcmp(name, ".g")) { *out = 1; return 1; }
 	if (!strcmp(name, ".s")) { *out = 10; return 1; }
@@ -1217,6 +1225,8 @@ struct man_lines {
 	size_t n, cap;
 };
 
+static void man_lines_free(struct man_lines *l consume(heap_allocated))
+    __attribute__((nonnull(1)));
 static void man_lines_free(struct man_lines *l consume(heap_allocated))
 {
 	size_t i;
@@ -1832,6 +1842,8 @@ struct man_argv {
 };
 
 static void man_argv_free(struct man_argv *a consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void man_argv_free(struct man_argv *a consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < a->n; i++) free(a->v[i]);
@@ -1901,6 +1913,8 @@ static int man_tokenize(const char *s withtok(null_terminated), struct man_argv 
 
 /* ==== visible-column counting (UTF-8-codepoint-aware, marker-aware) ==== */
 
+static size_t man_vislen(const char *s withtok(readable_span(n)), size_t n)
+    __attribute__((nonnull(1)));
 static size_t man_vislen(const char *s withtok(readable_span(n)), size_t n)
 {
 	size_t i, cols = 0;
@@ -1972,6 +1986,8 @@ static int man_ctx_init(struct man_ctx *c, int width)
 	return 1;
 }
 
+static void man_ctx_free(struct man_ctx *c consume(heap_allocated))
+    __attribute__((nonnull(1)));
 static void man_ctx_free(struct man_ctx *c consume(heap_allocated))
 {
 	mbuf_free(&c->doc);
@@ -2051,6 +2067,8 @@ static const char *const man_hyph_patterns[] = {
  * above for the notation. Both output arrays must hold at least
  * strlen(pat)+1 entries (a pattern with a leading digit still has that
  * many letters at most). */
+static void man_hyph_parse_pattern(const char *pat, char *letters, int *vals, int *nletters)
+    __attribute__((nonnull(1, 2, 3, 4)));
 static void man_hyph_parse_pattern(const char *pat, char *letters, int *vals, int *nletters)
 {
 	int li = 0;
@@ -2189,6 +2207,9 @@ struct man_wrapword { size_t start, len; int wcols; int hyphen; };
 
 static int man_wrapword_push(struct man_wrapword **v withtok(heap_allocated), size_t *n, size_t *cap,
                               size_t start, size_t len, int wcols, int hyphen)
+    __attribute__((nonnull(1, 2, 3)));
+static int man_wrapword_push(struct man_wrapword **v withtok(heap_allocated), size_t *n, size_t *cap,
+                              size_t start, size_t len, int wcols, int hyphen)
 {
 	if (*n >= *cap) {
 		size_t newcap;
@@ -2219,7 +2240,7 @@ static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
                                 const struct man_wrapword *words, size_t wn,
                                 int indent, int cols, int is_last, int adjust,
                                 const char *prefix withtok(null_terminated))
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2, 3)));
 static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
                                 const struct man_wrapword *words, size_t wn,
                                 int indent, int cols, int is_last, int adjust,
@@ -2299,6 +2320,8 @@ static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
  * fresh line just falls through to the pre-existing "any_word first-
  * word-always-placed" overflow carve-out below, unhyphenated. */
 static int man_wrap_emit(struct man_ctx *c, const char *styled withtok(null_terminated), int indent, const char *first_prefix withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static int man_wrap_emit(struct man_ctx *c, const char *styled withtok(null_terminated), int indent, const char *first_prefix withtok(null_terminated))
 {
 	size_t n = strlen(styled);
 	size_t i = 0;
@@ -2375,6 +2398,8 @@ static int man_wrap_emit(struct man_ctx *c, const char *styled withtok(null_term
 /* Ends the current paragraph/tag-body accumulator, if any, or an
  * outstanding deferred short tag with no body at all. Always safe to
  * call with nothing pending (no-op). */
+static int man_flush_paragraph(struct man_ctx *c)
+    __attribute__((nonnull(1)));
 static int man_flush_paragraph(struct man_ctx *c)
 {
 	if (c->acc.len == 0 && !c->pending_prefix) return 1;
@@ -3448,6 +3473,8 @@ static int man_eqn_tokenize(const char *s withtok(null_terminated), struct man_e
  * the noisier "x_{i}"). */
 struct man_eqn_val { char *text withtok(heap_allocated) withtok(null_terminated); int compound; };
 
+static void man_eqn_val_free(struct man_eqn_val *v consume(heap_allocated))
+    __attribute__((nonnull(1)));
 static void man_eqn_val_free(struct man_eqn_val *v consume(heap_allocated)) { free(v->text); v->text = 0; }
 
 static int man_eqn_val_set(struct man_eqn_val *v out_only, const char *text withtok(null_terminated), int compound)
@@ -4418,6 +4445,8 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line 
  * appending it). A page with no .TH (unusual but not fatal) leaves
  * `out` empty. */
 static int man_emit_header(struct man_buf *out, int width, struct man_render *r)
+    __attribute__((nonnull(1, 3)));
+static int man_emit_header(struct man_buf *out, int width, struct man_render *r)
 {
 	struct man_buf left;
 	int ok;
@@ -4437,6 +4466,8 @@ static int man_emit_header(struct man_buf *out, int width, struct man_render *r)
 	return ok;
 }
 
+static int man_emit_footer(struct man_ctx *c, struct man_render *r)
+    __attribute__((nonnull(1, 2)));
 static int man_emit_footer(struct man_ctx *c, struct man_render *r)
 {
 	struct man_buf left;
@@ -4563,7 +4594,7 @@ static int man_term_height(void)
 enum man_render_mode { MAN_RENDER_ANSI, MAN_RENDER_OVERSTRIKE };
 
 static int man_render_write(FILE *out, const char *styled withtok(readable_span(len)), size_t len, enum man_render_mode mode)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 static int man_render_write(FILE *out, const char *styled withtok(readable_span(len)), size_t len, enum man_render_mode mode)
 {
 	size_t i;
@@ -4640,6 +4671,8 @@ static const char *man_tmpdir(void)
 	return d;
 }
 
+static int man_run_external_pager(const char *pager, const char *styled, size_t len)
+    __attribute__((nonnull(2)));
 static int man_run_external_pager(const char *pager, const char *styled, size_t len)
 {
 	const char *dir withtok(null_terminated) = man_tmpdir();
@@ -4719,6 +4752,8 @@ static void man_display(struct man_buf *formatted)
 #define MAN_DEFAULT_SECTIONS "1:2:3:4:5:6:7:8:9"
 
 static int man_looks_like_section(const char *s)
+    __attribute__((nonnull(1)));
+static int man_looks_like_section(const char *s)
 {
 	if (!isdigit((unsigned char)s[0])) return 0;
 	for (s++; *s; s++) if (!isalnum((unsigned char)*s)) return 0;
@@ -4760,6 +4795,8 @@ static void man_free_strv(char **v consume(heap_allocated))
  * it, Tier 4 -- see this file's own header comment, "GZIP-COMPRESSED
  * (.gz) PAGES"). Returns a malloc'd path naming whichever one exists,
  * or NULL if neither does. */
+static char *man_find_one(char **manpath, const char *section, const char *name)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 withtok(heap_allocated)
 withtok(null_terminated)
@@ -4782,6 +4819,8 @@ static char *man_find_one(char **manpath, const char *section, const char *name)
 	return 0;
 }
 
+static char *man_find_page(char **manpath, char **sections, const char *name, char **out_section)
+    __attribute__((nonnull(1, 2, 4)));
 withtok(heap_allocated)
 withtok(heap_allocated)
 withtok(null_terminated)
@@ -4898,6 +4937,9 @@ static int man_read_page(const char *path withtok(null_terminated), char **out w
  * a malformed or nonstandard NAME line with no such separator, leaves
  * them pointing at the whole decoded line unchanged -- printing the
  * raw line is still more useful than reporting no description at all. */
+static void man_apropos_split_description(
+	const char *text withtok(readable_span(len)), size_t len, const char **out, size_t *out_len)
+    __attribute__((nonnull(1, 3, 4)));
 static void man_apropos_split_description(
 	const char *text withtok(readable_span(len)), size_t len, const char **out, size_t *out_len)
 {

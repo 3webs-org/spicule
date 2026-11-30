@@ -68,6 +68,8 @@ static int write_all(const char *buf withtok(readable_span(len)), size_t len)
  * caller's job on a non-NULL result); returns the number of bytes read,
  * or (size_t)-1 on a read failure. */
 static size_t read_all(int fd, char **out withtok(heap_allocated))
+    __attribute__((nonnull(2)));
+static size_t read_all(int fd, char **out withtok(heap_allocated))
 {
 	size_t cap = 65536, len = 0;
 	char *buf = malloc(cap);
@@ -205,6 +207,8 @@ struct tail_follow_target {
  * cannot stall a round-robin poll across several targets the way a
  * blocking read() on a pipe could. */
 static int tail_follow_drain(struct tail_follow_target *t, off_t new_size)
+    __attribute__((nonnull(1)));
+static int tail_follow_drain(struct tail_follow_target *t, off_t new_size)
 {
 	char buf[65536];
 
@@ -233,6 +237,8 @@ static int tail_follow_drain(struct tail_follow_target *t, off_t new_size)
  * tail. Runs until a read/write failure or SIGINT kills the process
  * outright (default disposition, no handler installed) -- a regular
  * file can always grow again, so there's no other exit for one. */
+static int tail_follow(struct tail_follow_target *targets, int ntargets)
+    __attribute__((nonnull(1)));
 static int tail_follow(struct tail_follow_target *targets, int ntargets)
 {
 	/* Not 0: the caller's initial-dump loop always finishes on the last
@@ -301,6 +307,8 @@ static int tail_follow(struct tail_follow_target *targets, int ntargets)
  * -1 on anything that is not that grammar (including "+0", which the
  * spec singles out as invalid: "If the '+' ... is used, number shall be
  * non-zero"). */
+static int parse_signed_number(const char *s, int *from_end, long long *number)
+    __attribute__((nonnull(1, 2, 3)));
 static int parse_signed_number(const char *s, int *from_end, long long *number)
 {
 	char *end;

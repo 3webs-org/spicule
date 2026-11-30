@@ -68,6 +68,8 @@ struct lines {
  * through on an allocation failure: L->n always reflects exactly how
  * many of L->text[]/L->len[]'s slots hold a real, owned line. */
 static void free_lines(struct lines *L)
+    __attribute__((nonnull(1)));
+static void free_lines(struct lines *L)
 {
 	int i;
 	for (i = 0; i < L->n; i++) free(L->text[i]);
@@ -78,6 +80,8 @@ static void free_lines(struct lines *L)
 	L->n = 0;
 }
 
+static int read_all_lines(FILE *f, struct lines *L)
+    __attribute__((nonnull(1, 2)));
 static int read_all_lines(FILE *f, struct lines *L)
 {
 	char *buf = 0;
@@ -126,6 +130,8 @@ static int read_all_lines(FILE *f, struct lines *L)
 /* Parses "<delim>pattern<delim>[+-]offset" starting at arg[0]==delim;
  * <delim> may appear literally inside pattern as "\<delim>". */
 static int extract_delimited(const char *arg, char delim, char *pat, size_t patsz, long *offset)
+    __attribute__((nonnull(1, 3, 5)));
+static int extract_delimited(const char *arg, char delim, char *pat, size_t patsz, long *offset)
 {
 	size_t i = 1, o = 0;
 	char *end;
@@ -153,6 +159,8 @@ static int extract_delimited(const char *arg, char delim, char *pat, size_t pats
 /* Searches lines[from..n) for the first line regexec() matches;
  * returns its index, or -1 if none matched. */
 static int find_match(struct lines *L, int from, const char *pattern)
+    __attribute__((nonnull(1, 3)));
+static int find_match(struct lines *L, int from, const char *pattern)
 {
 	regex_t re;
 	int i, found = -1;
@@ -167,6 +175,8 @@ static int find_match(struct lines *L, int from, const char *pattern)
 	return found;
 }
 
+static int apply_offset(int base, long offset, int maximum, int *result)
+    __attribute__((nonnull(4)));
 static int apply_offset(int base, long offset, int maximum, int *result)
 {
 	size_t sum;
@@ -189,6 +199,8 @@ struct created {
 };
 
 static int remember_created(struct created *c, const char *name)
+    __attribute__((nonnull(1)));
+static int remember_created(struct created *c, const char *name)
 {
 	if (c->n >= c->cap) {
 		size_t grown;
@@ -207,6 +219,8 @@ static int remember_created(struct created *c, const char *name)
 	return 0;
 }
 
+static void cleanup_created(struct created *c, int keep)
+    __attribute__((nonnull(1)));
 static void cleanup_created(struct created *c, int keep)
 {
 	int i;

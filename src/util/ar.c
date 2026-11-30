@@ -413,6 +413,10 @@ struct rewrite_member { struct ar_member m; long data_off; };
 static int read_all_headers(const char *path,
                             struct rewrite_member **out withtok(heap_allocated),
                             int *nout)
+    __attribute__((nonnull(2, 3)));
+static int read_all_headers(const char *path,
+                            struct rewrite_member **out withtok(heap_allocated),
+                            int *nout)
 {
 	FILE *ar;
 	char magic[AR_MAGIC_LEN];
@@ -497,7 +501,7 @@ static int emit_member(FILE *out, const struct ar_member *m, FILE *src_ar, long 
 }
 
 static int build_member(const char *filepath, struct ar_member *m)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 static int build_member(const char *filepath, struct ar_member *m)
 {
 	struct stat st;

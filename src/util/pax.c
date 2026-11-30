@@ -345,6 +345,8 @@ static int write_ustar_header(FILE *out, const struct pax_member *m)
  * terminator blocks; this build accepts a single all-zero block as
  * end-of-archive on read (lenient) even though it always writes two. */
 static void parse_ustar_block(const unsigned char block[USTAR_BLOCK], struct pax_member *m, int *end)
+    __attribute__((nonnull(3)));
+static void parse_ustar_block(const unsigned char block[USTAR_BLOCK], struct pax_member *m, int *end)
 {
 	size_t i;
 	char prefix[156], name[101];
@@ -421,7 +423,7 @@ static int cpio_put_field(char *field, int width __arith_range(6, 11),
  * target text itself is written in place of file data (odc has no
  * separate linkname field -- the target *is* the member's "data"). */
 static int write_cpio_header(FILE *out, const struct pax_member *m, unsigned long *out_datasize)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(2, 3)));
 static int write_cpio_header(FILE *out, const struct pax_member *m, unsigned long *out_datasize)
 {
 	char hdr[CPIO_HDR_LEN];
@@ -461,6 +463,8 @@ static int write_cpio_trailer(FILE *out)
  * caller for detection/format-check purposes) into `m`. `*end` is set
  * if this is the "TRAILER!!!" member. Returns 0 on success, -1 on a
  * malformed header (diagnostic already printed). */
+static int read_cpio_header(FILE *in, struct pax_member *m, int *end)
+    __attribute__((nonnull(2, 3)));
 static int read_cpio_header(FILE *in, struct pax_member *m, int *end)
 {
 	char hdr[CPIO_HDR_LEN - 6];
@@ -533,6 +537,8 @@ struct pax_reader {
  * read to complete that first 512-byte block, which is kept on `r`
  * (see struct pax_reader above) for pax_reader_next()'s first call. */
 static int pax_reader_open(struct pax_reader *r, const char *path)
+    __attribute__((nonnull(1)));
+static int pax_reader_open(struct pax_reader *r, const char *path)
 {
 	unsigned char magic[6];
 	size_t got;
@@ -582,6 +588,8 @@ static int pax_reader_open(struct pax_reader *r, const char *path)
  * printed). Positions the stream at the start of the member's data on
  * a 1 return. */
 static int pax_reader_next(struct pax_reader *r, struct pax_member *m)
+    __attribute__((nonnull(1, 2)));
+static int pax_reader_next(struct pax_reader *r, struct pax_member *m)
 {
 	if (r->fmt == PAX_FMT_CPIO) {
 		int end;
@@ -617,6 +625,8 @@ static int pax_reader_next(struct pax_reader *r, struct pax_member *m)
  * the archive to `out` (a real fd, e.g. an extracted file), or just
  * discards them if `out < 0`. Consumes ustar's block padding too.
  * Returns 0, or -1 on a short read (diagnostic already printed). */
+static int pax_reader_copy_data(struct pax_reader *r, const struct pax_member *m, int out)
+    __attribute__((nonnull(1, 2)));
 static int pax_reader_copy_data(struct pax_reader *r, const struct pax_member *m, int out)
 {
 	unsigned long remain = m->size;
@@ -972,6 +982,9 @@ static int walk_cb(const char *path, const struct stat *st, int type, struct FTW
  * walk_cb() above). */
 static int walk_operands(char **files, int nfiles, int no_recurse,
                            void (*emit)(const char *path, const struct stat *st, void *ud), void *ud)
+    __attribute__((nonnull(1)));
+static int walk_operands(char **files, int nfiles, int no_recurse,
+                           void (*emit)(const char *path, const struct stat *st, void *ud), void *ud)
 {
 	int i, failed = 0;
 
@@ -1060,6 +1073,8 @@ static void write_emit(const char *path, const struct stat *st, void *ud)
  * argv-style array the caller frees with free_stdin_list() below, or
  * NULL on allocation failure. */
 static char **read_stdin_file_list(int *out_n)
+    __attribute__((nonnull(1)));
+static char **read_stdin_file_list(int *out_n)
 {
 	char **list = NULL;
 	size_t cap = 0, n = 0;
@@ -1132,6 +1147,8 @@ static int do_write(const char *archive, enum pax_format fmt, char **files, int 
 /* ==== list / read mode ==================================================== */
 
 static void print_listing(const struct pax_member *m, int verbose)
+    __attribute__((nonnull(1)));
+static void print_listing(const struct pax_member *m, int verbose)
 {
 	if (!verbose) { printf("%s\n", m->name); return; }
 	{
@@ -1161,6 +1178,8 @@ static void print_listing(const struct pax_member *m, int verbose)
  * whose header was consumed but not materialized (unmatched pattern,
  * list mode, or a name-safety refusal) -- keeps the stream positioned at
  * the next header. Only PAX_REG/PAX_HARDLINK carry data of their own. */
+static void reader_skip_data(struct pax_reader *r, const struct pax_member *m)
+    __attribute__((nonnull(1, 2)));
 static void reader_skip_data(struct pax_reader *r, const struct pax_member *m)
 {
 	if (m->type == PAX_REG || m->type == PAX_HARDLINK) pax_reader_copy_data(r, m, -1);

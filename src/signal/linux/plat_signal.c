@@ -480,6 +480,8 @@ struct kernel_sigaction {
  * aarch64/x86_64, a two-word array on i386) -- one small helper instead
  * of duplicating an #if at each of this file's three real call sites. */
 static void kernel_sigaction_zero_mask(struct kernel_sigaction *act)
+    __attribute__((nonnull(1)));
+static void kernel_sigaction_zero_mask(struct kernel_sigaction *act)
 {
 #if defined(__i386__)
 	act->k_mask[0] = 0;
@@ -653,7 +655,7 @@ int __plat_sig_deliverable_to_other_process(void)
 /* name is required: name->Length is dereferenced unconditionally with no
  * guard. buf writes are bounds-checked via `j < bufsz - 1` at every step. */
 static void stop_event_path(const struct _UNICODE_STRING *name, char *buf, size_t bufsz)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 static void stop_event_path(const struct _UNICODE_STRING *name, char *buf, size_t bufsz)
 {
 	static const char prefix[] = "/tmp/.spicule-stopev.";
@@ -669,6 +671,9 @@ static void stop_event_path(const struct _UNICODE_STRING *name, char *buf, size_
 
 /* Opens-or-creates the backing file for `name` and hands back its
  * MAP_SHARED mapping plus whether THIS call created it. */
+static int open_shared_stop_event(const struct _UNICODE_STRING *name, int *created,
+                                  struct spicule_linux_sync **out)
+    __attribute__((nonnull(1, 2, 3)));
 static int open_shared_stop_event(const struct _UNICODE_STRING *name, int *created,
                                   struct spicule_linux_sync **out)
 {
@@ -723,6 +728,8 @@ int __plat_stop_event_probe(const struct _UNICODE_STRING *name, __plat_handle_t 
 /* Builds "/proc/<pid>/status" into buf. pid is always a real, positive
  * pid_t here: kill()'s pid<=0 arms are handled before this is reached. */
 static void proc_status_path(pid_t pid, char *buf, size_t bufsz)
+    __attribute__((nonnull(2)));
+static void proc_status_path(pid_t pid, char *buf, size_t bufsz)
 {
 	static const char prefix[] = "/proc/";
 	static const char suffix[] = "/status";
@@ -746,6 +753,8 @@ static void proc_status_path(pid_t pid, char *buf, size_t bufsz)
  * beginning with `field` ("SigCgt:" or "SigIgn:", proc(5)) and reports bit
  * (sig-1) of the hex bitmask that follows. Returns 0 (safe default: "not
  * proven nondefault") if `field` is never found. */
+static int status_field_bit(const char *buf, long n, const char *field, int sig)
+    __attribute__((nonnull(1, 3)));
 static int status_field_bit(const char *buf, long n, const char *field, int sig)
 {
 	long flen = 0, i;

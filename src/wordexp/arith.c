@@ -209,7 +209,7 @@ static int read_name(const char **pp, char *buf)
  * marked -- it is only written on the success return (`*out = v;
  * return 1;`), never on any of the several syntax-failure returns
  * above it, so there is no path on which every call writes it. */
-static int parse_int_const(const char *s, long *out) __attribute__((nonnull(1)));
+static int parse_int_const(const char *s, long *out) __attribute__((nonnull(1, 2)));
 static int parse_int_const(const char *s, long *out)
 {
 	char *end;

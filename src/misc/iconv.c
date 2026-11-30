@@ -141,6 +141,9 @@ int iconv_close(iconv_t cd consume(iconv_opened))
  * Never consumes anything on failure -- the caller has not advanced. */
 static size_t decode_utf8(const unsigned char *p, size_t n,
                           uint32_t *cp, int *err)
+    __attribute__((nonnull(1, 3, 4)));
+static size_t decode_utf8(const unsigned char *p, size_t n,
+                          uint32_t *cp, int *err)
 {
 	unsigned char b = p[0];
 	size_t len, i;
@@ -180,6 +183,9 @@ static size_t decode_utf8(const unsigned char *p, size_t n,
 
 static size_t decode_utf16le(const unsigned char *p, size_t n,
                              uint32_t *cp, int *err)
+    __attribute__((nonnull(1, 3, 4)));
+static size_t decode_utf16le(const unsigned char *p, size_t n,
+                             uint32_t *cp, int *err)
 {
 	uint32_t hi, lo;
 
@@ -198,6 +204,8 @@ static size_t decode_utf16le(const unsigned char *p, size_t n,
 /* Encode one character.  Returns the number of bytes it needs; writes
  * only if that many are available, and writes nothing otherwise, so the
  * caller can treat a short return as "stop just prior to" this input. */
+static size_t encode_utf8(uint32_t cp, unsigned char *p, size_t n)
+    __attribute__((nonnull(2)));
 static size_t encode_utf8(uint32_t cp, unsigned char *p, size_t n)
 {
 	size_t len = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
@@ -218,6 +226,8 @@ static size_t encode_utf8(uint32_t cp, unsigned char *p, size_t n)
 	return len;
 }
 
+static size_t encode_utf16le(uint32_t cp, unsigned char *p, size_t n)
+    __attribute__((nonnull(2)));
 static size_t encode_utf16le(uint32_t cp, unsigned char *p, size_t n)
 {
 	if (cp < 0x10000) {

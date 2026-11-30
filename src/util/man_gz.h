@@ -33,7 +33,8 @@
  * src/util/man.c's own man_read_page()), matching how a real gzip(1)
  * itself decides, since a compressed page need not be named ".gz" to
  * actually be compressed. `len` < 2 is never a match. */
-int man_looks_gzipped(const char *data, size_t len);
+int man_looks_gzipped(const char *data, size_t len)
+    __attribute__((nonnull(1)));
 
 /* Decompresses one RFC 1952 gzip member -- `in`/`inlen` starting at
  * the magic number -- into a fresh malloc'd buffer.

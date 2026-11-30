@@ -13,6 +13,8 @@
 /* Matches `text` (of length `len`) case-insensitively against one of
  * the three-letter `names`, returning lo+index on a match or -1. */
 static int match_name(const char *text, size_t len, int lo, int hi, const char *const *names)
+    __attribute__((nonnull(1)));
+static int match_name(const char *text, size_t len, int lo, int hi, const char *const *names)
 {
 	int i;
 
@@ -31,6 +33,8 @@ static int match_name(const char *text, size_t len, int lo, int hi, const char *
  * is nonzero only for the day-of-week field, where a literal 7 is
  * allowed and later folded to 0. Returns the value or -1 on a
  * malformed token. */
+static int parse_one(const char **pp, int lo, int hi, const char *const *names, int dow7)
+    __attribute__((nonnull(1)));
 static int parse_one(const char **pp, int lo, int hi, const char *const *names, int dow7)
 {
 	const char *p = *pp;

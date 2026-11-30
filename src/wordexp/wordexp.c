@@ -288,6 +288,8 @@ static int assign_param(struct assign_ctx *ctx, const char *name withtok(null_te
 }
 
 static void finish_assignments(struct assign_ctx *ctx, int restore)
+    __attribute__((nonnull(1)));
+static void finish_assignments(struct assign_ctx *ctx, int restore)
 {
 	struct assignment *a, *next;
 
@@ -1301,7 +1303,7 @@ nospace:
  * syntax whitespace is handled by the main scanner; IFS applies here,
  * to expansion results. */
 static int split_appended(struct fbuf *b, struct pv *out, int *active,
-                          size_t before) __attribute__((nonnull(1)));
+                          size_t before) __attribute__((nonnull(1, 2, 3)));
 static int split_appended(struct fbuf *b, struct pv *out, int *active,
                           size_t before)
 {
@@ -1340,7 +1342,7 @@ static int split_appended(struct fbuf *b, struct pv *out, int *active,
  * returns 0 and leaves *end alone.  Only the bare and fully-braced
  * spellings: "${@:-x}" and friends are other expansions this does not
  * implement, and must not be mistaken for this one. */
-static int at_or_star(const char *p, const char **end) __attribute__((nonnull(1)));
+static int at_or_star(const char *p, const char **end) __attribute__((nonnull(1, 2)));
 static int at_or_star(const char *p, const char **end)
 {
 	const char *q = p + 1;

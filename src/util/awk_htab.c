@@ -23,6 +23,8 @@
  * (this project's INTSAN lint policy would otherwise flag the multiply
  * as an unannotated, and therefore suspicious, overflow). */
 __wraps static size_t fnv1a(const char *s)
+    __attribute__((nonnull(1)));
+__wraps static size_t fnv1a(const char *s)
 {
 	size_t h = 2166136261u;
 	while (*s) { h ^= (unsigned char)*s++; h *= 16777619u; }

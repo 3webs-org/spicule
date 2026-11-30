@@ -172,6 +172,8 @@ static const char *const m4_builtin_names[BI_COUNT] = {
 struct m4_strbuf { char *data withtok(heap_allocated); size_t len, cap; };
 
 static int strbuf_append(struct m4_strbuf *b, const char *data, size_t n)
+    __attribute__((nonnull(1, 2)));
+static int strbuf_append(struct m4_strbuf *b, const char *data, size_t n)
 {
 	if (!n) {
 		if (!b->data) {
@@ -213,6 +215,8 @@ static int strbuf_append(struct m4_strbuf *b, const char *data, size_t n)
 /* Transfers ownership of b->data (or a fresh empty string, if nothing
  * was ever appended) to the caller.  b must not be reused afterward
  * without being reinitialized. */
+static char *strbuf_finalize(struct m4_strbuf *b)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *strbuf_finalize(struct m4_strbuf *b)
 {
@@ -235,12 +239,12 @@ struct m4_frame {
 struct m4_macro_def {
 	int is_builtin;
 	int builtin_id;
-	char *text withtok(heap_allocated);		/* NULL when is_builtin */
+	char *never_null text withtok(heap_allocated);		/* NULL when is_builtin */
 	struct m4_macro_def *down withtok(heap_allocated);	/* the pushdef()'d definition beneath, if any */
 };
 
 struct m4_macro {
-	char *name withtok(heap_allocated) withtok(null_terminated);
+	char *never_null name withtok(heap_allocated) withtok(null_terminated);
 	struct m4_macro_def *top withtok(heap_allocated);	/* current (topmost) definition, or NULL */
 	struct m4_macro *next withtok(heap_allocated);
 };
@@ -279,6 +283,8 @@ struct m4_state {
 /* ==== macro table ============================================================= */
 
 static struct m4_macro *lookup(struct m4_state *st, const char *name)
+    __attribute__((nonnull(1, 2)));
+static struct m4_macro *lookup(struct m4_state *st, const char *name)
 {
 	struct m4_macro *m;
 	/* OPEN LINT FINDING (spicule.CapabilityToken, "required ownership
@@ -297,6 +303,9 @@ static struct m4_macro *lookup(struct m4_state *st, const char *name)
  * the previous definition underneath (pushdef), push==0 replaces just
  * the top of the stack (define), matching m4.html's own wording for
  * each. */
+static void define_macro(struct m4_state *st, const char *name,
+	int is_builtin, int builtin_id, const char *text, int push)
+    __attribute__((nonnull(1, 2)));
 static void define_macro(struct m4_state *st, const char *name,
 	int is_builtin, int builtin_id, const char *text, int push)
 {
@@ -335,6 +344,8 @@ static void define_macro(struct m4_state *st, const char *name,
  * top -- m4.html: "shall delete all definitions (including those
  * preserved using the pushdef macro)". */
 static void remove_macro(struct m4_state *st, const char *name)
+    __attribute__((nonnull(1, 2)));
+static void remove_macro(struct m4_state *st, const char *name)
 {
 	struct m4_macro **pp = &st->macros;
 	while (*pp) {
@@ -358,6 +369,8 @@ static void remove_macro(struct m4_state *st, const char *name)
  * macro is fully removed, same end state as undefine() on a
  * single-definition name. */
 static void pop_one(struct m4_state *st, const char *name)
+    __attribute__((nonnull(1, 2)));
+static void pop_one(struct m4_state *st, const char *name)
 {
 	struct m4_macro *m = lookup(st, name);
 	struct m4_macro_def *old;
@@ -380,6 +393,8 @@ static void pop_one(struct m4_state *st, const char *name)
  * are left with the same open "not proven freed" class already
  * accepted in sort.c/join.c. */
 static void push_frame(struct m4_state *st, char *buf, size_t len)
+    __attribute__((nonnull(1)));
+static void push_frame(struct m4_state *st, char *buf, size_t len)
 {
 	struct m4_frame *f;
 	if (!len) { free(buf); return; }
@@ -390,6 +405,8 @@ static void push_frame(struct m4_state *st, char *buf, size_t len)
 	st->top = f;
 }
 
+static int getc_raw(struct m4_state *st)
+    __attribute__((nonnull(1)));
 static int getc_raw(struct m4_state *st)
 {
 	struct m4_frame *f;
@@ -410,6 +427,8 @@ static int getc_raw(struct m4_state *st)
  * the expansion replaces the call the byte lexically follows. One LIFO
  * stack for both makes "most recently pushed wins" automatic. */
 static void ungetc_raw(struct m4_state *st, int c)
+    __attribute__((nonnull(1)));
+static void ungetc_raw(struct m4_state *st, int c)
 {
 	char *buf;
 	if (c < 0) return;
@@ -426,7 +445,7 @@ static void ungetc_raw(struct m4_state *st, int c)
  * just-pushed macro expansion and the text beneath it, since pushback is
  * itself just another frame on the same input-frame stack. */
 static int peek_match(struct m4_state *st, const char *delim)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 static int peek_match(struct m4_state *st, const char *delim)
 {
 	size_t n = strlen(delim);
@@ -447,6 +466,8 @@ static int peek_match(struct m4_state *st, const char *delim)
 /* ==== output routing (stream/diversion) and the argument sink =============== */
 
 static void emit_str(struct m4_state *st, const char *data, size_t len)
+    __attribute__((nonnull(1, 2)));
+static void emit_str(struct m4_state *st, const char *data, size_t len)
 {
 	if (!len) return;
 	if (st->cur_divert < 0) return;			/* negative: discard */
@@ -460,6 +481,8 @@ static void emit_str(struct m4_state *st, const char *data, size_t len)
 /* buf==NULL routes through the current diversion (top-level/stream
  * context); buf!=NULL appends to the argument being collected. */
 static void out_put(struct m4_state *st, struct m4_strbuf *buf, const char *data, size_t len)
+    __attribute__((nonnull(1, 3)));
+static void out_put(struct m4_state *st, struct m4_strbuf *buf, const char *data, size_t len)
 {
 	if (buf) { if (!strbuf_append(buf, data, len)) st->had_error = 1; }
 	else emit_str(st, data, len);
@@ -469,6 +492,8 @@ static void out_put(struct m4_state *st, struct m4_strbuf *buf, const char *data
 
 static const char *argn(char **args, int nargs, int i)
 	__attribute__((returns_nonnull));
+static const char *argn(char **args, int nargs, int i)
+    __attribute__((nonnull(1)));
 static const char *argn(char **args, int nargs, int i)
 {
 	return (i < nargs && args[i]) ? args[i] : "";
@@ -488,6 +513,8 @@ static void free_args(char **args, int nargs)
  * eval()'s own EXPRESSION text uses a separate, C-literal-aware
  * tokenizer (ev_primary() below) since 0x/0-prefixed constants are
  * meaningful there. */
+static int parse_long_strict(const char *s, long *out)
+    __attribute__((nonnull(1, 2)));
 static int parse_long_strict(const char *s, long *out)
 {
 	char *end;
@@ -535,12 +562,16 @@ static int parse_builtin_sentinel(const char *s, int *id)
 
 struct m4_eval { const char *p; int err; int live; int depth; };
 
+static void ev_fail(struct m4_eval *e)
+    __attribute__((nonnull(1)));
 static void ev_fail(struct m4_eval *e) { if (e->live && !e->err) e->err = 1; }
 
 /* Shared by ev_primary()'s '(' case and ev_unary()'s self-recursion, so
  * a mix of the two (`eval(-(-(-(...))))`) is bounded by their COMBINED
  * depth. On hitting the cap this fails the expression and returns 0
  * without recursing further. */
+static int ev_depth_ok(struct m4_eval *e)
+    __attribute__((nonnull(1)));
 static int ev_depth_ok(struct m4_eval *e)
 {
 	if (++e->depth > M4_EVAL_MAX_DEPTH) {
@@ -551,6 +582,8 @@ static int ev_depth_ok(struct m4_eval *e)
 	return 1;
 }
 
+static void ev_ws(struct m4_eval *e)
+    __attribute__((nonnull(1)));
 static void ev_ws(struct m4_eval *e) { while (*e->p == ' ' || *e->p == '\t' || *e->p == '\n') e->p++; }
 
 static int32_t ev_wrap(uint32_t u)
@@ -562,8 +595,11 @@ static int32_t ev_wrap(uint32_t u)
 
 static int32_t ev_negate(int32_t v) { return ev_wrap(0u - (uint32_t)v); }
 
-static int32_t ev_lor(struct m4_eval *e);
+static int32_t ev_lor(struct m4_eval *e)
+    __attribute__((nonnull(1)));
 
+static int32_t ev_primary(struct m4_eval *e)
+    __attribute__((nonnull(1)));
 static int32_t ev_primary(struct m4_eval *e)
 {
 	int32_t v;
@@ -590,6 +626,8 @@ static int32_t ev_primary(struct m4_eval *e)
 }
 
 static int32_t ev_unary(struct m4_eval *e)
+    __attribute__((nonnull(1)));
+static int32_t ev_unary(struct m4_eval *e)
 {
 	ev_ws(e);
 	if (*e->p == '+' || *e->p == '-' || *e->p == '~' || *e->p == '!') {
@@ -609,6 +647,8 @@ static int32_t ev_unary(struct m4_eval *e)
 	return ev_primary(e);
 }
 
+static int32_t ev_mul(struct m4_eval *e)
+    __attribute__((nonnull(1)));
 static int32_t ev_mul(struct m4_eval *e)
 {
 	int32_t v = ev_unary(e);
@@ -641,6 +681,8 @@ static int32_t ev_mul(struct m4_eval *e)
 }
 
 static int32_t ev_add(struct m4_eval *e)
+    __attribute__((nonnull(1)));
+static int32_t ev_add(struct m4_eval *e)
 {
 	int32_t v = ev_mul(e);
 	for (;;) {
@@ -651,6 +693,8 @@ static int32_t ev_add(struct m4_eval *e)
 	}
 }
 
+static int32_t ev_shift(struct m4_eval *e)
+    __attribute__((nonnull(1)));
 static int32_t ev_shift(struct m4_eval *e)
 {
 	int32_t v = ev_add(e);
@@ -675,6 +719,8 @@ static int32_t ev_shift(struct m4_eval *e)
 }
 
 static int32_t ev_rel(struct m4_eval *e)
+    __attribute__((nonnull(1)));
+static int32_t ev_rel(struct m4_eval *e)
 {
 	int32_t v = ev_shift(e);
 	for (;;) {
@@ -688,6 +734,8 @@ static int32_t ev_rel(struct m4_eval *e)
 }
 
 static int32_t ev_eq(struct m4_eval *e)
+    __attribute__((nonnull(1)));
+static int32_t ev_eq(struct m4_eval *e)
 {
 	int32_t v = ev_rel(e);
 	for (;;) {
@@ -699,6 +747,8 @@ static int32_t ev_eq(struct m4_eval *e)
 }
 
 static int32_t ev_band(struct m4_eval *e)
+    __attribute__((nonnull(1)));
+static int32_t ev_band(struct m4_eval *e)
 {
 	int32_t v = ev_eq(e);
 	for (;;) {
@@ -708,6 +758,8 @@ static int32_t ev_band(struct m4_eval *e)
 	}
 }
 
+static int32_t ev_bxor(struct m4_eval *e)
+    __attribute__((nonnull(1)));
 static int32_t ev_bxor(struct m4_eval *e)
 {
 	int32_t v = ev_band(e);
@@ -719,6 +771,8 @@ static int32_t ev_bxor(struct m4_eval *e)
 }
 
 static int32_t ev_bor(struct m4_eval *e)
+    __attribute__((nonnull(1)));
+static int32_t ev_bor(struct m4_eval *e)
 {
 	int32_t v = ev_bxor(e);
 	for (;;) {
@@ -728,6 +782,8 @@ static int32_t ev_bor(struct m4_eval *e)
 	}
 }
 
+static int32_t ev_land(struct m4_eval *e)
+    __attribute__((nonnull(1)));
 static int32_t ev_land(struct m4_eval *e)
 {
 	int32_t v = ev_bor(e);
@@ -794,6 +850,8 @@ static char *format_radix(int32_t value, int radix __arith_range(2, 36),
 /* ==== tracing (minimal, see header comment) =================================== */
 
 static int is_traced(struct m4_state *st, const char *name)
+    __attribute__((nonnull(1, 2)));
+static int is_traced(struct m4_state *st, const char *name)
 {
 	struct m4_trace *t;
 	if (st->trace_all) return 1;
@@ -843,7 +901,7 @@ static void trace_print(const char *name, char **args, int nargs)
 {
 	int i;
 	fprintf(stderr, "m4trace: %s(", name);
-	for (i = 0; i < nargs; i++) fprintf(stderr, "%s%s", i ? "," : "", args[i]);
+	for (i = 0; args && i < nargs; i++) fprintf(stderr, "%s%s", i ? "," : "", args[i]);
 	fprintf(stderr, ")\n");
 }
 
@@ -870,7 +928,7 @@ static int slurp(FILE *f, char **out withtok(heap_allocated) out_only, size_t *o
 /* ==== builtins ================================================================ */
 
 static void install_definition(struct m4_state *st, const char *name, const char *rawtext, int push)
-    __attribute__((nonnull(3)));
+    __attribute__((nonnull(1, 2, 3)));
 static void install_definition(struct m4_state *st, const char *name, const char *rawtext, int push)
 {
 	int bid;
@@ -880,6 +938,8 @@ static void install_definition(struct m4_state *st, const char *name, const char
 		define_macro(st, name, 0, 0, rawtext, push);
 }
 
+static char *bi_define(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1, 2)));
 withtok(heap_allocated)
 static char *bi_define(struct m4_state *st, char **args, int nargs)
 {
@@ -889,6 +949,8 @@ static char *bi_define(struct m4_state *st, char **args, int nargs)
 	return strdup("");
 }
 
+static char *bi_pushdef(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1, 2)));
 withtok(heap_allocated)
 static char *bi_pushdef(struct m4_state *st, char **args, int nargs)
 {
@@ -898,6 +960,8 @@ static char *bi_pushdef(struct m4_state *st, char **args, int nargs)
 	return strdup("");
 }
 
+static char *bi_undefine(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(2)));
 withtok(heap_allocated)
 static char *bi_undefine(struct m4_state *st, char **args, int nargs)
 {
@@ -906,6 +970,8 @@ static char *bi_undefine(struct m4_state *st, char **args, int nargs)
 	return strdup("");
 }
 
+static char *bi_popdef(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(2)));
 withtok(heap_allocated)
 static char *bi_popdef(struct m4_state *st, char **args, int nargs)
 {
@@ -914,6 +980,8 @@ static char *bi_popdef(struct m4_state *st, char **args, int nargs)
 	return strdup("");
 }
 
+static char *bi_defn(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1, 2)));
 withtok(heap_allocated)
 static char *bi_defn(struct m4_state *st, char **args, int nargs)
 {
@@ -936,6 +1004,8 @@ static char *bi_defn(struct m4_state *st, char **args, int nargs)
 	return strbuf_finalize(&b);
 }
 
+static char *bi_ifdef(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1, 2)));
 withtok(heap_allocated)
 static char *bi_ifdef(struct m4_state *st, char **args, int nargs)
 {
@@ -943,6 +1013,8 @@ static char *bi_ifdef(struct m4_state *st, char **args, int nargs)
 	return strdup((m && m->top) ? argn(args, nargs, 1) : argn(args, nargs, 2));
 }
 
+static char *bi_ifelse(char **args, int nargs)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_ifelse(char **args, int nargs)
 {
@@ -956,7 +1028,7 @@ static char *bi_ifelse(char **args, int nargs)
 }
 
 static char *bi_shift(struct m4_state *st, char **args, int nargs)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 withtok(heap_allocated)
 static char *bi_shift(struct m4_state *st, char **args, int nargs)
 {
@@ -972,6 +1044,8 @@ static char *bi_shift(struct m4_state *st, char **args, int nargs)
 	return strbuf_finalize(&b);
 }
 
+static char *bi_changequote(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_changequote(struct m4_state *st, char **args, int nargs)
 {
@@ -987,6 +1061,8 @@ static char *bi_changequote(struct m4_state *st, char **args, int nargs)
 	return strdup("");
 }
 
+static char *bi_changecom(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_changecom(struct m4_state *st, char **args, int nargs)
 {
@@ -1011,6 +1087,8 @@ static char *bi_changecom(struct m4_state *st, char **args, int nargs)
 	return strdup("");
 }
 
+static char *bi_include(struct m4_state *st, const char *path, int required)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_include(struct m4_state *st, const char *path, int required)
 {
@@ -1029,6 +1107,8 @@ static char *bi_include(struct m4_state *st, const char *path, int required)
 	return buf;
 }
 
+static char *bi_divert(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_divert(struct m4_state *st, char **args, int nargs)
 {
@@ -1049,6 +1129,8 @@ static char *bi_divert(struct m4_state *st, char **args, int nargs)
 }
 
 static void undivert_one(struct m4_state *st, int n)
+    __attribute__((nonnull(1)));
+static void undivert_one(struct m4_state *st, int n)
 {
 	if (n < 1 || n > 9 || !st->div[n].len) return;
 	emit_str(st, st->div[n].data, st->div[n].len);
@@ -1056,6 +1138,8 @@ static void undivert_one(struct m4_state *st, int n)
 	if (st->div[n].data) st->div[n].data[0] = 0;
 }
 
+static char *bi_undivert(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_undivert(struct m4_state *st, char **args, int nargs)
 {
@@ -1092,6 +1176,8 @@ static char *bi_index(const char *s, const char *sub)
 withtok(heap_allocated)
 static char *bi_substr(struct m4_state *st, const char *s, const char *start_s, const char *len_s)
     __attribute__((nonnull(2)));
+static char *bi_substr(struct m4_state *st, const char *s, const char *start_s, const char *len_s)
+    __attribute__((nonnull(1, 3)));
 static char *bi_substr(struct m4_state *st, const char *s, const char *start_s, const char *len_s)
 {
 	long start, len = 0;
@@ -1155,6 +1241,8 @@ static void dump_one(struct m4_macro *m)
 	else fprintf(stderr, "%s:\t%s\n", m->name, m->top->text);
 }
 
+static char *bi_dumpdef(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_dumpdef(struct m4_state *st, char **args, int nargs)
 {
@@ -1171,6 +1259,8 @@ static char *bi_dumpdef(struct m4_state *st, char **args, int nargs)
 	return strdup("");
 }
 
+static char *bi_eval(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1, 2)));
 withtok(heap_allocated)
 static char *bi_eval(struct m4_state *st, char **args, int nargs)
 {
@@ -1196,6 +1286,8 @@ static char *bi_eval(struct m4_state *st, char **args, int nargs)
 	return format_radix(v, (int)radix, (int)width);
 }
 
+static char *bi_incr(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1, 2)));
 withtok(heap_allocated)
 static char *bi_incr(struct m4_state *st, char **args, int nargs)
 {
@@ -1206,6 +1298,8 @@ static char *bi_incr(struct m4_state *st, char **args, int nargs)
 	return strdup(buf);
 }
 
+static char *bi_decr(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1, 2)));
 withtok(heap_allocated)
 static char *bi_decr(struct m4_state *st, char **args, int nargs)
 {
@@ -1216,6 +1310,8 @@ static char *bi_decr(struct m4_state *st, char **args, int nargs)
 	return strdup(buf);
 }
 
+static char *bi_syscmd(struct m4_state *st, const char *cmd)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_syscmd(struct m4_state *st, const char *cmd)
 {
@@ -1234,6 +1330,8 @@ static char *bi_syscmd(struct m4_state *st, const char *cmd)
 	return strdup("");
 }
 
+static char *bi_sysval(struct m4_state *st)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_sysval(struct m4_state *st)
 {
@@ -1267,6 +1365,8 @@ withtok(heap_allocated)
 static char *bi_mkstemp(struct m4_state *st, const char *tmpl)
     __attribute__((nonnull(2)));
 static char *bi_mkstemp(struct m4_state *st, const char *tmpl)
+    __attribute__((nonnull(1)));
+static char *bi_mkstemp(struct m4_state *st, const char *tmpl)
 {
 	char buf[PATH_MAX];
 	int fd;
@@ -1286,6 +1386,8 @@ static char *bi_mkstemp(struct m4_state *st, const char *tmpl)
 	return strdup(buf);
 }
 
+static char *bi_m4exit(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1, 2)));
 withtok(heap_allocated)
 static char *bi_m4exit(struct m4_state *st, char **args, int nargs)
 {
@@ -1307,6 +1409,8 @@ static char *bi_m4exit(struct m4_state *st, char **args, int nargs)
 withtok(heap_allocated)
 static char *bi_m4wrap(struct m4_state *st, char **args, int nargs)
 	__attribute__((nonnull(1)));
+static char *bi_m4wrap(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1, 2)));
 static char *bi_m4wrap(struct m4_state *st, char **args, int nargs)
 {
 	char *copy = strdup(argn(args, nargs, 0));
@@ -1330,6 +1434,8 @@ static char *bi_m4wrap(struct m4_state *st, char **args, int nargs)
 	return strdup("");
 }
 
+static char *bi_traceon(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_traceon(struct m4_state *st, char **args, int nargs)
 {
@@ -1338,6 +1444,8 @@ static char *bi_traceon(struct m4_state *st, char **args, int nargs)
 	return strdup("");
 }
 
+static char *bi_traceoff(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_traceoff(struct m4_state *st, char **args, int nargs)
 {
@@ -1362,6 +1470,8 @@ static char *bi_traceoff(struct m4_state *st, char **args, int nargs)
 withtok(heap_allocated)
 static char *call_builtin(struct m4_state *st, int id, char **args, int nargs)
     __attribute__((nonnull(1)));
+static char *call_builtin(struct m4_state *st, int id, char **args, int nargs)
+    __attribute__((nonnull(3)));
 withtok(heap_allocated)
 static char *call_builtin(struct m4_state *st, int id, char **args, int nargs)
 {
@@ -1407,6 +1517,8 @@ static char *call_builtin(struct m4_state *st, int id, char **args, int nargs)
 withtok(heap_allocated)
 static char *build_user_expansion(const char *name, const char *body, char **args, int nargs, struct m4_state *st)
     __attribute__((nonnull(1, 2, 5)));
+static char *build_user_expansion(const char *name, const char *body, char **args, int nargs, struct m4_state *st)
+    __attribute__((nonnull(3)));
 static char *build_user_expansion(const char *name, const char *body, char **args, int nargs, struct m4_state *st)
 {
 	struct m4_strbuf out;
@@ -1457,10 +1569,14 @@ static char *build_user_expansion(const char *name, const char *body, char **arg
 static int is_namestart(int c) { return isalpha((unsigned char)c) || c == '_'; }
 static int is_namechar(int c) { return isalnum((unsigned char)c) || c == '_'; }
 
-static int scan(struct m4_state *st, struct m4_strbuf *buf, int in_arg);
+static int scan(struct m4_state *st, struct m4_strbuf *buf, int in_arg)
+    __attribute__((nonnull(1)));
 static char **collect_args(struct m4_state *st, int *out_nargs);
-static void dispatch_macro(struct m4_state *st, struct m4_macro *m, const char *name);
+static void dispatch_macro(struct m4_state *st, struct m4_macro *m, const char *name)
+    __attribute__((nonnull(1, 2, 3)));
 
+static void skip_ws(struct m4_state *st)
+    __attribute__((nonnull(1)));
 static void skip_ws(struct m4_state *st)
 {
 	for (;;) {
@@ -1474,6 +1590,8 @@ static void skip_ws(struct m4_state *st)
  * (via peek_match()).  Nesting is depth-counted: an inner left-quote
  * increases depth and is itself kept as literal content; only the
  * transition from depth 1 to 0 is the true, delimiter-stripped close. */
+static void read_quoted_into(struct m4_state *st, struct m4_strbuf *buf)
+    __attribute__((nonnull(1)));
 static void read_quoted_into(struct m4_state *st, struct m4_strbuf *buf)
 {
 	int depth = 1;
@@ -1556,6 +1674,8 @@ static int scan(struct m4_state *st, struct m4_strbuf *buf, int in_arg)
 	}
 }
 
+static char **collect_args(struct m4_state *st, int *out_nargs)
+    __attribute__((nonnull(1, 2)));
 static char **collect_args(struct m4_state *st, int *out_nargs)
 {
 	char **args = NULL;
@@ -1679,6 +1799,8 @@ static void m4_init(struct m4_state *st)
 	for (i = 0; i < BI_COUNT; i++) define_macro(st, m4_builtin_names[i], 1, i, NULL, 0);
 }
 
+static void m4_free(struct m4_state *st consume(heap_allocated))
+    __attribute__((nonnull(1)));
 static void m4_free(struct m4_state *st consume(heap_allocated))
 {
 	int i;

@@ -231,6 +231,8 @@ static long futex_wake(int *uaddr, int count)
  * spicule_linux_sync itself lives in src/internal/linux/sync.h, shared with
  * named semaphores and stop-events. */
 static int alloc_sync(struct spicule_linux_sync **out)
+    __attribute__((nonnull(1)));
+static int alloc_sync(struct spicule_linux_sync **out)
 {
 	long ret = raw_syscall(SYS_mmap, 0, (long)sizeof(struct spicule_linux_sync),
 	                       PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
@@ -805,6 +807,8 @@ int __plat_wait_any(__plat_handle_t *handles, unsigned count, int alertable, // 
 #define MAP_SHARED_LX 0x01
 
 static void named_sem_path(const char *name, char *buf, size_t bufsz)
+    __attribute__((nonnull(1, 2)));
+static void named_sem_path(const char *name, char *buf, size_t bufsz)
 {
 	static const char prefix[] = "/tmp/.spicule-sem.";
 	size_t plen = sizeof(prefix) - 1, i, j = 0;
@@ -821,6 +825,9 @@ static void named_sem_path(const char *name, char *buf, size_t bufsz)
  * a plain open() that can, in principle, observe the file before the
  * first process's ftruncate() has run. Narrow in practice; a real fix
  * would retry the mmap on failure. */
+static int map_named_sem(const char *name, long flags, long mode,
+                         struct spicule_linux_sync **out)
+    __attribute__((nonnull(1, 4)));
 static int map_named_sem(const char *name, long flags, long mode,
                          struct spicule_linux_sync **out)
 {
@@ -897,6 +904,8 @@ int __plat_named_semaphore_open_or_create(const char *name, long initial, // NOL
  * already uses, under its own path prefix so a mutant name can never
  * collide with a semaphore name that happens to hash to the same
  * bytes. */
+static void named_mutant_path(const char *name, char *buf, size_t bufsz)
+    __attribute__((nonnull(1, 2)));
 static void named_mutant_path(const char *name, char *buf, size_t bufsz)
 {
 	static const char prefix[] = "/tmp/.spicule-mutant.";

@@ -109,6 +109,8 @@ static int create_semaphore(__plat_handle_t *output)
 }
 
 static int owned_by(const struct mutex_data *data, struct __pthread *thread)
+    __attribute__((nonnull(1)));
+static int owned_by(const struct mutex_data *data, struct __pthread *thread)
 {
 	/* fork() preserves addresses, so the child's pthread control block can
 	 * match the parent's pointer value; a process-shared recursive mutex

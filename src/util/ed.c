@@ -143,7 +143,7 @@ static void ed_sighup_handler(int sig)
 /* ==== core state ========================================================= */
 
 struct ed {
-	char **lines;		/* owned strings, lines[i] is 1-based line i+1 */
+	char **never_null lines;		/* owned strings, lines[i] is 1-based line i+1 */
 	size_t nlines, cap;
 	long cur;		/* 0 only when the buffer is empty */
 
@@ -258,6 +258,8 @@ static void skip_blanks(const char **pp)
 }
 
 static void ed_seterr(struct ed *ed, const char *msg)
+    __attribute__((nonnull(1)));
+static void ed_seterr(struct ed *ed, const char *msg)
 {
 	ed->errmsg = msg;
 	ed->had_error = 1;
@@ -270,6 +272,8 @@ static void ed_seterr(struct ed *ed, const char *msg)
  * goes to stdout like any other print command's output, not through
  * __util_diagf(). */
 static int ed_fail(struct ed *ed, const char *msg)
+    __attribute__((nonnull(1)));
+static int ed_fail(struct ed *ed, const char *msg)
 {
 	ed_seterr(ed, msg);
 	fputs("?\n", stdout);
@@ -280,6 +284,8 @@ static int ed_fail(struct ed *ed, const char *msg)
 /* File-related failures (a real errno from open/fopen) are reported
  * with the OS's own strerror() text -- genuinely more useful than a
  * bare `?`, and what real ed implementations do. */
+static int ed_fail_file(struct ed *ed, const char *path, int err)
+    __attribute__((nonnull(1)));
 static int ed_fail_file(struct ed *ed, const char *path, int err)
 {
 	ed_seterr(ed, "file error");
@@ -355,7 +361,7 @@ static void marks_shift_delete(struct ed *ed, long from, long to)
 /* Inserts `count` already-heap-owned line pointers so they become
  * lines [after_line+1 .. after_line+count]; after_line may be 0. */
 static int buf_insert_after(struct ed *ed, long after_line, char **newlines, size_t count)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 3)));
 static int buf_insert_after(struct ed *ed, long after_line, char **newlines, size_t count)
 {
 	size_t at = (size_t)after_line, i;
@@ -585,6 +591,8 @@ static void print_l_format(FILE *out, const char *text)
 }
 
 static void ed_print_range(struct ed *ed, long from, long to, int fmt)
+    __attribute__((nonnull(1)));
+static void ed_print_range(struct ed *ed, long from, long to, int fmt)
 {
 	long i;
 	/* Callers only ever pass a valid 1 <= from <= to <= ed->nlines range,
@@ -794,12 +802,16 @@ static void resolve_default(const struct range *rg, long def_a, long def_b, long
 }
 
 static int require_eol(struct ed *ed, const char *p)
+    __attribute__((nonnull(2)));
+static int require_eol(struct ed *ed, const char *p)
 {
 	skip_blanks(&p);
 	if (*p) return ed_fail(ed, "trailing garbage");
 	return 0;
 }
 
+static int parse_trailing_suffix(struct ed *ed, const char *p, int *fmt)
+    __attribute__((nonnull(2, 3)));
 static int parse_trailing_suffix(struct ed *ed, const char *p, int *fmt)
 {
 	skip_blanks(&p);
@@ -1674,6 +1686,8 @@ static int ed_exec_one(struct ed *ed, const char *cmdline, struct linesrc *texts
 /* ==== SIGHUP best-effort save ============================================= */
 
 static void ed_hup_save(struct ed *ed)
+    __attribute__((nonnull(1)));
+static void ed_hup_save(struct ed *ed)
 {
 	FILE *f;
 	if (!ed->modified || !ed->nlines) return;
@@ -1685,6 +1699,8 @@ static void ed_hup_save(struct ed *ed)
 
 /* ==== cleanup ============================================================== */
 
+static void ed_free(struct ed *ed)
+    __attribute__((nonnull(1)));
 static void ed_free(struct ed *ed)
 {
 	free_string_array(ed->lines, ed->nlines);

@@ -90,6 +90,9 @@ static struct field *fields_grow(
  * a false return. */
 static int field_reserve(struct field **out withtok(heap_allocated), size_t *cap,
                          size_t n)
+    __attribute__((nonnull(1, 2)));
+static int field_reserve(struct field **out withtok(heap_allocated), size_t *cap,
+                         size_t n)
 {
 	struct field *g;
 
@@ -166,6 +169,8 @@ static void join_write(const char *p, size_t len)
  * false conditional-leak finding on read_all()'s fopen() (same idiom as
  * src/util/sed.c's script_buf_append_file()). */
 static int read_all_failure(FILE *f, int use_stdin, int error)
+    __attribute__((nonnull(1)));
+static int read_all_failure(FILE *f, int use_stdin, int error)
 {
 	/* Closing is cleanup after the read/allocation failure already
 	 * happened; restore the primary errno for diagnosis. */
@@ -178,6 +183,9 @@ static int read_all_failure(FILE *f, int use_stdin, int error)
  * getline()/malloc()/realloc() call (*nout reflects how many) -- every
  * caller below frees that partial result via free_jlines() rather than
  * treating a negative return as "*out is untouched". */
+static int read_all(const char *path, struct jline **out withtok(heap_allocated),
+                    size_t *nout, int have_delim, char delim)
+    __attribute__((nonnull(1, 2, 3)));
 static int read_all(const char *path, struct jline **out withtok(heap_allocated),
                     size_t *nout, int have_delim, char delim)
 {
@@ -238,6 +246,8 @@ static int read_all(const char *path, struct jline **out withtok(heap_allocated)
 
 /* Always returns either "" or a real slice of l->text -- never NULL. */
 __attribute__((returns_nonnull))
+static const char *field_ptr(const struct jline *l, int field1based, size_t *outlen)
+    __attribute__((nonnull(3)));
 static const char *field_ptr(const struct jline *l, int field1based, size_t *outlen)
 {
 	if (!l || field1based < 1 || (size_t)(field1based - 1) >= l->nfields) { *outlen = 0; return ""; }
@@ -379,6 +389,9 @@ static void print_o(const struct outspec *specs, size_t nspecs, const struct jli
 
 /* val is always -o's own argv-derived argument, never NULL. */
 __attribute__((nonnull(1)))
+static int parse_o_list(const char *val, struct outspec **specs withtok(heap_allocated),
+                        size_t *nspecs, size_t *cap)
+    __attribute__((nonnull(2, 3, 4)));
 static int parse_o_list(const char *val, struct outspec **specs withtok(heap_allocated),
                         size_t *nspecs, size_t *cap)
 {
