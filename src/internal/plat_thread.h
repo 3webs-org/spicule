@@ -351,9 +351,6 @@ int __plat_thread_queue_apc(__plat_handle_t h, __plat_apc_fn fn, void *arg1,
  * TLS, so an APC routine or exception handler must check this before it
  * touches any __thread variable. Always nonzero on Linux and Darwin. */
 int __plat_thread_tls_ready(void);
-/* Queue fn(arg1, arg2, 0) on the calling thread. On NT the loader drains
- * it with NtTestAlert() once thread initialization, TLS included, is done. */
-int __plat_thread_queue_apc_self(__plat_apc_fn fn, void *arg1, void *arg2);
 /* Force `h` -- which the caller has already suspended -- to resume
  * execution at `target` (a _Noreturn trampoline) rather than wherever it
  * was interrupted.  The GetContextThread/patch-one-field/SetContextThread

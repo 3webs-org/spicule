@@ -143,6 +143,18 @@ static unsigned __PLAT_APC_CALL thread_entry(void *argument)
 	 * than from pthread_create(). */
 	__plat_thread_tls_fixup();
 	__pthread_adopt_current(self);
+	{
+		int sig;
+		for (sig = 1; sig < _NSIG; sig++) {
+			unsigned n = __atomic_exchange_n(&self->early_signals[sig], 0,
+			                                 __ATOMIC_RELAXED);
+			while (n--) {
+				__sig_lock();
+				(void)__raise_thread_internal(sig);
+				__sig_unlock();
+			}
+		}
+	}
 	result = self->start(self->argument);
 	finish(self, result);
 	__plat_thread_tls_release();
