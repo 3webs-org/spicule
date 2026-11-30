@@ -62,3 +62,14 @@ int fail_with_allocation(char **p withtok(heap_allocated) out_only)
 	if (!*p) return -1;
 	return 1; /* allocation-lifetime-expect: out_on_success function returns failure with an allocation in an out parameter */
 }
+
+/* The same through an owning field of a struct out parameter. */
+int fail_with_field_allocation(struct owned_box *b) out_on_success;
+int fail_with_field_allocation(struct owned_box *b)
+{
+	char *m = malloc(8);
+	if (!m) return -1;
+	free(b->text);
+	b->text = m;
+	return 2; /* allocation-lifetime-expect: out_on_success function returns failure with an allocation in an out parameter */
+}

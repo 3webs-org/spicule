@@ -1817,8 +1817,13 @@ public:
       return;
     for (const ParmVarDecl *Parameter : Function->parameters()) {
       QualType Type = Parameter->getType();
-      if (!Type->isPointerType() || !Type->getPointeeType()->isPointerType() ||
-          !annotationFamily(Parameter, "withtok:"))
+      if (!Type->isPointerType())
+        continue;
+      QualType Pointee = Type->getPointeeType();
+      bool Owning = Pointee->isPointerType()
+                        ? annotationFamily(Parameter, "withtok:") != nullptr
+                        : !Pointee.isConstQualified() && hasOwningFields(Pointee);
+      if (!Owning)
         continue;
       const MemRegion *Slot =
           Failure->getSVal(Failure->getRegion(Parameter, C.getLocationContext()))
