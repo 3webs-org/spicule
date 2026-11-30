@@ -324,7 +324,7 @@ int __sh_print_list(FILE *f, const struct sh_list *list);
  * an honest "command not found". */
 struct sh_builtin_ctx {
 	int argc;             /* expanded argv count, argv[0] is the name */
-	char **argv;
+	char **never_null argv;
 	int env_mutate;       /* 0: this invocation's effect on the shell
 	                       * execution environment (XCU 2.12) is going
 	                       * to be discarded -- e.g. one stage of a
