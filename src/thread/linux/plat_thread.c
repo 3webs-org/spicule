@@ -924,6 +924,7 @@ static void named_mutant_path(const char *name, char *buf, size_t bufsz)
  * or observes them half-written. */
 int __plat_named_mutant_acquire(const char *name, __plat_handle_t *out)
 {
+	__plat_handle_t handle;
 	char path[160];
 	struct spicule_linux_sync *obj;
 	long fd, r;
@@ -958,8 +959,12 @@ int __plat_named_mutant_acquire(const char *name, __plat_handle_t *out)
 			raw_syscall(SYS_sched_yield, 0L, 0L, 0L, 0L, 0L, 0L);
 	}
 
-	__plat_wait_one((__plat_handle_t)obj, 0, 0, 0);
-	*out = (__plat_handle_t)obj;
+	handle = (__plat_handle_t)obj;
+	/* A successful mmap() without MAP_FIXED never returns page 0
+	 * (vm.mmap_min_addr keeps it unmappable), so this never fails. */
+	if (!handle) { errno = ENOMEM; return -1; }
+	__plat_wait_one(handle, 0, 0, 0);
+	*out = handle;
 	return 0;
 }
 

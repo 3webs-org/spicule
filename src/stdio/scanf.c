@@ -359,6 +359,8 @@ static int hexval(int c)
  * the long one ("infinity").  A spelling that stops in between ("infi")
  * is still consumed in full and is a matching failure.  1 if matched, 0
  * if not, -1 out of memory.  c is the first character, already read. */
+static int scanword(struct fld *fl, struct nbuf *b, const char *word, int least, int c)
+    __attribute__((nonnull(1, 2, 3)));
 static int scanword(struct fld *fl, struct nbuf *b, const char *word, int least, int c) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	int i = 0, ok = 0;
@@ -858,6 +860,9 @@ static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 				 * naming where to leave the allocated buffer -- so
 				 * `arg` and `dst` differ from here on. */
 				void *arg = assign ? va_arg(ap, void *) : 0;
+				/* A NULL destination is undefined (C 7.21.6.2p10); stop
+				 * matching here rather than store through it. */
+				if (assign && !arg) goto done;
 				int wout = lm == LM_l;
 				int alc = alloc && assign;
 				struct abuf ab;
@@ -881,6 +886,7 @@ static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 				 * too: there are no more units that could complete it */
 				if (!mbsinit(&mbs)) { ilseq = 1; ab_free(&ab); goto done; }
 				if (nu == 0) { ab_free(&ab); goto done; }
+				if (alc && !ab.p) { oom = 1; goto done; }
 				if (alc) { store_term(ab.p, nn, wout); ab_give(&ab, arg, nn + 1); nmatched++; }
 				else if (assign) { store_term(dst, nn, wout); nmatched++; }
 				break;
@@ -893,6 +899,9 @@ static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 				 * this suite audits against POSIX.)  No null is added,
 				 * so an 'm' buffer is sized to exactly what was stored. */
 				void *arg = assign ? va_arg(ap, void *) : 0;
+				/* A NULL destination is undefined (C 7.21.6.2p10); stop
+				 * matching here rather than store through it. */
+				if (assign && !arg) goto done;
 				int wout = lm == LM_l;
 				int alc = alloc && assign;
 				struct abuf ab;
@@ -924,6 +933,9 @@ static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 				 * point of use, with a further indirection when 'm' is
 				 * present. */
 				void *arg = assign ? va_arg(ap, void *) : 0;
+				/* A NULL destination is undefined (C 7.21.6.2p10); stop
+				 * matching here rather than store through it. */
+				if (assign && !arg) goto done;
 				int wout = lm == LM_l;
 				int alc = alloc && assign;
 				struct abuf ab;
@@ -969,6 +981,7 @@ static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 				unrd(&sc, c);
 				if (!mbsinit(&mbs)) { ilseq = 1; ab_free(&ab); goto done; }
 				if (nu == 0) { ab_free(&ab); if (c == EOF) gotEOF = 1; goto done; }
+				if (alc && !ab.p) { oom = 1; goto done; }
 				if (alc) { store_term(ab.p, nn, wout); ab_give(&ab, arg, nn + 1); nmatched++; }
 				else if (assign) { store_term(dst, nn, wout); nmatched++; }
 				break;
