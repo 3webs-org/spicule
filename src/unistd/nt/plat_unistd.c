@@ -169,10 +169,12 @@ NTSTATUS __pipe_handles(HANDLE *rp, HANDLE *wp, int inherit)
 
 	for (; pfx[i]; i++) name[i] = (unsigned char)pfx[i];
 	/* "<pid>.<serial>" in hex */
-	i = __nt_append_hex32(name, i, pid);
+	__nt_append_hex32(name + i, pid);
+	i += 8;
 	name[i++] = '.';
 	serial++;
-	i = __nt_append_hex32(name, i, serial);
+	__nt_append_hex32(name + i, serial);
+	i += 8;
 	name[i] = 0;
 	us.Buffer = name;
 	if ((size_t)i > __US_MAX_WCHARS) return STATUS_NAME_TOO_LONG;
@@ -938,7 +940,8 @@ static void pgid_event_name(pid_t pid, WCHAR name[48], UNICODE_STRING *us)
 	int i = 0;
 
 	for (; prefix[i]; i++) name[i] = (unsigned char)prefix[i];
-	i = __nt_append_hex32(name, i, (unsigned)pid);
+	__nt_append_hex32(name + i, (unsigned)pid);
+	i += 8;
 	name[i] = 0;
 	us->Buffer = name;
 	if ((size_t)i > __US_MAX_WCHARS) {

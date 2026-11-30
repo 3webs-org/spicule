@@ -679,6 +679,7 @@ static inline long __ticks_to_unix_nsec(long long t)
 	delta = (unsigned long long)__TICKS_1601_TO_1970 - (unsigned long long)t;
 	return -(long)(delta % __TICKS_PER_SEC) * 100;
 }
+static inline int __unix_to_ticks(long long sec, long nsec, long long *result) __attribute__((nonnull(3)));
 static inline int __unix_to_ticks(long long sec, long nsec, long long *result)
 {
 	long long ticks, subsecond = nsec / 100;
@@ -697,6 +698,8 @@ static inline int __unix_to_ticks(long long sec, long nsec, long long *result)
  * counters out of unchecked arithmetic so a malformed response cannot turn
  * into libc UB before it can be rejected. */
 static inline int __clock_combine_cpu_ticks(long long kernel,
+	long long user, long long *result) __attribute__((nonnull(3)));
+static inline int __clock_combine_cpu_ticks(long long kernel,
 	long long user, long long *result)
 {
 	if (kernel < 0 || user < 0 || kernel > INT64_MAX - user) return 0;
@@ -704,6 +707,8 @@ static inline int __clock_combine_cpu_ticks(long long kernel,
 	return 1;
 }
 
+static inline int __clock_qpc_to_timespec(long long count, long long freq,
+	long long *sec, long *nsec) __attribute__((nonnull(3, 4)));
 static inline int __clock_qpc_to_timespec(long long count, long long freq,
 	long long *sec, long *nsec)
 {
@@ -718,6 +723,8 @@ static inline int __clock_qpc_to_timespec(long long count, long long freq,
 	return 1;
 }
 
+static inline int __clock_qpc_resolution(long long freq,
+	long long *sec, long *nsec) __attribute__((nonnull(2, 3)));
 static inline int __clock_qpc_resolution(long long freq,
 	long long *sec, long *nsec)
 {
@@ -737,6 +744,8 @@ static inline int __clock_qpc_resolution(long long freq,
  * the successful operation should only produce nonnegative values.  Keep a
  * malformed kernel/stub response out of signed arithmetic in the callers. */
 static inline int __file_offset_add(long long base, long long delta,
+	long long *result) __attribute__((nonnull(3)));
+static inline int __file_offset_add(long long base, long long delta,
 	long long *result)
 {
 	if (base < 0) return 0;
@@ -746,6 +755,8 @@ static inline int __file_offset_add(long long base, long long delta,
 	return 1;
 }
 
+static inline int __file_remaining_count(long long end, long long pos,
+	int *result) __attribute__((nonnull(3)));
 static inline int __file_remaining_count(long long end, long long pos,
 	int *result)
 {
@@ -758,6 +769,8 @@ static inline int __file_remaining_count(long long end, long long pos,
 }
 
 static inline int __file_allocation_blocks(long long allocation,
+	long long *result) __attribute__((nonnull(2)));
+static inline int __file_allocation_blocks(long long allocation,
 	long long *result)
 {
 	if (allocation < 0) return 0;
@@ -765,6 +778,7 @@ static inline int __file_allocation_blocks(long long allocation,
 	return 1;
 }
 
+static inline int __size_add_checked(size_t left, size_t right, size_t *result) __attribute__((nonnull(3)));
 static inline int __size_add_checked(size_t left, size_t right, size_t *result)
 {
 	if (right > (size_t)-1 - left) return 0;
@@ -772,6 +786,7 @@ static inline int __size_add_checked(size_t left, size_t right, size_t *result)
 	return 1;
 }
 
+static inline int __size_mul_checked(size_t left, size_t right, size_t *result) __attribute__((nonnull(3)));
 static inline int __size_mul_checked(size_t left, size_t right, size_t *result)
 {
 	if (right && left > (size_t)-1 / right) return 0;
@@ -782,6 +797,7 @@ static inline int __size_mul_checked(size_t left, size_t right, size_t *result)
 /* Size the buffers passed through ntdll's ULONG-length UTF conversion
  * interfaces.  These checks cover both size_t arithmetic and the narrower
  * length fields before either value is cast. */
+static inline int __utf8_to_utf16_allocation(size_t bytes, size_t *allocation) __attribute__((nonnull(2)));
 static inline int __utf8_to_utf16_allocation(size_t bytes, size_t *allocation)
 {
 	size_t units;
@@ -790,12 +806,14 @@ static inline int __utf8_to_utf16_allocation(size_t bytes, size_t *allocation)
 	       __size_mul_checked(units, sizeof(WCHAR), allocation);
 }
 
+static inline int __utf16_input_bytes(size_t units, size_t *bytes) __attribute__((nonnull(2)));
 static inline int __utf16_input_bytes(size_t units, size_t *bytes)
 {
 	return units <= UINT32_MAX / sizeof(WCHAR) &&
 	       __size_mul_checked(units, sizeof(WCHAR), bytes);
 }
 
+static inline int __utf16_to_utf8_capacity(size_t units, size_t *capacity) __attribute__((nonnull(2)));
 static inline int __utf16_to_utf8_capacity(size_t units, size_t *capacity)
 {
 	size_t bytes;
@@ -812,23 +830,26 @@ static inline int __nt_is_drive_letter(int c)
 	return (c | 0x20) >= 'a' && (c | 0x20) <= 'z';
 }
 
-/* Appends the 8 lowercase hex digits of val, most significant first, to
- * name starting at index i, and returns the index just past them.  Used
- * to build the fixed-width hex-pid/serial suffix of named NT kernel
- * objects (pipes, mutants, events) from several unrelated call sites. */
-static inline int __nt_append_hex32(WCHAR *name, int i, unsigned val)
+/* Writes the 8 lowercase hex digits of val, most significant first, to
+ * out[0..7].  Used to build the fixed-width hex-pid/serial suffix of named
+ * NT kernel objects (pipes, mutants, events) from several unrelated call
+ * sites, each of which passes the position to write at. */
+static inline void __nt_append_hex32(WCHAR *out withtok(writable_elements(8)), unsigned val) __attribute__((nonnull(1)));
+static inline void __nt_append_hex32(WCHAR *out withtok(writable_elements(8)), unsigned val)
 {
 	static const char digits[] = "0123456789abcdef";
-	int shift;
-	for (shift = 28; shift >= 0; shift -= 4)
-		name[i++] = (unsigned char)digits[(val >> shift) & 15];
-	return i;
+	int k;
+	for (k = 0; k < 8; k++)
+		out[k] = (unsigned char)digits[(val >> (28 - 4 * k)) & 15];
 }
 
 /* Choose a geometrically grown array capacity without letting either the
  * requested element count or its byte size wrap.  Growth is bounded by the
  * machine word width: when another doubling would exceed the representable
  * byte limit, use the exact requested capacity instead. */
+static inline int __array_next_capacity(size_t current, size_t used, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+	size_t additional, size_t initial, size_t element_size, size_t *result) __attribute__((nonnull(6)));
+capacity_on_success(result, used, additional)
 static inline int __array_next_capacity(size_t current, size_t used, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 	size_t additional, size_t initial, size_t element_size, size_t *result)
 {

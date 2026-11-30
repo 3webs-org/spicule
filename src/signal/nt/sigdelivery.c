@@ -177,7 +177,8 @@ static void sig_pipe_name(pid_t pid, WCHAR *name, UNICODE_STRING *us)
 	int i = 0;
 
 	for (; pfx[i]; i++) name[i] = (unsigned char)pfx[i];
-	i = __nt_append_hex32(name, i, (unsigned)pid);
+	__nt_append_hex32(name + i, (unsigned)pid);
+	i += 8;
 	name[i] = 0;
 	us->Buffer = name;
 	if ((size_t)i > __US_MAX_WCHARS) {
@@ -198,7 +199,8 @@ static void sig_send_lock_name(pid_t pid, WCHAR *name, UNICODE_STRING *us)
 	int i = 0;
 
 	for (; pfx[i]; i++) name[i] = (unsigned char)pfx[i];
-	i = __nt_append_hex32(name, i, (unsigned)pid);
+	__nt_append_hex32(name + i, (unsigned)pid);
+	i += 8;
 	name[i] = 0;
 	us->Buffer = name;
 	if ((size_t)i > __US_MAX_WCHARS) {
