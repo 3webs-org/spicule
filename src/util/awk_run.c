@@ -847,6 +847,8 @@ static void free_stream_val(void *p)
 }
 
 static FILE *get_output_stream(struct awk_interp *ip, const char *target withtok(null_terminated), enum awk_redir redir)
+    __attribute__((nonnull(1)));
+static FILE *get_output_stream(struct awk_interp *ip, const char *target withtok(null_terminated), enum awk_redir redir)
 {
 	void **slot = awk_htab_getp(&ip->streams, target);
 	struct awk_stream *st;
@@ -873,6 +875,8 @@ static FILE *get_output_stream(struct awk_interp *ip, const char *target withtok
 }
 
 static FILE *get_input_stream(struct awk_interp *ip, const char *target withtok(null_terminated), int is_pipe)
+    __attribute__((nonnull(1)));
+static FILE *get_input_stream(struct awk_interp *ip, const char *target withtok(null_terminated), int is_pipe)
 {
 	void **slot = awk_htab_getp(&ip->streams, target);
 	struct awk_stream *st;
@@ -889,6 +893,8 @@ static FILE *get_input_stream(struct awk_interp *ip, const char *target withtok(
 	return st->f;
 }
 
+static void flush_all_streams(struct awk_interp *ip)
+    __attribute__((nonnull(1)));
 static void flush_all_streams(struct awk_interp *ip)
 {
 	struct awk_hiter it;

@@ -758,6 +758,8 @@ static struct node *g_root;
 
 /* path is nftw()'s callback pathname, POSIX-guaranteed null-terminated. */
 static int find_cb(const char *path withtok(null_terminated), const struct stat *st, int typeflag, struct FTW *ftwbuf)
+    __attribute__((nonnull(2)));
+static int find_cb(const char *path withtok(null_terminated), const struct stat *st, int typeflag, struct FTW *ftwbuf)
 {
 	(void)ftwbuf;
 	if (g_find.fatal) return -1;

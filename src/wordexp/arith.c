@@ -298,6 +298,7 @@ static int match_assign_op(const char **pp)
 	static const char *const three[] = { "<<=", ">>=", 0 };
 	static const char *const two[] = { "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=", 0 };
 	int i;
+	if (!*pp) return 0;
 	for (i = 0; three[i]; i++)
 		if (!strncmp(*pp, three[i], 3)) { *pp += 3; return three[i][0] == '<' ? 'L' : 'R'; }
 	for (i = 0; two[i]; i++)

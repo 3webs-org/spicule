@@ -71,11 +71,11 @@ static const char *match_name(const char *s, const char *const *full,
 {
 	for (int i = 0; i < n; i++) {
 		size_t len = full_len[i];
-		if (!strncasecmp(s, full[i], len)) { *idx = i; return s + len; }
+		if (full[i] && !strncasecmp(s, full[i], len)) { *idx = i; return s + len; }
 	}
 	for (int i = 0; i < n; i++) {
 		size_t len = 3;
-		if (!strncasecmp(s, abbr[i], len)) { *idx = i; return s + len; }
+		if (abbr[i] && !strncasecmp(s, abbr[i], len)) { *idx = i; return s + len; }
 	}
 	return NULL;
 }
