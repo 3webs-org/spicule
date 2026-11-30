@@ -268,3 +268,17 @@ void stores_unchecked(struct nonnull_holder *h, char **maybe)
 {
 	h->words = maybe; /* ownership-expect: pointer-null (maybe may be null) */
 }
+
+/* An initializer list binds every field at once: a missing or possibly
+ * null value for a _Nonnull field is reported the same way. */
+struct nonnull_pair { char **_Nonnull words; int n; };
+int inits_unchecked(char **maybe)
+{
+	struct nonnull_pair p = { maybe, 1 }; /* ownership-expect: pointer-null (maybe may be null) */
+	return p.n;
+}
+int inits_zeroed(void)
+{
+	struct nonnull_pair p = { 0 }; /* ownership-expect: pointer-null (words left zero) */
+	return p.n;
+}

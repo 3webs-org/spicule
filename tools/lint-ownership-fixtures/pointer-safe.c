@@ -830,3 +830,12 @@ void stores_declared(struct nonnull_holder *h, char **words)
 {
 	h->words = words;
 }
+
+/* An initializer list that gives the _Nonnull field a proven value. */
+struct nonnull_pair { char **_Nonnull words; int n; };
+int inits_checked(char **words) __attribute__((nonnull(1)));
+int inits_checked(char **words)
+{
+	struct nonnull_pair p = { words, 1 };
+	return p.n;
+}

@@ -5112,6 +5112,44 @@ public:
 
   /* A _Nonnull pointer field or variable is read back as nonnull (see the
    * argument rule above), so every store into one must prove it. */
+  static bool nonNullPointer(QualType Type) {
+    std::optional<NullabilityKind> Kind =
+        Type->isPointerType() ? Type->getNullability() : std::nullopt;
+    return Kind && *Kind == NullabilityKind::NonNull;
+  }
+
+  /* A struct bound from an initializer list: each _Nonnull pointer field
+   * must get a proven nonnull value, and one the list leaves out is zero. */
+  bool recordBindProven(QualType Type, SVal Value, ProgramStateRef State) const {
+    const auto *Record = Type->getAsRecordDecl();
+    std::optional<nonloc::CompoundVal> Compound =
+        Value.getAs<nonloc::CompoundVal>();
+    if (!Record || !Compound || Record->isUnion())
+      return true;
+    auto It = Compound->begin(), End = Compound->end();
+    for (const FieldDecl *Field : Record->fields()) {
+      if (It == End) {
+        if (nonNullPointer(Field->getType()))
+          return false;
+        continue;
+      }
+      SVal FieldValue = *It;
+      ++It;
+      if (Field->getType()->isRecordType()) {
+        if (!recordBindProven(Field->getType(), FieldValue, State))
+          return false;
+        continue;
+      }
+      if (!nonNullPointer(Field->getType()))
+        continue;
+      std::optional<DefinedOrUnknownSVal> Defined =
+          FieldValue.getAs<DefinedOrUnknownSVal>();
+      if (Defined && State->assume(*Defined, false))
+        return false;
+    }
+    return true;
+  }
+
   void checkBind(SVal Location, SVal Value, const Stmt *Statement,
                  CheckerContext &C) const {
     const auto *Typed =
@@ -5119,6 +5157,12 @@ public:
     if (!Typed)
       return;
     QualType Type = Typed->getValueType();
+    if (Type->isRecordType()) {
+      if (!recordBindProven(Type, Value, C.getState()))
+        report("store to a nonnull location is not proven nonnull", Statement,
+               C.getState(), C);
+      return;
+    }
     std::optional<NullabilityKind> Kind =
         Type->isPointerType() ? Type->getNullability() : std::nullopt;
     if (!Kind || *Kind != NullabilityKind::NonNull)
