@@ -412,6 +412,29 @@ static bool expressionProvidesStringLiteralToken(
   const Expr *Core = Expression->IgnoreParenImpCasts();
   if (isa<StringLiteral>(Core))
     return true;
+  /* x ? x : "": x is nonnull on the branch that yields it, so a field or
+   * variable declared withtok(Family) provides Family there, and the other
+   * branch is a literal. */
+  if (const auto *Choice = dyn_cast<ConditionalOperator>(Core)) {
+    const Expr *Taken = Choice->getTrueExpr()->IgnoreParenImpCasts();
+    const ValueDecl *Declared = nullptr;
+    if (const auto *Member = dyn_cast<MemberExpr>(Taken))
+      Declared = Member->getMemberDecl();
+    else if (const auto *Reference = dyn_cast<DeclRefExpr>(Taken))
+      Declared = Reference->getDecl();
+    bool Typed = false;
+    if (Declared)
+      for (const AnnotateAttr *Attr : Declared->specific_attrs<AnnotateAttr>()) {
+        StringRef Text = Attr->getAnnotation();
+        if (Text.consume_front("withtok:") && Text == Family->getName())
+          Typed = true;
+      }
+    return Typed &&
+           Expr::isSameComparisonOperand(Choice->getCond(),
+                                         Choice->getTrueExpr()) &&
+           expressionProvidesStringLiteralToken(Choice->getFalseExpr(), Family,
+                                                Context);
+  }
   if (const auto *Reference = dyn_cast<DeclRefExpr>(Core))
     return initializedByStringLiteral(Reference->getDecl());
   if (const auto *Access = dyn_cast<ArraySubscriptExpr>(Core))
@@ -1760,9 +1783,9 @@ static const FieldDecl *elementTokenField(const Expr *ArrayBase,
 }
 
 /* The current value of the extent field next to ArrayBase's field. */
-static SymbolRef elementTokenFieldExtent(const Expr *ArrayBase,
-                                         const FieldDecl *Extent,
-                                         CheckerContext &C) {
+static std::optional<NonLoc> elementTokenFieldExtent(const Expr *ArrayBase,
+                                                     const FieldDecl *Extent,
+                                                     CheckerContext &C) {
   const auto *Member = cast<MemberExpr>(ArrayBase->IgnoreParenImpCasts());
   ProgramStateRef State = C.getState();
   if (const auto *Field =
@@ -1771,7 +1794,7 @@ static SymbolRef elementTokenFieldExtent(const Expr *ArrayBase,
         ->getSVal(C.getSValBuilder().getRegionManager().getFieldRegion(
                       Extent, cast<SubRegion>(Field->getSuperRegion())),
                   Extent->getType())
-        .getAsSymbol(true);
+        .getAs<NonLoc>();
   SVal Base = C.getSVal(Member->getBase());
   /* At a store's location check the member's operands are already pruned;
    * re-read the object through the variable that names it. */
@@ -1783,7 +1806,7 @@ static SymbolRef elementTokenFieldExtent(const Expr *ArrayBase,
         Base = Member->isArrow() ? State->getSVal(Where) : SVal(Where);
       }
   if (Base.isUnknownOrUndef())
-    return nullptr;
+    return std::nullopt;
   /* p->n names element 0 of *p, the way the engine itself does. */
   if (Member->isArrow())
     if (const auto *Pointee = dyn_cast_or_null<SubRegion>(Base.getAsRegion()))
@@ -1796,13 +1819,13 @@ static SymbolRef elementTokenFieldExtent(const Expr *ArrayBase,
   SVal Count = State->getLValue(Extent, Base);
   const MemRegion *CountRegion = Count.getAsRegion();
   if (!CountRegion)
-    return nullptr;
-  return State->getSVal(CountRegion, Extent->getType()).getAsSymbol(true);
+    return std::nullopt;
+  return State->getSVal(CountRegion, Extent->getType()).getAs<NonLoc>();
 }
 
-static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
-                                 SymbolRef Upper, ProgramStateRef State,
-                                 CheckerContext &C) {
+static bool indexProvenBelow(const ArraySubscriptExpr *Access,
+                             std::optional<NonLoc> Upper, QualType UpperType,
+                             ProgramStateRef State, CheckerContext &C) {
   SVal Index = C.getSVal(Access->getIdx());
   // At a call site's checkPreCall -- RedundantPointerAxiomChecker auditing
   // an axiom whose argument is an aggregate element, e.g.
@@ -1831,7 +1854,25 @@ static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
   if (!DefinedIndex || !Upper)
     return false;
   QualType IndexType = Index.getType(C.getASTContext());
-  QualType UpperType = Upper->getType();
+  /* An index whose value the engine still holds in a narrower type
+   * ((size_t)(c - '1') as an int expression): compare it the way the
+   * subscript's own type sees it, as the engine did for any guard. */
+  {
+    QualType Written = Access->getIdx()->IgnoreParenImpCasts()->getType();
+    if (!Index.getAs<nonloc::ConcreteInt>() && !IndexType.isNull() &&
+        Written->isIntegralOrEnumerationType() &&
+        UpperType->isIntegralOrEnumerationType() &&
+        C.getASTContext().getIntWidth(IndexType) !=
+            C.getASTContext().getIntWidth(UpperType) &&
+        C.getASTContext().getIntWidth(Written) ==
+            C.getASTContext().getIntWidth(UpperType)) {
+      Index = C.getSValBuilder().evalCast(Index, Written, IndexType);
+      DefinedIndex = Index.getAs<DefinedOrUnknownSVal>();
+      IndexType = Written;
+      if (!DefinedIndex)
+        return false;
+    }
+  }
   /* A constant index (a->v[0]) has no declared type of its own: compare it
    * as a value of the count's type, when it fits. */
   if (auto Concrete = Index.getAs<nonloc::ConcreteInt>())
@@ -1872,7 +1913,7 @@ static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
     return false;
   SValBuilder &Builder = C.getSValBuilder();
   SVal Below = Builder.evalBinOp(State, BO_LT, *DefinedIndex,
-                                 nonloc::SymbolVal(Upper),
+                                 *Upper,
                                  Builder.getConditionType());
   std::optional<DefinedOrUnknownSVal> BelowCondition =
       Below.getAs<DefinedOrUnknownSVal>();
@@ -1888,6 +1929,15 @@ static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
       return false;
   }
   return true;
+}
+
+static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
+                                 SymbolRef Upper, ProgramStateRef State,
+                                 CheckerContext &C) {
+  if (!Upper)
+    return false;
+  return indexProvenBelow(Access, NonLoc(nonloc::SymbolVal(Upper)),
+                          Upper->getType(), State, C);
 }
 
 class AggregateElementTokenChecker
@@ -2012,6 +2062,31 @@ public:
    * storage: every store into it must supply F (OwnershipType's assignment
    * rule) or the null pointer, so a read carries F wherever the path proves
    * the field is not null. */
+  static void readTokenedArrayField(const MemberExpr *Member, SVal Value,
+                                    CheckerContext &C) {
+    const auto *Field = dyn_cast<FieldDecl>(Member->getMemberDecl());
+    if (!Field || !Field->getType()->isArrayType())
+      return;
+    ProgramStateRef State = C.getState();
+    bool Changed = false;
+    for (const AnnotateAttr *Attr : Field->specific_attrs<AnnotateAttr>()) {
+      StringRef FamilyName = Attr->getAnnotation();
+      if (!FamilyName.consume_front("withtok:") || FamilyName.empty() ||
+          FamilyName.contains(':') || FamilyName.contains('('))
+        continue;
+      std::optional<CapabilityKind> Kind =
+          dialectTokenKind(C.getASTContext(), FamilyName);
+      if (!Kind || *Kind != CapabilityKind::Duplicable)
+        continue;
+      State = setUnderlyingToken(State, Value,
+                                 &C.getASTContext().Idents.get(FamilyName),
+                                 CapabilityKind::Duplicable);
+      Changed = true;
+    }
+    if (Changed)
+      C.addTransition(State);
+  }
+
   static void readTokenedField(const MemberExpr *Member, SVal Value,
                                CheckerContext &C) {
     const auto *Field = dyn_cast<FieldDecl>(Member->getMemberDecl());
@@ -2046,6 +2121,14 @@ public:
 
   void checkPostStmt(const ImplicitCastExpr *Cast,
                      CheckerContext &C) const {
+    /* An array field declared withtok(F) (struct dirent's d_name): the
+     * array is never null, so its decayed pointer carries F. */
+    if (Cast->getCastKind() == CK_ArrayToPointerDecay) {
+      if (const auto *Member =
+              dyn_cast<MemberExpr>(Cast->getSubExpr()->IgnoreParens()))
+        readTokenedArrayField(Member, C.getSVal(Cast), C);
+      return;
+    }
     if (Cast->getCastKind() != CK_LValueToRValue)
       return;
     if (const auto *Member =
@@ -2057,11 +2140,42 @@ public:
         Cast->getSubExpr()->IgnoreParenImpCasts());
     if (!Access)
       return;
+    ProgramStateRef State = C.getState();
+    bool Changed = false;
+    const IdentifierInfo *FieldFamily = nullptr;
+    const FieldDecl *Extent = nullptr;
+    if (elementTokenField(Access->getBase(), C.getASTContext(), FieldFamily,
+                          Extent)) {
+      if (indexProvenBelow(Access,
+                           elementTokenFieldExtent(Access->getBase(), Extent, C),
+                           Extent->getType(), State, C)) {
+        SVal Element = C.getSVal(Cast);
+        /* An element the engine did not model is any value: name it, so
+         * the token has something to attach to. */
+        if (Element.isUnknown()) {
+          Element = C.getSValBuilder().conjureSymbolVal(
+              Cast, C.getLocationContext(), Cast->getType(),
+              C.blockCount());
+          State = State->BindExpr(Cast, C.getLocationContext(), Element);
+        }
+        State = setUnderlyingToken(State, Element, FieldFamily,
+                                   CapabilityKind::Duplicable);
+        if (tokenImpliesNonNull(
+                findTokenSort(C.getASTContext(), FieldFamily->getName())))
+          if (std::optional<DefinedOrUnknownSVal> Defined =
+                  Element.getAs<DefinedOrUnknownSVal>())
+            if (ProgramStateRef NonNull = State->assume(*Defined, true))
+              State = NonNull;
+        Changed = true;
+      }
+    }
+    if (Changed) {
+      C.addTransition(State);
+      return;
+    }
     SymbolRef Aggregate = aggregateBaseForExpr(Access->getBase(), C);
     if (!Aggregate)
       return;
-    ProgramStateRef State = C.getState();
-    bool Changed = false;
     for (const auto &Relation : State->get<AggregateElementExtent>()) {
       if (Relation.first.first != Aggregate ||
           !aggregateIndexProven(Access, Relation.second, State, C))
@@ -2098,25 +2212,6 @@ public:
             State = NonNull;
       }
       Changed = true;
-    }
-    const IdentifierInfo *FieldFamily = nullptr;
-    const FieldDecl *Extent = nullptr;
-    if (!Changed &&
-        elementTokenField(Access->getBase(), C.getASTContext(), FieldFamily,
-                          Extent)) {
-      SymbolRef Upper = elementTokenFieldExtent(Access->getBase(), Extent, C);
-      if (Upper && aggregateIndexProven(Access, Upper, State, C)) {
-        SVal Element = C.getSVal(Cast);
-        State = setUnderlyingToken(State, Element, FieldFamily,
-                                   CapabilityKind::Duplicable);
-        if (tokenImpliesNonNull(
-                findTokenSort(C.getASTContext(), FieldFamily->getName())))
-          if (std::optional<DefinedOrUnknownSVal> Defined =
-                  Element.getAs<DefinedOrUnknownSVal>())
-            if (ProgramStateRef NonNull = State->assume(*Defined, true))
-              State = NonNull;
-        Changed = true;
-      }
     }
     if (Changed)
       C.addTransition(State);
@@ -2961,6 +3056,10 @@ class OwnershipTypeChecker
     ProgramStateRef State = C.getState();
     const MemRegion *SourceCarrier = carrierRegion(Source, C);
     SVal SourceValue = C.getSVal(Source);
+    /* A null value (an inlined callee's `return 0;`, say) holds nothing,
+     * exactly like a null pointer constant. */
+    if (SourceValue.isZeroConstant())
+      return;
     if (SourceCarrier && State->contains<ExpiredStrictLoanSet>(SourceCarrier)) {
       report("borrow accesses a consumed owner", Statement, State, C);
       return;
@@ -4086,8 +4185,9 @@ class ValidPointerChecker
                             Extent) &&
           tokenImpliesNonNull(
               findTokenSort(C.getASTContext(), Family->getName()))) {
-        SymbolRef Upper = elementTokenFieldExtent(Access->getBase(), Extent, C);
-        return Upper && aggregateIndexProven(Access, Upper, C.getState(), C);
+        return indexProvenBelow(
+            Access, elementTokenFieldExtent(Access->getBase(), Extent, C),
+            Extent->getType(), C.getState(), C);
       }
     }
     const auto *Reference = dyn_cast<DeclRefExpr>(
@@ -4644,8 +4744,9 @@ public:
     if (!elementTokenField(Subscript->getBase(), C.getASTContext(), Family,
                            Extent))
       return false;
-    SymbolRef Upper = elementTokenFieldExtent(Subscript->getBase(), Extent, C);
-    return Upper && aggregateIndexProven(Subscript, Upper, C.getState(), C);
+    return indexProvenBelow(
+        Subscript, elementTokenFieldExtent(Subscript->getBase(), Extent, C),
+        Extent->getType(), C.getState(), C);
   }
 
   void checkPreStmt(const ArraySubscriptExpr *Subscript,

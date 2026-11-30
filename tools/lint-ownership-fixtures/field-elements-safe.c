@@ -64,3 +64,27 @@ void field_entry_rename(struct field_entry *e, const char *s withtok(null_termin
 	char *copy withtok(null_terminated) = field_string_copy(s);
 	e->name = copy;
 }
+
+/* x ? x : "" provides the token: x is nonnull where it is chosen. */
+__attribute__((nonnull))
+size_t field_entry_name_or_empty(const struct field_entry *e)
+{
+	const char *n withtok(null_terminated) = e->name ? e->name : "";
+	return field_string_length(n);
+}
+
+/* An inlined producer's null return path holds nothing to type. */
+withtok(null_terminated)
+static const char *field_entry_name_or_null(const struct field_entry *e)
+{
+	if (!e->name)
+		return 0;
+	return e->name;
+}
+
+__attribute__((nonnull))
+size_t field_entry_maybe_name(const struct field_entry *e)
+{
+	const char *n withtok(null_terminated) = field_entry_name_or_null(e);
+	return n ? field_string_length(n) : 0;
+}

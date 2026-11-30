@@ -46,3 +46,10 @@ void field_entry_store_unterminated(struct field_entry *e, char *bytes)
 {
 	e->name = bytes; /* ownership-expect: type-mismatch (stored value carries no null_terminated token) */
 }
+
+__attribute__((nonnull))
+size_t field_entry_name_or_bytes(const struct field_entry *e, char *bytes)
+{
+	const char *n withtok(null_terminated) = e->name ? e->name : bytes; /* ownership-expect: type-mismatch (the fallback carries no token) */
+	return field_string_length(n); /* ownership-expect: type-mismatch (follow-on: n never got the token) */
+}
