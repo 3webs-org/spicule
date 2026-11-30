@@ -314,6 +314,11 @@ int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
  * than from the thread that spawned it). A no-op on Linux, whose TLS setup
  * is unrelated (see src/internal/linux/tls_setup.c). */
 void __plat_thread_tls_fixup(void);
+/* Undoes __plat_thread_tls_fixup() on the way out of a thread: puts the
+ * loader's own TLS block back, so the loader frees what it allocated, and
+ * frees the replacement. Must be the thread's last step: no __thread
+ * object is usable afterwards. A no-op where the fixup is. */
+void __plat_thread_tls_release(void);
 /* Releases a thread handle once it will never be waited on or resumed
  * again (pthread_join(), pthread_detach()'s already-exited case,
  * finish()'s own detached self-cleanup, and pthread_create()'s

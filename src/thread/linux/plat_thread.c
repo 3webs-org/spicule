@@ -601,6 +601,10 @@ void __plat_thread_tls_fixup(void)
 {
 }
 
+void __plat_thread_tls_release(void)
+{
+}
+
 /* Boxed like __plat_thread_spawn() above (tid+1): gettid(2) never fails
  * and is stable for the thread's whole lifetime. */
 #if defined(__aarch64__)
