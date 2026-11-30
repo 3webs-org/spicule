@@ -346,6 +346,10 @@ void __plat_thread_tls_fixup(void)
 {
 }
 
+void __plat_thread_tls_release(void)
+{
+}
+
 static struct darwin_thread *current_thread(void)
 {
 	struct darwin_thread *t = self_thread;

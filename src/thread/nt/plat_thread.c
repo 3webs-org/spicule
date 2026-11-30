@@ -294,6 +294,15 @@ int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
  * loader_init() just installed, once, and nothing downstream of it in
  * this thread's lifetime touches the slot again -- no flag, no skipped
  * loader work, no race. */
+#if defined(_WIN32) || !(defined(_SPICULE_NATIVE_BUILD) || \
+                         defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer))
+/* What __plat_thread_tls_fixup() replaced, for __plat_thread_tls_release(). */
+static __thread PVOID tls_original;
+static __thread PVOID tls_replacement;
+static __thread ULONG tls_index;
+static __thread int tls_array_ours;
+#endif
+
 void __plat_thread_tls_fixup(void)
 {
 #if !defined(_WIN32) && (defined(_SPICULE_NATIVE_BUILD) || \
@@ -326,7 +335,10 @@ void __plat_thread_tls_fixup(void)
 	ULONG index;
 	uintptr_t raw_start, raw_end, index_addr;
 	size_t raw_size, total_size;
-	PVOID block;
+	PVOID block = 0, original;
+	SIZE_T block_size;
+	NTSTATUS status;
+	int array_is_ours = 0;
 
 	if (!spicule_pe_tls_directory(__peb->ImageBaseAddress, &dir)) return;
 	raw_start = (uintptr_t)dir->StartAddressOfRawData;
@@ -339,12 +351,10 @@ void __plat_thread_tls_fixup(void)
 	if (!__size_add_checked(raw_size, dir->SizeOfZeroFill, &total_size) ||
 	    !total_size) return;
 
-	/* From the process heap, as the loader's own blocks are: at thread
-	 * exit LdrpFreeTls() hands every slot (and the array) to
-	 * RtlFreeHeap(), which on a page-aligned NtAllocateVirtualMemory()
-	 * block reads a heap header that is not there. */
-	block = RtlAllocateHeap(__process_heap(), 0, total_size);
-	if (!block) return;
+	block_size = total_size;
+	status = NtAllocateVirtualMemory(NtCurrentProcess(), &block, 0,
+		&block_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+	if (!NT_SUCCESS(status)) return;
 	/* raw_start/index_addr are not integer-derived: pe.h's own comment on
 	 * IMAGE_TLS_DIRECTORY explains that this directory's fields are
 	 * already-relocated absolute VAs the linker bakes in like any other
@@ -371,27 +381,61 @@ void __plat_thread_tls_fixup(void)
 		 * creation: nothing else on this thread has run yet that could
 		 * already depend on a smaller array. */
 		size_t slots_bytes;
-		PVOID array;
+		PVOID array = 0;
+		SIZE_T array_size;
+		SIZE_T free_size = 0;
 		if (!__size_add_checked((size_t)index, 1, &slots_bytes) ||
 		    !__size_mul_checked(slots_bytes, sizeof(PVOID), &slots_bytes)) {
-			RtlFreeHeap(__process_heap(), 0, block);
+			NtFreeVirtualMemory(NtCurrentProcess(), &block, &free_size, MEM_RELEASE);
 			return;
 		}
-		array = RtlAllocateHeap(__process_heap(), HEAP_ZERO_MEMORY, slots_bytes);
-		if (!array) {
-			RtlFreeHeap(__process_heap(), 0, block);
+		array_size = slots_bytes;
+		status = NtAllocateVirtualMemory(NtCurrentProcess(), &array, 0,
+			&array_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+		if (!NT_SUCCESS(status)) {
+			NtFreeVirtualMemory(NtCurrentProcess(), &block, &free_size, MEM_RELEASE);
 			return;
 		}
+		array_is_ours = 1;
 		slots = (PVOID *)array;
 		teb->ThreadLocalStoragePointer = array;
 	}
-	/* Deliberately not freeing whatever slots[index] already held: by this
-	 * point it is the platform loader's own RtlAllocateHeap() block, not
-	 * one of ours, and freeing it through the wrong allocator would
-	 * corrupt that heap. It is unused from here on and reclaimed only
-	 * when the process exits -- a bounded, one-time leak per spawned
-	 * thread, not an accumulating one. */
+	/* The loader's own block stays as it was: at thread exit
+	 * LdrpFreeTls() frees every slot and the array on the loader's private
+	 * heap, so __plat_thread_tls_release() puts it back first and frees
+	 * the replacement itself. */
+	original = slots[index];
 	slots[index] = block;
+	tls_original = original;
+	tls_replacement = block;
+	tls_index = index;
+	tls_array_ours = array_is_ours;
+#endif
+}
+
+void __plat_thread_tls_release(void)
+{
+#if !defined(_WIN32) && (defined(_SPICULE_NATIVE_BUILD) || \
+                        defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer))
+#else
+	PVOID block = tls_replacement, original = tls_original;
+	ULONG index = tls_index;
+	int array_ours = tls_array_ours;
+	PTEB teb = __teb();
+	PVOID *slots = (PVOID *)teb->ThreadLocalStoragePointer;
+	SIZE_T free_size = 0;
+
+	if (!block || !slots) return;
+	slots[index] = original;
+	/* No __thread access past this point: the block that held them is
+	 * gone. */
+	NtFreeVirtualMemory(NtCurrentProcess(), &block, &free_size, MEM_RELEASE);
+	if (array_ours) {
+		PVOID array = slots;
+		teb->ThreadLocalStoragePointer = 0;
+		free_size = 0;
+		NtFreeVirtualMemory(NtCurrentProcess(), &array, &free_size, MEM_RELEASE);
+	}
 #endif
 }
 

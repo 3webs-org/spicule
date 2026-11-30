@@ -145,6 +145,7 @@ static unsigned __PLAT_APC_CALL thread_entry(void *argument)
 	__pthread_adopt_current(self);
 	result = self->start(self->argument);
 	finish(self, result);
+	__plat_thread_tls_release();
 	return 0;
 }
 
@@ -308,6 +309,7 @@ _Noreturn void pthread_exit(void *result)
 {
 	struct __pthread *self = __pthread_current();
 	if (self) finish(self, result);
+	__plat_thread_tls_release();
 	__plat_thread_terminate_self();
 }
 
