@@ -56,7 +56,9 @@ struct __pthread {
 	sigset_t sigmask;
 	/* Signals sent before this thread had TLS to run a handler with:
 	 * counted per signal by signal_apc(), raised by thread_entry() once
-	 * it can. A count, not a set, so no instance is lost. */
+	 * it can. A count, not a set, so no instance is lost. Only this
+	 * thread touches it (an APC runs on its target), and only before TLS
+	 * exists, so no atomics are needed. */
 	unsigned early_signals[_NSIG];
 	struct __pthread_cleanup *cleanup;
 	/* Allocated by pthread_setspecific(), released by

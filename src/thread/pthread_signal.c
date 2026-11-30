@@ -22,7 +22,7 @@ static void __PLAT_APC_CALL signal_apc(void *argument, void *signal_value, void 
 	if (!__plat_thread_tls_ready()) {
 		int sig = (int)(ULONG_PTR)signal_value;
 		if (sig > 0 && sig < _NSIG)
-			__atomic_add_fetch(&thread->early_signals[sig], 1, __ATOMIC_RELAXED);
+			thread->early_signals[sig]++;
 		return;
 	}
 	/* Establish the control block and inherited mask before invoking user

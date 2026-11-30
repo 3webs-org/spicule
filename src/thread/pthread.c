@@ -146,8 +146,8 @@ static unsigned __PLAT_APC_CALL thread_entry(void *argument)
 	{
 		int sig;
 		for (sig = 1; sig < _NSIG; sig++) {
-			unsigned n = __atomic_exchange_n(&self->early_signals[sig], 0,
-			                                 __ATOMIC_RELAXED);
+			unsigned n = self->early_signals[sig];
+			self->early_signals[sig] = 0;
 			while (n--) {
 				__sig_lock();
 				(void)__raise_thread_internal(sig);
