@@ -148,7 +148,7 @@ jobs:
         # flake.lock) off the unauthenticated GitHub API rate limit
         # across this many concurrent legs -- no new secret, just the
         # ambient job token.
-        uses: cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Set up Magic Nix Cache
@@ -560,7 +560,7 @@ jobs:
         if: matrix.via == 'nix'
         # cachix/install-nix-action -- see the `linux-builds` job's copy
         # of this comment for the full rationale and sources.
-        uses: cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Set up Magic Nix Cache
@@ -636,7 +636,7 @@ jobs:
       - name: Install Nix
         # cachix/install-nix-action -- see the `linux-builds` job's copy
         # of this comment for the full rationale and sources.
-        uses: cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Set up Magic Nix Cache
