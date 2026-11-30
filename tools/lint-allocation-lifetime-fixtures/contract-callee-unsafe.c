@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: (C) 2026 Gavin John
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+
 /* Callee side of the owning-slot contracts a caller relies on when the
  * analysis does not inline a call: each of these breaks one, and must be
  * reported in the callee itself. */

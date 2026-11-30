@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: (C) 2026 Gavin John
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+
 /* consume(F) through nested structs and array elements: a consumer of an
  * outer struct releases nested owning fields by calling the inner
  * consumer, element by element. */

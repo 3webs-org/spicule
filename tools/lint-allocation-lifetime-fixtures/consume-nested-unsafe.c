@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: (C) 2026 Gavin John
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+
 /* An outer struct consumer that releases its own field but forgets the
  * nested struct's owning field. */
 #include "stubs.h"
