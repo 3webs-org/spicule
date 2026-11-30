@@ -74,6 +74,10 @@ REGISTER_MAP_WITH_PROGRAMSTATE(EntrySlotValue, SymbolRef, const MemRegion *)
 /* Entry values of out_only slots: storage the callee may overwrite but
  * does not own, so it must not release it. */
 REGISTER_SET_WITH_PROGRAMSTATE(NotOwnedEntry, SymbolRef)
+/* Allocations this frame stored into storage it does not own (an owning
+ * out parameter): no longer its obligation, but out_on_success still asks
+ * whether one is left there on a failure return. */
+REGISTER_MAP_WITH_PROGRAMSTATE(HandedOutTo, SymbolRef, const MemRegion *)
 /* Owning fields of a struct that a call receives a pointer into, but
  * outside the object that pointer names, with their values before the
  * call: the callee cannot reach them, so a call evaluated without its body
@@ -424,7 +428,8 @@ class AllocationLifetimeChecker
                      check::PreCall, check::PostCall,
                      check::PostStmt<BinaryOperator>,
                      check::PostStmt<ImplicitCastExpr>, check::LiveSymbols,
-                     check::EndFunction, check::Bind, check::Location> {
+                     check::EndFunction, check::Bind, check::Location,
+                     check::PreStmt<ReturnStmt>> {
   mutable std::unique_ptr<BugType> BT;
   mutable const ASTContext *SingletonContext = nullptr;
   mutable llvm::SmallVector<const VarDecl *, 4> Singletons;
@@ -562,7 +567,8 @@ class AllocationLifetimeChecker
                                       const MemRegion *Destination) {
     const StackFrameContext *Frame = localStorageFrame(Destination);
     if (!Frame)
-      return forget(State, Symbol);
+      return forget(State, Symbol)
+          ->set<HandedOutTo>(Symbol, Destination->getBaseRegion());
     return State->set<AllocationFrame>(Symbol, Frame)
         ->set<AllocationSlot>(Symbol, Destination->getBaseRegion());
   }
@@ -993,6 +999,17 @@ public:
     bool OutOnly = false;
   };
 
+  /* out_on_success on a function: its owning out parameters hold a live
+   * allocation only when it returns 0. */
+  static bool outOnSuccess(const FunctionDecl *Function) {
+    if (!Function)
+      return false;
+    for (const AnnotateAttr *Attribute : Function->specific_attrs<AnnotateAttr>())
+      if (Attribute->getAnnotation() == "out_on_success")
+        return true;
+    return false;
+  }
+
   static bool isOutOnly(const ParmVarDecl *Parameter) {
     for (const AnnotateAttr *Attribute : Parameter->specific_attrs<AnnotateAttr>())
       if (Attribute->getAnnotation() == "out_only")
@@ -1245,6 +1262,33 @@ public:
     return State;
   }
 
+  /* An out_on_success call evaluated without its body, on the path where it
+   * returned nonzero: no owning slot received anything, so each holds what
+   * it held before the call (an out_only slot: nothing) and no obligation
+   * is created. */
+  ProgramStateRef clearOwningOutParameters(const CallEvent &Call,
+                                           ProgramStateRef State,
+                                           CheckerContext &C) const {
+    llvm::SmallVector<OwningOutSlot, 4> Slots;
+    owningOutSlots(Call, functionOf(Call), C.getSValBuilder(), Slots);
+    for (const OwningOutSlot &Slot : Slots) {
+      if (!State->contains<OwningOutParameter>(Slot.Region))
+        continue;
+      const SymbolRef *Previous = State->get<OwningOutPrevious>(Slot.Region);
+      SymbolRef Handed = Previous ? *Previous : nullptr;
+      State = State->remove<OwningOutParameter>(Slot.Region)
+                  ->remove<OwningOutPrevious>(Slot.Region);
+      SVal Value = Handed && !Slot.OutOnly
+                       ? SVal(loc::MemRegionVal(
+                             C.getSValBuilder().getRegionManager().getSymbolicRegion(
+                                 Handed)))
+                       : SVal(C.getSValBuilder().makeNullWithType(Slot.Type));
+      State = State->bindLoc(loc::MemRegionVal(Slot.Region), Value,
+                             C.getLocationContext());
+    }
+    return State;
+  }
+
   /* The outermost struct object enclosing Inner, below any symbolic base. */
   static const TypedValueRegion *enclosingRecord(const MemRegion *Inner) {
     const TypedValueRegion *Outer = nullptr;
@@ -1430,12 +1474,29 @@ public:
   }
 
   void checkPostCall(const CallEvent &Call, CheckerContext &C) const {
+    ProgramStateRef Base = restoreSiblingOwners(Call, C.getState(), C);
+    if (!C.wasInlined && outOnSuccess(functionOf(Call))) {
+      SValBuilder &Builder = C.getSValBuilder();
+      std::optional<DefinedOrUnknownSVal> Result =
+          Call.getReturnValue().getAs<DefinedOrUnknownSVal>();
+      QualType ResultType = Call.getResultType();
+      if (Result && ResultType->isIntegralOrEnumerationType()) {
+        std::optional<DefinedOrUnknownSVal> Zero =
+            Builder.evalEQ(Base, *Result, Builder.makeZeroVal(ResultType))
+                .getAs<DefinedOrUnknownSVal>();
+        if (Zero) {
+          auto [Success, Failure] = Base->assume(*Zero);
+          if (Failure)
+            C.addTransition(clearOwningOutParameters(Call, Failure, C));
+          if (!Success)
+            return;
+          Base = Success;
+        }
+      }
+    }
     ProgramStateRef State = trackAggregateObligations(
         Call, applyConsumedFields(
-                  Call,
-                  applyOwningOutParameters(
-                      Call, restoreSiblingOwners(Call, C.getState(), C), C),
-                  C));
+                  Call, applyOwningOutParameters(Call, Base, C), C));
     const FunctionDecl *Function = functionOf(Call);
     std::optional<TokenContract> Returns = returnsOwnership(Function);
     if (!Returns) {
@@ -1705,6 +1766,9 @@ public:
     for (const MemRegion *Owner : State->get<MovedOwner>())
       if (isWithin(Owner, Target))
         Cleared = Cleared->remove<MovedOwner>(Owner);
+    for (const auto &Handed : State->get<HandedOutTo>())
+      if (Handed.second == Target->getBaseRegion())
+        Cleared = Cleared->remove<HandedOutTo>(Handed.first);
     if (Cleared != State)
       C.addTransition(Cleared);
   }
@@ -1725,6 +1789,50 @@ public:
       report("read of an owner moved out by an earlier struct copy", Statement,
              State->remove<MovedOwner>(Owner), C);
       return;
+    }
+  }
+
+  /* out_on_success's callee side: a return that may be nonzero must not
+   * leave an allocation in an owning out slot. Checked before the return,
+   * while the slot's binding is still live (by the end of the function the
+   * engine has already dropped it as dead). */
+  void checkPreStmt(const ReturnStmt *Return, CheckerContext &C) const {
+    const auto *Function =
+        dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
+    if (!Function || !C.inTopFrame() || !outOnSuccess(Function) ||
+        !Return->getRetValue())
+      return;
+    ProgramStateRef State = C.getState();
+    SValBuilder &Builder = C.getSValBuilder();
+    QualType ResultType = Return->getRetValue()->getType();
+    std::optional<DefinedOrUnknownSVal> Result =
+        C.getSVal(Return->getRetValue()).getAs<DefinedOrUnknownSVal>();
+    std::optional<DefinedOrUnknownSVal> Zero =
+        Result && ResultType->isIntegralOrEnumerationType()
+            ? Builder.evalEQ(State, *Result, Builder.makeZeroVal(ResultType))
+                  .getAs<DefinedOrUnknownSVal>()
+            : std::nullopt;
+    ProgramStateRef Failure = Zero ? State->assume(*Zero, false) : nullptr;
+    if (!Failure)
+      return;
+    for (const ParmVarDecl *Parameter : Function->parameters()) {
+      QualType Type = Parameter->getType();
+      if (!Type->isPointerType() || !Type->getPointeeType()->isPointerType() ||
+          !annotationFamily(Parameter, "withtok:"))
+        continue;
+      const MemRegion *Slot =
+          Failure->getSVal(Failure->getRegion(Parameter, C.getLocationContext()))
+              .getAsRegion();
+      if (!Slot)
+        continue;
+      for (const auto &Handed : Failure->get<HandedOutTo>())
+        if (Handed.second == Slot->getBaseRegion() &&
+            canBeNonNull(Failure, Handed.first, C)) {
+          report("out_on_success function returns failure with an "
+                 "allocation in an out parameter",
+                 Return, Failure, C);
+          return;
+        }
     }
   }
 
@@ -1793,6 +1901,7 @@ public:
     if (Function && C.inTopFrame()) {
       llvm::SmallVector<EntrySlot, 4> Slots;
       entrySlots(Function, C, Slots);
+
       for (const EntrySlot &Entry : Slots) {
         SymbolRef Now = State->getSVal(Entry.Slot.Region, Entry.Slot.Type)
                             .getAsLocSymbol(true);

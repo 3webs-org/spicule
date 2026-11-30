@@ -6,6 +6,7 @@
  * outlives it. */
 
 #include "stubs.h"
+void unsafe_assume_pointer_nonnull(const void *object);
 
 struct owned_text {
 	char *text withtok(heap_allocated);
@@ -55,8 +56,9 @@ void use_filled_local(int fail)
 }
 
 /* A caller's slot reached only through a parameter outlives this
- * function: storing there hands the obligation to the caller. */
-void store_through_parameter(struct owned_text *out)
+ * function: storing there hands the obligation to the caller. out_only:
+ * the slot is initialized here, so its old contents were never owned. */
+void store_through_parameter(struct owned_text *out out_only)
 {
 	out->text = malloc(8);
 }
@@ -87,8 +89,10 @@ void compact_with_clearing(struct owned_text *v, size_t n, int (*same)(size_t, s
 		}
 		keep++;
 	}
-	for (i = 0; i < keep; i++)
+	for (i = 0; i < keep; i++) {
 		free(v[i].text);
+		v[i].text = 0;
+	}
 }
 
 /* The same shape once the path has proved the two names differ. */
@@ -101,6 +105,7 @@ void move_through_one_name_release_through_another_distinct(
 	kept = a[0];
 	a[0].text = 0;
 	free(b[0].text);
+	b[0].text = 0;
 	free(kept.text);
 }
 
@@ -169,9 +174,11 @@ void words_released_by_contract(void)
 /* A handle struct (no owning fields, like FILE): consume on a pointer to
  * it releases the pointer itself, not fields. */
 struct handle_like { int fd; };
-withtok(heap_allocated)
+tokdef handle_allocated
+	dynamic_storage;
+withtok(handle_allocated)
 struct handle_like *handle_open(void);
-void handle_close(struct handle_like *h consume(heap_allocated));
+void handle_close(struct handle_like *h consume(handle_allocated));
 int handle_round_trip(void)
 {
 	struct handle_like *h = handle_open();
@@ -192,4 +199,14 @@ void touch_words(struct owned_words *w);
 void sibling_survives_member_call(struct two_members *t)
 {
 	touch_words(&t->words);
+}
+
+/* out_on_success, caller side: nothing to release when the call failed. */
+int produce_on_success(char **p withtok(heap_allocated) out_only) out_on_success;
+int free_only_on_success(void)
+{
+	char *s;
+	if (produce_on_success(&s)) return 1;
+	free(s);
+	return 0;
 }

@@ -29,7 +29,8 @@ DIAGNOSTIC = re.compile(
     r"double release of a pointer value already released|"
     r"read of an owner moved out by an earlier struct copy|"
     r"copy of an owner already moved out by an earlier struct copy|"
-    r"owning slot left holding a released allocation); "
+    r"owning slot left holding a released allocation|"
+    r"out_on_success function returns failure with an allocation in an out parameter); "
     r"context '(.*)'; allocation '(.*)' \[spicule\.AllocationLifetime\]$"
 )
 CONTRACT = re.compile(

@@ -70,3 +70,13 @@ void caller_of_initializers(void)
 	free(box.text);
 	free(text);
 }
+
+/* out_on_success: allocate, and hand the block over only on success. */
+int fill_on_success(char **p withtok(heap_allocated) out_only) out_on_success;
+int fill_on_success(char **p withtok(heap_allocated) out_only)
+{
+	char *m = malloc(8);
+	if (!m) return -1;
+	*p = m;
+	return 0;
+}

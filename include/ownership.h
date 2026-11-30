@@ -147,6 +147,11 @@
  * callee may overwrite it without releasing it and must not release it,
  * and the caller must not have a live allocation there. */
 #define out_only __ownership_attr("out_only")
+/* On a function returning an integer: its owning out parameters receive a
+ * live allocation only when it returns 0, and hold none on any other
+ * return. Checked on both sides: the body may not fail with an allocation
+ * left in one, and a caller owes a release only on the success path. */
+#define out_on_success __ownership_attr("out_on_success")
 #define consume_any(token_name) \
 	__ownership_attr("consume_any:" #token_name)
 #define grant(token_name) \

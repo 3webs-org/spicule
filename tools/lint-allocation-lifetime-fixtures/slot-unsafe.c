@@ -147,3 +147,12 @@ void free_after_consume(void)
 	release_words_opaque(&w);
 	free(alias); /* allocation-lifetime-expect: released by the consume contract already */
 } /* allocation-lifetime-expect: follow-on of the double release above */
+
+/* out_on_success, caller side: the success path still owes a release. */
+int produce_on_success(char **p withtok(heap_allocated) out_only) out_on_success;
+int keep_on_success(void)
+{
+	char *s;
+	if (produce_on_success(&s)) return 1;
+	return 0; /* allocation-lifetime-expect: dynamic allocation is not freed before function exit */
+}

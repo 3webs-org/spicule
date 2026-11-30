@@ -53,3 +53,12 @@ void caller_overwrites_live_allocation(void)
 	init_text(&text); /* allocation-lifetime-expect: out_only call overwrites a live allocation */
 	free(text);
 } /* allocation-lifetime-expect: the overwritten allocation is leaked */
+
+/* out_on_success: a failing return may not leave an allocation behind. */
+int fail_with_allocation(char **p withtok(heap_allocated) out_only) out_on_success;
+int fail_with_allocation(char **p withtok(heap_allocated) out_only)
+{
+	*p = malloc(8);
+	if (!*p) return -1;
+	return 1; /* allocation-lifetime-expect: out_on_success function returns failure with an allocation in an out parameter */
+}
