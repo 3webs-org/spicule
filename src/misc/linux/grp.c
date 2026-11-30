@@ -23,7 +23,7 @@
 #include "nss_paths.h"
 
 struct grp_fields {
-	char *name;
+	char *never_null name;
 	char *gid_s;
 	char *members; /* comma-separated, possibly empty; not yet split */
 };
@@ -68,6 +68,9 @@ static int split_group_line(char *line, struct grp_fields *f)
 static int fill_from_fields(struct group *gr, const struct grp_fields *f,
                              char *buf, size_t bufsz, size_t *needp)
     __attribute__((nonnull(1, 2)));
+static int fill_from_fields(struct group *gr, const struct grp_fields *f,
+                             char *buf, size_t bufsz, size_t *needp)
+    __attribute__((nonnull(2)));
 static int fill_from_fields(struct group *gr, const struct grp_fields *f,
                              char *buf, size_t bufsz, size_t *needp)
 {
@@ -148,7 +151,7 @@ static int scan_group(enum match_kind kind, const char *name, gid_t gid,
 
 		if (!split_group_line(line, &fl)) continue;
 		if (kind == MATCH_NAME) {
-			if (strcmp(fl.name, name) != 0) continue;
+			if (!name || strcmp(fl.name, name) != 0) continue;
 		} else {
 			if ((gid_t)strtoul(fl.gid_s, NULL, 10) != gid) continue;
 		}

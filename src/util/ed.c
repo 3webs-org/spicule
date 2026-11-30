@@ -159,7 +159,7 @@ struct ed {
 
 	int help_mode;		/* H */
 	int prompt_mode;	/* P */
-	const char *prompt;
+	const char *never_null prompt;
 
 	int suppress;		/* -s */
 	int had_error;		/* sticky: any error at all during this run */

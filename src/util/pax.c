@@ -421,6 +421,8 @@ static int cpio_put_field(char *field, int width __arith_range(6, 11),
  * target text itself is written in place of file data (odc has no
  * separate linkname field -- the target *is* the member's "data"). */
 static int write_cpio_header(FILE *out, const struct pax_member *m, unsigned long *out_datasize)
+    __attribute__((nonnull(2)));
+static int write_cpio_header(FILE *out, const struct pax_member *m, unsigned long *out_datasize)
 {
 	char hdr[CPIO_HDR_LEN];
 	size_t namelen = strlen(m->name) + 1; /* cpio's namesize includes the NUL */
@@ -507,7 +509,7 @@ static int read_cpio_header(FILE *in, struct pax_member *m, int *end)
 /* ==== archive reader ====================================================== */
 
 struct pax_reader {
-	FILE *f;
+	FILE *never_null f;
 	enum pax_format fmt;
 	/* The very first member's header is unavoidably peeked at during
 	 * format detection (see pax_reader_open() below) -- for ustar the

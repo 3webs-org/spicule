@@ -124,6 +124,8 @@ static void put_field(char *field, size_t width, const char *fmt, long value)
 /* Writes one 60-byte header to `out`. Returns 0, or -1 with errno set
  * on a write failure. */
 static int write_header(FILE *out, const struct ar_member *m)
+    __attribute__((nonnull(2)));
+static int write_header(FILE *out, const struct ar_member *m)
 {
 	char hdr[AR_HDR_LEN];
 	size_t nl;
@@ -474,6 +476,8 @@ static int copy_bytes(FILE *src, FILE *dst, long off, long len)
  * length. Returns 0, or -1 on any I/O error (diagnostic already
  * printed by the caller's context, not here). */
 static int emit_member(FILE *out, const struct ar_member *m, FILE *src_ar, long off, const char *path)
+    __attribute__((nonnull(1, 2)));
+static int emit_member(FILE *out, const struct ar_member *m, FILE *src_ar, long off, const char *path)
 {
 	if (write_header(out, m) < 0) return -1;
 	if (path) {
@@ -484,7 +488,7 @@ static int emit_member(FILE *out, const struct ar_member *m, FILE *src_ar, long 
 		if (copy_bytes(in, out, 0, m->size) < 0) { (void)fclose(in); return -1; }
 		(void)fclose(in);
 	} else {
-		if (copy_bytes(src_ar, out, off, m->size) < 0) return -1;
+		if (!src_ar || copy_bytes(src_ar, out, off, m->size) < 0) return -1;
 	}
 	if (m->size & 1) fputc('\n', out);
 	return 0;

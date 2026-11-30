@@ -220,7 +220,7 @@ static int do_glob(char *prefix withtok(readable_span(prefixcap)),
                     size_t prefixcap, size_t preflen,
                     const char *pat withtok(null_terminated), int flags,
                     int (*errfunc)(const char *, int), struct pv *out, size_t *steps)
-    __attribute__((nonnull(4, 8)));
+    __attribute__((nonnull(1, 4, 7, 8)));
 // NOLINTNEXTLINE(misc-no-recursion) -- component expansion mirrors the pathname hierarchy and is pattern/path-depth bounded; total call count is separately bounded by GLOB_STEP_LIMIT
 static int do_glob(char *prefix withtok(readable_span(prefixcap)),
                     size_t prefixcap, size_t preflen,

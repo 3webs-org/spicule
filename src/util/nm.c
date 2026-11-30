@@ -391,6 +391,8 @@ static int is_macho64(const unsigned char *buf, size_t size)
 /* The section's letter: 'T' code, 'D' initialized data, 'B' zero-fill,
  * 'S' any other section -- what Darwin's own nm(1) prints. */
 static char macho_section_letter(const struct macho_section_64 *sec)
+    __attribute__((nonnull(1)));
+static char macho_section_letter(const struct macho_section_64 *sec)
 {
 	if (!strncmp(sec->segname, "__TEXT", 16) && !strncmp(sec->sectname, "__text", 16)) return 'T';
 	if (!strncmp(sec->sectname, "__bss", 16) || !strncmp(sec->sectname, "__common", 16)) return 'B';

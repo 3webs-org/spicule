@@ -29,7 +29,7 @@
 #include "ownership_stubs.h"
 
 struct pwd_fields {
-	char *name;
+	char *never_null name;
 	char *uid_s;
 	char *gid_s;
 	char *home;
@@ -137,7 +137,7 @@ static int scan_passwd(enum match_kind kind, const char *name, uid_t uid,
 
 		if (!split_passwd_line(line, &fl)) continue;
 		if (kind == MATCH_NAME) {
-			if (strcmp(fl.name, name) != 0) continue;
+			if (!name || strcmp(fl.name, name) != 0) continue;
 		} else {
 			if ((uid_t)strtoul(fl.uid_s, NULL, 10) != uid) continue;
 		}

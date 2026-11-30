@@ -951,6 +951,8 @@ static char *bi_ifelse(char **args, int nargs)
 	}
 }
 
+static char *bi_shift(struct m4_state *st, char **args, int nargs)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *bi_shift(struct m4_state *st, char **args, int nargs)
 {
@@ -1395,7 +1397,7 @@ static char *call_builtin(struct m4_state *st, int id, char **args, int nargs)
 
 withtok(heap_allocated)
 static char *build_user_expansion(const char *name, const char *body, char **args, int nargs, struct m4_state *st)
-    __attribute__((nonnull(1, 2)));
+    __attribute__((nonnull(1, 2, 5)));
 static char *build_user_expansion(const char *name, const char *body, char **args, int nargs, struct m4_state *st)
 {
 	struct m4_strbuf out;

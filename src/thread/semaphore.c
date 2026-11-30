@@ -151,6 +151,8 @@ static int namespace_lock(const char *path, __plat_handle_t *out)
 }
 
 static void namespace_unlock(__plat_handle_t lock)
+    __attribute__((nonnull(1)));
+static void namespace_unlock(__plat_handle_t lock)
 {
 	__plat_named_mutant_release(lock);
 }
