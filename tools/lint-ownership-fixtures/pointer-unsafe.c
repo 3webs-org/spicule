@@ -239,3 +239,13 @@ int passes_unchecked_pointer(const char *maybe)
 {
 	return nonnull_first_byte(maybe); /* ownership-expect: pointer-null (nothing proves maybe nonnull) */
 }
+
+/* A nonnull parameter the body reassigns is no longer covered by its
+ * declaration. */
+const char *maybe_other(void);
+static int forwards_reassigned(const char *s) __attribute__((nonnull(1)));
+static int forwards_reassigned(const char *s)
+{
+	s = maybe_other();
+	return nonnull_first_byte(s); /* ownership-expect: pointer-null (s was reassigned to a possibly-null value) */
+}

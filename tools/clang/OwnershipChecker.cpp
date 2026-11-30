@@ -1803,17 +1803,18 @@ static const FieldDecl *elementTokenField(const Expr *ArrayBase,
   return nullptr;
 }
 
-/* A struct field declared withtok(readable_elements(n)) (or writable_
- * elements(n)), n a sibling field: elements [0, s->n) of s->v exist. The
- * field named by ArrayBase and its extent field, or null. */
-static const FieldDecl *elementExtentField(const Expr *ArrayBase,
-                                           const FieldDecl *&Extent) {
+/* A struct field declared withtok(readable_elements(n)) and/or
+ * withtok(writable_elements(cap)), n and cap sibling fields: elements
+ * [0, s->n) (resp. [0, s->cap)) of s->v exist. Every such extent field of
+ * the field ArrayBase names. */
+static void elementExtentFields(const Expr *ArrayBase,
+                                llvm::SmallVectorImpl<const FieldDecl *> &Out) {
   const auto *Member = dyn_cast_or_null<MemberExpr>(
       ArrayBase ? ArrayBase->IgnoreParenImpCasts() : nullptr);
   const auto *Field =
       Member ? dyn_cast<FieldDecl>(Member->getMemberDecl()) : nullptr;
   if (!Field)
-    return nullptr;
+    return;
   for (const AnnotateAttr *Attr : Field->specific_attrs<AnnotateAttr>()) {
     StringRef Text = Attr->getAnnotation();
     if (!Text.consume_front("withtok:"))
@@ -1825,12 +1826,9 @@ static const FieldDecl *elementExtentField(const Expr *ArrayBase,
       continue;
     StringRef ExtentName = Text.trim();
     for (const FieldDecl *Sibling : Field->getParent()->fields())
-      if (Sibling->getName() == ExtentName) {
-        Extent = Sibling;
-        return Field;
-      }
+      if (Sibling->getName() == ExtentName)
+        Out.push_back(Sibling);
   }
-  return nullptr;
 }
 
 /* The current value of the extent field next to ArrayBase's field. */
@@ -4793,13 +4791,18 @@ public:
                                       CheckerContext &C) {
     const IdentifierInfo *Family = nullptr;
     const FieldDecl *Extent = nullptr;
-    if (!elementTokenField(Subscript->getBase(), C.getASTContext(), Family,
-                           Extent) &&
-        !elementExtentField(Subscript->getBase(), Extent))
-      return false;
-    return indexProvenBelow(
-        Subscript, elementTokenFieldExtent(Subscript->getBase(), Extent, C),
-        Extent->getType(), C.getState(), C);
+    llvm::SmallVector<const FieldDecl *, 2> Extents;
+    if (elementTokenField(Subscript->getBase(), C.getASTContext(), Family,
+                          Extent))
+      Extents.push_back(Extent);
+    elementExtentFields(Subscript->getBase(), Extents);
+    for (const FieldDecl *Bound : Extents)
+      if (indexProvenBelow(
+              Subscript,
+              elementTokenFieldExtent(Subscript->getBase(), Bound, C),
+              Bound->getType(), C.getState(), C))
+        return true;
+    return false;
   }
 
   void checkPreStmt(const ArraySubscriptExpr *Subscript,
@@ -5015,6 +5018,46 @@ public:
    * reports a pointer known to BE null, and narrows a possibly-null one to
    * nonnull in its own PreCall hook -- so this runs at PreStmt<CallExpr>,
    * which the engine visits before any PreCall hook. */
+  /* Whether Body assigns, steps or takes the address of Variable. */
+  static bool bodyMutates(const Stmt *Body, const VarDecl *Variable) {
+    if (!Body)
+      return false;
+    auto Names = [&](const Expr *E) {
+      const auto *Reference =
+          E ? dyn_cast<DeclRefExpr>(E->IgnoreParenImpCasts()) : nullptr;
+      return Reference && Reference->getDecl() == Variable;
+    };
+    if (const auto *Assign = dyn_cast<BinaryOperator>(Body))
+      if (Assign->isAssignmentOp() && Names(Assign->getLHS()))
+        return true;
+    if (const auto *Unary = dyn_cast<UnaryOperator>(Body))
+      if ((Unary->isIncrementDecrementOp() || Unary->getOpcode() == UO_AddrOf) &&
+          Names(Unary->getSubExpr()))
+        return true;
+    for (const Stmt *Child : Body->children())
+      if (bodyMutates(Child, Variable))
+        return true;
+    return false;
+  }
+
+  /* An argument naming a parameter the current function declares nonnull
+   * and never changes: nonnull on every path, whatever an opaque call such
+   * as va_start did to the engine's record of its value. */
+  static bool declaredNonNullParameter(const Expr *Argument, CheckerContext &C) {
+    const auto *Function =
+        dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
+    const auto *Reference =
+        dyn_cast<DeclRefExpr>(Argument->IgnoreParenImpCasts());
+    const auto *Parameter =
+        Reference ? dyn_cast<ParmVarDecl>(Reference->getDecl()) : nullptr;
+    if (!Function || !Parameter || Parameter->getDeclContext() != Function)
+      return false;
+    const auto *NonNull = Function->getAttr<NonNullAttr>();
+    if (!NonNull || !NonNull->isNonNull(Parameter->getFunctionScopeIndex()))
+      return false;
+    return !bodyMutates(Function->getBody(), Parameter);
+  }
+
   void checkPreStmt(const CallExpr *Call, CheckerContext &C) const {
     const FunctionDecl *Function = Call->getDirectCallee();
     if (!Function)
@@ -5028,6 +5071,14 @@ public:
          ++Index) {
       if (!NonNull->isNonNull(Index) ||
           !Function->getParamDecl(Index)->getType()->isPointerType())
+        continue;
+      /* A value whose own declared type is _Nonnull (stdin/stdout/stderr,
+       * see include/stdio.h) is nonnull by that declaration. */
+      if (std::optional<NullabilityKind> Kind =
+              Call->getArg(Index)->IgnoreParenImpCasts()->getType()->getNullability())
+        if (*Kind == NullabilityKind::NonNull)
+          continue;
+      if (declaredNonNullParameter(Call->getArg(Index), C))
         continue;
       std::optional<DefinedOrUnknownSVal> Argument =
           C.getSVal(Call->getArg(Index)).getAs<DefinedOrUnknownSVal>();

@@ -800,3 +800,11 @@ int passes_checked_pointer(const char *maybe)
 		return 0;
 	return nonnull_first_byte(maybe);
 }
+
+/* A nonnull parameter the body never changes stays nonnull for every
+ * call that forwards it. */
+static int forwards_declared(const char *s) __attribute__((nonnull(1)));
+static int forwards_declared(const char *s)
+{
+	return nonnull_first_byte(s);
+}
