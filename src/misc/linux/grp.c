@@ -149,7 +149,7 @@ static int scan_group(enum match_kind kind, const char *name, gid_t gid,
 	while (getline(&line, &linesz, f) != -1) {
 		struct grp_fields fl;
 
-		if (!split_group_line(line, &fl)) continue;
+		if (!line || !split_group_line(line, &fl)) continue;
 		if (kind == MATCH_NAME) {
 			if (!name || strcmp(fl.name, name) != 0) continue;
 		} else {
@@ -266,7 +266,7 @@ struct group *getgrent(void)
 		size_t need = 0;
 		int r;
 
-		if (!split_group_line(g_grent_line, &fl)) continue;
+		if (!g_grent_line || !split_group_line(g_grent_line, &fl)) continue;
 		r = fill_from_fields(&g_gr, &fl, g_grbuf, g_grbufsz, &need);
 		if (r == ERANGE) {
 			char *nb = realloc(g_grbuf, need);

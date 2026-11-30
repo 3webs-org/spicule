@@ -135,7 +135,7 @@ static int scan_passwd(enum match_kind kind, const char *name, uid_t uid,
 	while (getline(&line, &linesz, f) != -1) {
 		struct pwd_fields fl;
 
-		if (!split_passwd_line(line, &fl)) continue;
+		if (!line || !split_passwd_line(line, &fl)) continue;
 		if (kind == MATCH_NAME) {
 			if (!name || strcmp(fl.name, name) != 0) continue;
 		} else {
@@ -257,7 +257,7 @@ struct passwd *getpwent(void)
 		size_t need = 0;
 		int r;
 
-		if (!split_passwd_line(g_pwent_line, &fl)) continue;
+		if (!g_pwent_line || !split_passwd_line(g_pwent_line, &fl)) continue;
 		r = fill_from_fields(&g_pw, &fl, g_pwbuf, g_pwbufsz, &need);
 		if (r == ERANGE) {
 			char *nb = realloc(g_pwbuf, need);

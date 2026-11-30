@@ -1180,7 +1180,7 @@ unsigned __rand_next(void);
 void __getopt_msg(const char *msg withtok(null_terminated),
     const char *optname, size_t l);
 /* The strerror table lookup, shared with strerror_r.  Never NULL. */
-const char *__strerror_msg(int e);
+const char *__strerror_msg(int e) __attribute__((returns_nonnull));
 
 /* ---- WOW64 clone repair (see arch/i386/src/wow64_fixup.c) -------------- */
 /* Repair the FS-base and stuck-SRW-lock damage RtlCloneUserProcess leaves

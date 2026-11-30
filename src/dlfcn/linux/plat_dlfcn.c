@@ -2063,7 +2063,11 @@ static struct dlobj *load_object(const char *file withtok(null_terminated), int 
 	{
 		/* ADDR() reconstruction -- see apply_one_irelative() below. */
 		Elf_Dyn *dyn = unsafe_assume_valid_pointer(ADDR(obj, pt_dynamic->p_vaddr));
-		Elf_Dyn *d_hash = find_dyn_ptr(dyn, DT_HASH);
+		Elf_Dyn *d_hash;
+		/* The image's mmap() base is nonzero and p_vaddr lies inside
+		 * the mapping, so their sum is too. */
+		unsafe_assume_pointer_nonnull(dyn);
+		d_hash = find_dyn_ptr(dyn, DT_HASH);
 		Elf_Dyn *d_symtab = find_dyn_ptr(dyn, DT_SYMTAB);
 		Elf_Dyn *d_strtab = find_dyn_ptr(dyn, DT_STRTAB);
 		Elf_Dyn *d_syment = find_dyn_ptr(dyn, DT_SYMENT);

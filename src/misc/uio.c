@@ -95,16 +95,16 @@
  * here unchecked, so this is where a caller-supplied NULL is actually
  * caught. */
 static int check_iov(const struct iovec *iov, int iovcnt, size_t *total)
-    __attribute__((nonnull(3)));
+    __attribute__((nonnull(1, 3)));
 static int check_iov(const struct iovec *iov, int iovcnt, size_t *total)
 {
 	size_t sum = 0;
 	int i;
 
 	if (iovcnt <= 0 || iovcnt > IOV_MAX) { errno = EINVAL; return -1; }
-	if (!iov) { errno = EFAULT; return -1; }
 
 	for (i = 0; i < iovcnt; i++) {
+		if (iov[i].iov_len && !iov[i].iov_base) { errno = EFAULT; return -1; }
 		if (iov[i].iov_len > (size_t)SSIZE_MAX - sum) { errno = EINVAL; return -1; }
 		sum += iov[i].iov_len;
 	}
@@ -187,6 +187,7 @@ ssize_t readv(int fd, const struct iovec *iov, int iovcnt)
 	ssize_t r;
 	int i;
 
+	if (!iov) { errno = EFAULT; return -1; }
 	if (check_iov(iov, iovcnt, &total) < 0) return -1;
 	/* Every area is zero-length: nothing to read into, and read() is
 	 * not called at all -- the same answer the loop gave, and the one
@@ -209,7 +210,7 @@ ssize_t readv(int fd, const struct iovec *iov, int iovcnt)
 	 * past iovcnt; the bound is written out anyway rather than argued. */
 	for (left = r > 0 ? (size_t)r : 0, i = 0; left && i < iovcnt; i++) {
 		size_t n = iov[i].iov_len < left ? iov[i].iov_len : left;
-		if (!n) continue;
+		if (!n || !iov[i].iov_base) continue;
 		unsafe_assume_writable_span(iov[i].iov_base, n);
 		unsafe_assume_readable_span(buf + off, n);
 		memcpy(iov[i].iov_base, buf + off, n);
@@ -230,6 +231,7 @@ ssize_t writev(int fd, const struct iovec *iov, int iovcnt)
 	ssize_t w;
 	int i;
 
+	if (!iov) { errno = EFAULT; return -1; }
 	if (check_iov(iov, iovcnt, &total) < 0) return -1;
 	/* writev.html DESCRIPTION: "If fildes refers to a regular file and
 	 * all of the iov_len members ... are 0, writev() shall return 0 and
@@ -248,7 +250,7 @@ ssize_t writev(int fd, const struct iovec *iov, int iovcnt)
 	 * iov_base is allowed to be anything at all, NULL included, and
 	 * memcpy() from NULL is undefined even for a length of 0. */
 	for (i = 0; i < iovcnt; i++) {
-		if (!iov[i].iov_len) continue;
+		if (!iov[i].iov_len || !iov[i].iov_base) continue;
 		unsafe_assume_writable_span(buf + off, iov[i].iov_len);
 		unsafe_assume_readable_span(iov[i].iov_base, iov[i].iov_len);
 		memcpy(buf + off, iov[i].iov_base, iov[i].iov_len);

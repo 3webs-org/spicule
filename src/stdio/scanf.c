@@ -67,7 +67,7 @@ struct pbent {
 };
 
 struct sc {
-	FILE *f;
+	FILE *never_null f;
 	int nread;
 	int wide;               /* read wide characters, not bytes */
 	int ilseq;              /* a wide read hit an invalid sequence */
@@ -106,7 +106,7 @@ struct abuf {
  * and no more, and a character given back is available to the field
  * again.  left < 0 means no width was given. */
 struct fld {
-	struct sc *sc;
+	struct sc *never_null sc;
 	int left;
 };
 

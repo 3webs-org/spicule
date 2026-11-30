@@ -404,7 +404,7 @@ static int spawn_common(pid_t *pid, const char *path,
 		 * ever need -- see that function's own comment. */
 		extra = malloc(extrabytes);
 		if (!sv || !extra) { rc = ENOMEM; goto out; }
-		for (i = 0; i < fa->__len; i++) {
+		for (i = 0; fa->__actions && i < fa->__len; i++) {
 			rc = do_action(&fa->__actions[i], sv, &nsv, cap);
 			if (rc) goto out;
 		}

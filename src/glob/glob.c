@@ -162,7 +162,9 @@ static char *unescape(const char *s, size_t len, int flags)
 static int cmpstrp(const void *a, const void *b) __attribute__((nonnull(1, 2)));
 static int cmpstrp(const void *a, const void *b)
 {
-	return strcmp(*(char *const *)a, *(char *const *)b);
+	const char *x = *(char *const *)a, *y = *(char *const *)b;
+	if (!x || !y) return (x != 0) - (y != 0);
+	return strcmp(x, y);
 }
 
 /* Join prefix (preflen bytes, already ending in '/' unless empty) with
@@ -471,7 +473,7 @@ nospace:
 enum comp_kind { CK_LIT, CK_WILD, CK_DOT, CK_DOTDOT };
 
 struct comp {
-	const char *start withtok(readable_span(len));
+	const char *never_null start withtok(readable_span(len));
 	size_t len;
 	enum comp_kind kind;
 };
@@ -487,7 +489,7 @@ struct comp_list {
 };
 
 static int comp_push(struct comp_list *cl, const char *start, size_t len,
-                      enum comp_kind kind) __attribute__((nonnull(1)));
+                      enum comp_kind kind) __attribute__((nonnull(1, 2)));
 static int comp_push(struct comp_list *cl, const char *start, size_t len,
                       enum comp_kind kind)
 {
@@ -734,7 +736,7 @@ int glob(const char *pattern withtok(null_terminated), int flags,
 
 	if (flags & GLOB_APPEND) {
 		out.n = out.cap = pglob->gl_pathc;
-		if (out.n) {
+		if (out.n && pglob->gl_pathv) {
 			char *const *old = pglob->gl_pathv + pglob->gl_offs;
 			size_t bytes;
 			/* out.n/out.cap are set from gl_pathc before out.v exists

@@ -35,9 +35,12 @@ long atol (const char *);
 long long atoll (const char *);
 double atof (const char *);
 
-float strtof (const char *__restrict, char **__restrict endptr_advances);
-double strtod (const char *__restrict, char **__restrict endptr_advances);
-long double strtold (const char *__restrict, char **__restrict endptr_advances);
+float strtof (const char *__restrict, char **__restrict endptr_advances)
+    __attribute__((nonnull(1)));
+double strtod (const char *__restrict, char **__restrict endptr_advances)
+    __attribute__((nonnull(1)));
+long double strtold (const char *__restrict, char **__restrict endptr_advances)
+    __attribute__((nonnull(1)));
 
 long strtol (const char *__restrict, char **__restrict endptr_advances, int);
 unsigned long strtoul (const char *__restrict, char **__restrict endptr_advances, int);
