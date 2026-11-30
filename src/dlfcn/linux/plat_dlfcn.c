@@ -217,7 +217,6 @@
 #include "libc.h"
 #include "plat_dlfcn.h"
 #include "unsafe_pointer.h"
-#include "util.h"
 #include "ownership_stubs.h"
 
 static int table_bytes(size_t count, size_t element_size, size_t *out)
@@ -849,10 +848,11 @@ static void self_symtab_load_once(void)
 		}
 		strtab_sh = &shdrs[symtab_sh->sh_link];
 		nsyms = symtab_sh->sh_size / sizeof(Elf_Sym);
-		Elf_Sym *syms withtok(heap_allocated);
-		char *strs withtok(heap_allocated);
+		Elf_Sym *syms withtok(heap_allocated) = malloc(symtab_sh->sh_size);
+		char *strs withtok(heap_allocated) = malloc(strtab_sh->sh_size);
 
-		if (!__util_malloc2(syms, symtab_sh->sh_size, strs, strtab_sh->sh_size)) {
+		if (!syms || !strs) {
+			free(syms); free(strs);
 			seterr("dlopen: out of memory reading own symbol/string table");
 			goto fail;
 		}
