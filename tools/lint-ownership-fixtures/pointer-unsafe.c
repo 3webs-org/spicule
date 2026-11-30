@@ -259,3 +259,12 @@ int main(int argc, char **argv)
 	argv = maybe_argv();
 	return takes_argv(argc, argv); /* ownership-expect: pointer-null (argv was reassigned to a possibly-null value) */
 }
+
+/* A _Nonnull field is read back as nonnull, so a store of a value nothing
+ * proves nonnull is reported. */
+struct nonnull_holder { char **_Nonnull words; };
+void stores_unchecked(struct nonnull_holder *h, char **maybe) __attribute__((nonnull(1)));
+void stores_unchecked(struct nonnull_holder *h, char **maybe)
+{
+	h->words = maybe; /* ownership-expect: pointer-null (maybe may be null) */
+}

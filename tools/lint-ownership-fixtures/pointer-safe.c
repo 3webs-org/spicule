@@ -817,3 +817,16 @@ int main(int argc, char **argv)
 {
 	return takes_argv(argc, argv);
 }
+
+/* Stores into a _Nonnull field: a checked value, and a nonnull parameter. */
+struct nonnull_holder { char **_Nonnull words; };
+void stores_checked(struct nonnull_holder *h, char **maybe) __attribute__((nonnull(1)));
+void stores_checked(struct nonnull_holder *h, char **maybe)
+{
+	if (maybe) h->words = maybe;
+}
+void stores_declared(struct nonnull_holder *h, char **words) __attribute__((nonnull(1, 2)));
+void stores_declared(struct nonnull_holder *h, char **words)
+{
+	h->words = words;
+}

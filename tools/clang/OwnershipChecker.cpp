@@ -3988,7 +3988,7 @@ class ValidPointerChecker
                      check::PostStmt<ArraySubscriptExpr>,
                      check::PreStmt<MemberExpr>, check::Location,
                      check::PreStmt<CallExpr>, check::PostCall,
-                     check::BeginFunction,
+                     check::BeginFunction, check::Bind,
                      check::PostStmt<ImplicitCastExpr>> {
   mutable std::unique_ptr<BugType> BT;
 
@@ -5098,6 +5098,52 @@ public:
     }
     if (State != C.getState())
       C.addTransition(State);
+  }
+
+  static const Expr *boundSource(const Stmt *Statement) {
+    if (const auto *Assign = dyn_cast_or_null<BinaryOperator>(Statement))
+      return Assign->isAssignmentOp() ? Assign->getRHS() : nullptr;
+    if (const auto *Declaration = dyn_cast_or_null<DeclStmt>(Statement))
+      if (const auto *Variable =
+              dyn_cast_or_null<VarDecl>(Declaration->getSingleDecl()))
+        return Variable->getInit();
+    return nullptr;
+  }
+
+  /* A _Nonnull pointer field or variable is read back as nonnull (see the
+   * argument rule above), so every store into one must prove it. */
+  void checkBind(SVal Location, SVal Value, const Stmt *Statement,
+                 CheckerContext &C) const {
+    const auto *Typed =
+        dyn_cast_or_null<TypedValueRegion>(Location.getAsRegion());
+    if (!Typed)
+      return;
+    QualType Type = Typed->getValueType();
+    std::optional<NullabilityKind> Kind =
+        Type->isPointerType() ? Type->getNullability() : std::nullopt;
+    if (!Kind || *Kind != NullabilityKind::NonNull)
+      return;
+    if (const Expr *Source = boundSource(Statement)) {
+      if (std::optional<NullabilityKind> SourceKind =
+              Source->IgnoreParenImpCasts()->getType()->getNullability())
+        if (*SourceKind == NullabilityKind::NonNull)
+          return;
+      if (declaredNonNullParameter(Source, C))
+        return;
+    }
+    std::optional<DefinedOrUnknownSVal> Defined =
+        Value.getAs<DefinedOrUnknownSVal>();
+    if (!Defined)
+      return;
+    ProgramStateRef State = C.getState();
+    auto [NonNullState, NullState] = State->assume(*Defined);
+    if (NullState) {
+      report("store to a nonnull location is not proven nonnull", Statement,
+             State, C);
+      return;
+    }
+    if (NonNullState && NonNullState != State)
+      C.addTransition(NonNullState);
   }
 
   void checkBeginFunction(CheckerContext &C) const {

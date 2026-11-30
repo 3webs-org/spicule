@@ -39,6 +39,7 @@ DIAGNOSTIC = re.compile(
     r"declared ownership token addition is not proven by function body|"
     r"pointer dereference is not proven nonnull|"
     r"argument to a nonnull parameter is not proven nonnull|"
+    r"store to a nonnull location is not proven nonnull|"
     r"pointer target is not proven live storage|"
     r"dereference extent is not proven sufficient|"
     r"dereference alignment is not proven valid|"

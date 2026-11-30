@@ -271,6 +271,17 @@
 #define never_allocated \
 	__ownership_attr("never_allocated")
 
+/* A pointer that always holds a valid object: the analyzer reads it back
+ * as nonnull, and spicule.ValidPointer proves every store into it. Clang's
+ * _Nonnull, for the analyzer only: tcc does not know the qualifier, and a
+ * plain clang compile would then ask every other pointer in the same
+ * header for a nullability qualifier too. */
+#if defined(__clang_analyzer__)
+#define never_null _Nonnull
+#else
+#define never_null
+#endif
+
 #endif
 
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
