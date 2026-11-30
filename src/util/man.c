@@ -936,6 +936,14 @@ static const char *mbuf_cstr(const struct man_buf *b)
 	return "";
 }
 
+/* Appends src's text to dst; an empty src (no data yet) appends nothing. */
+static int mbuf_append_buf(struct man_buf *dst, const struct man_buf *src) __attribute__((nonnull(1, 2)));
+static int mbuf_append_buf(struct man_buf *dst, const struct man_buf *src)
+{
+	if (!src->data) return 1;
+	return mbuf_append(dst, src->data, src->len);
+}
+
 static int mbuf_appendc(struct man_buf *b, char c) { return mbuf_append(b, &c, 1); }
 static int mbuf_appendstr(struct man_buf *b, const char *s withtok(null_terminated)) { return mbuf_append(b, s, strlen(s)); }
 static int mbuf_appendn(struct man_buf *b, int n, char c)
@@ -2110,6 +2118,7 @@ static int man_hyph_find_points(const char *word, size_t wlen, int *points, int 
  * wider than `max_prefix` columns (the caller has already reserved room
  * for the hyphen itself), or 0 if the word isn't eligible or no legal
  * break fits. */
+static int man_hyph_best_split(const char *word, size_t wlen, int max_prefix) __attribute__((nonnull(1)));
 static int man_hyph_best_split(const char *word, size_t wlen, int max_prefix)
 {
 	int points[MAN_HYPH_MAX_WORD];
@@ -2370,14 +2379,14 @@ static int man_flush_as_tag(struct man_ctx *c, int width)
 		struct man_buf p;
 		memset(&p, 0, sizeof p);
 		if (!mbuf_appendn(&p, c->rs_indent, ' ')) { mbuf_free(&p); return 0; }
-		if (!mbuf_append(&p, c->acc.data, c->acc.len)) { mbuf_free(&p); return 0; }
+		if (!mbuf_append_buf(&p, &c->acc)) { mbuf_free(&p); return 0; }
 		if (!mbuf_appendn(&p, width - (int)tag_vis, ' ')) { mbuf_free(&p); return 0; }
 		free(c->pending_prefix);
 		c->pending_prefix = mbuf_take(&p);
 		if (!c->pending_prefix) return 0;
 	} else {
 		if (!mbuf_appendn(&c->doc, c->rs_indent, ' ')) return 0;
-		if (!mbuf_append(&c->doc, c->acc.data, c->acc.len)) return 0;
+		if (!mbuf_append_buf(&c->doc, &c->acc)) return 0;
 		if (!mbuf_appendc(&c->doc, '\n')) return 0;
 	}
 	mbuf_reset(&c->acc);
@@ -3314,7 +3323,7 @@ static const char *man_eqn_lookup_greek(const char *name withtok(null_terminated
 {
 	size_t i;
 	for (i = 0; i < sizeof man_eqn_greek / sizeof *man_eqn_greek; i++)
-		if (!strcmp(man_eqn_greek[i].name, name)) return man_eqn_greek[i].rep;
+		if (man_eqn_greek[i].name && !strcmp(man_eqn_greek[i].name, name)) return man_eqn_greek[i].rep;
 	return 0;
 }
 
@@ -3442,12 +3451,13 @@ static const struct man_eqn_tok *man_eqn_advance(struct man_eqn_parser *p)
 	return p->pos < p->toks.n ? &p->toks.v[p->pos++] : 0;
 }
 
+static int man_eqn_is_kw(const struct man_eqn_tok *t, const char *kw withtok(null_terminated)) __attribute__((nonnull(2)));
 static int man_eqn_is_kw(const struct man_eqn_tok *t, const char *kw withtok(null_terminated))
 {
 	return t && !t->quoted && t->text && !strcmp(t->text, kw);
 }
 
-static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out out_only);
+static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out out_only) __attribute__((nonnull(1, 2)));
 
 /* primary := WORD | QUOTED-STRING | '{' expr '}' | 'sqrt' primary
  *
@@ -3461,6 +3471,7 @@ static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out 
  * ordinary literal text -- the same forgiving "malformed input degrades
  * honestly, never crashes" precedent this file gives elsewhere (see
  * e.g. "UNKNOWN-MACRO DEGRADATION" in this file's own header comment). */
+static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *out out_only) __attribute__((nonnull(1, 2)));
 static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *out out_only)
 {
 	const struct man_eqn_tok *t = man_eqn_peek(p);
@@ -3536,6 +3547,7 @@ static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *o
  * ATOMIC (compound = 0): `x sub i over y` should read "x_i/y", not the
  * noisier "{x_i}/y" -- a subscripted/superscripted quantity already
  * reads as one visual unit without an extra delimiter. */
+static int man_eqn_parse_postfix(struct man_eqn_parser *p, struct man_eqn_val *out out_only) __attribute__((nonnull(1, 2)));
 static int man_eqn_parse_postfix(struct man_eqn_parser *p, struct man_eqn_val *out out_only)
 {
 	struct man_eqn_val base, subv, supv;
@@ -3611,6 +3623,7 @@ static int man_eqn_parse_postfix(struct man_eqn_parser *p, struct man_eqn_val *o
  * man_eqn_wrap() parenthesizes it when it becomes the next numerator,
  * exactly the disambiguation a human writing plain-text math by hand
  * would add. */
+static int man_eqn_parse_over(struct man_eqn_parser *p, struct man_eqn_val *out out_only) __attribute__((nonnull(1, 2)));
 static int man_eqn_parse_over(struct man_eqn_parser *p, struct man_eqn_val *out out_only)
 {
 	struct man_eqn_val val;
@@ -3978,7 +3991,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line 
 					c->nf_started = 1;
 				}
 				if (ok) ok = mbuf_appendn(&c->doc, c->rs_indent + c->extra_indent, ' ');
-				if (ok) ok = mbuf_append(&c->doc, tmp.data, tmp.len);
+				if (ok) ok = mbuf_append_buf(&c->doc, &tmp);
 				if (ok) ok = mbuf_appendc(&c->doc, '\n');
 			}
 			mbuf_free(&tmp);
@@ -4100,7 +4113,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line 
 				ok = man_block_start(c);
 				if (ok) ok = mbuf_appendn(&c->doc, is_sh ? 0 : MAN_SS_COL, ' ');
 				if (ok) ok = mbuf_appendc(&c->doc, MAN_M_BOLD);
-				if (ok) ok = mbuf_append(&c->doc, heading.data, heading.len);
+				if (ok) ok = mbuf_append_buf(&c->doc, &heading);
 				if (ok) ok = mbuf_appendc(&c->doc, MAN_M_ROMAN);
 				if (ok) ok = mbuf_appendc(&c->doc, '\n');
 				/* A heading's own immediately-following paragraph sits
@@ -4268,7 +4281,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line 
 				if (ok && tmp.len > 0) {
 					if (!c->nf_started) { ok = man_block_start(c); c->nf_started = 1; }
 					if (ok) ok = mbuf_appendn(&c->doc, c->rs_indent + c->extra_indent, ' ');
-					if (ok) ok = mbuf_append(&c->doc, tmp.data, tmp.len);
+					if (ok) ok = mbuf_append_buf(&c->doc, &tmp);
 					if (ok) ok = mbuf_appendc(&c->doc, '\n');
 				}
 				mbuf_free(&tmp);
@@ -4929,7 +4942,7 @@ static int man_apropos(char **manpath, char **keywords elements_withtok(null_ter
 				if (nl < 3 || de->d_name[nl - 2] != '.') continue; /* need "<base>.<digit>" */
 				n = snprintf(path, sizeof path, "%s/%s", secdir, de->d_name);
 				if (n < 0 || (size_t)n >= sizeof path) continue;
-				if (!man_read_file(path, &text, &tlen)) { free(text); continue; }
+				if (!man_read_file(path, &text, &tlen) || !text) { free(text); continue; }
 
 				memset(&desc, 0, sizeof desc);
 				man_apropos_name_description(text, tlen, &desc);
@@ -4938,7 +4951,7 @@ static int man_apropos(char **manpath, char **keywords elements_withtok(null_ter
 				for (k = 0; k < nkeywords; k++) {
 					size_t x, klen = strlen(keywords[k]);
 					int hit = 0;
-					for (x = 0; klen > 0 && x + klen <= desc.len; x++) {
+					for (x = 0; desc.data && klen > 0 && x + klen <= desc.len; x++) {
 						if (strncasecmp(desc.data + x, keywords[k], klen) == 0) { hit = 1; break; }
 					}
 					if (hit) {
@@ -5045,7 +5058,7 @@ int __util_man_main(
 				had_error = 1;
 				continue;
 			}
-			if (!man_read_page(path, &text, &tlen)) {
+			if (!man_read_page(path, &text, &tlen) || !text) {
 				free(text);
 				free(path);
 				had_error = 1;
