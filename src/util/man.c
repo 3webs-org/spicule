@@ -931,6 +931,8 @@ static char *mbuf_take(struct man_buf *b consume(heap_allocated))
 /* b's text, or "" before the first append. */
 withtok(null_terminated)
 static const char *mbuf_cstr(const struct man_buf *b)
+    __attribute__((nonnull(1), returns_nonnull));
+static const char *mbuf_cstr(const struct man_buf *b)
 {
 	if (b->data) return b->data;
 	return "";
@@ -944,8 +946,14 @@ static int mbuf_append_buf(struct man_buf *dst, const struct man_buf *src)
 	return mbuf_append(dst, src->data, src->len);
 }
 
+static int mbuf_appendc(struct man_buf *b, char c)
+    __attribute__((nonnull(1)));
 static int mbuf_appendc(struct man_buf *b, char c) { return mbuf_append(b, &c, 1); }
+static int mbuf_appendstr(struct man_buf *b, const char *s withtok(null_terminated))
+    __attribute__((nonnull(1)));
 static int mbuf_appendstr(struct man_buf *b, const char *s withtok(null_terminated)) { return mbuf_append(b, s, strlen(s)); }
+static int mbuf_appendn(struct man_buf *b, int n, char c)
+    __attribute__((nonnull(1)));
 static int mbuf_appendn(struct man_buf *b, int n, char c)
 {
 	while (n-- > 0) if (!mbuf_appendc(b, c)) return 0;
@@ -1049,6 +1057,8 @@ static struct man_reg *man_reg_find(struct man_regtab *t, const char *name witht
 /* Finds `name`'s existing slot, or grows the table and creates a
  * fresh (zeroed) one. Returns NULL only on allocation failure. */
 static struct man_reg *man_reg_get_or_create(struct man_regtab *t, const char *name withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static struct man_reg *man_reg_get_or_create(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	struct man_reg *r = man_reg_find(t, name);
 	char *dup withtok(heap_allocated) withtok(null_terminated);
@@ -1072,6 +1082,8 @@ static struct man_reg *man_reg_get_or_create(struct man_regtab *t, const char *n
 }
 
 static int man_reg_set_string(struct man_regtab *t, const char *name withtok(null_terminated), const char *value withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static int man_reg_set_string(struct man_regtab *t, const char *name withtok(null_terminated), const char *value withtok(null_terminated))
 {
 	struct man_reg *r = man_reg_get_or_create(t, name);
 	char *dup withtok(heap_allocated) withtok(null_terminated);
@@ -1087,6 +1099,8 @@ static int man_reg_set_string(struct man_regtab *t, const char *name withtok(nul
 /* set_incr false leaves an existing register's auto-increment step
  * untouched (real troff's own .nr: the increment argument is
  * optional, and omitting it does not reset a previously-set step). */
+static int man_reg_set_number(struct man_regtab *t, const char *name withtok(null_terminated), long value, long incr, int set_incr)
+    __attribute__((nonnull(1)));
 static int man_reg_set_number(struct man_regtab *t, const char *name withtok(null_terminated), long value, long incr, int set_incr)
 {
 	struct man_reg *r = man_reg_get_or_create(t, name);
@@ -1137,6 +1151,8 @@ static int man_builtin_number(const char *name withtok(null_terminated), long *o
 }
 
 static long man_lookup_number(struct man_regtab *t, const char *name withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static long man_lookup_number(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	long v;
 	struct man_reg *r;
@@ -1146,6 +1162,8 @@ static long man_lookup_number(struct man_regtab *t, const char *name withtok(nul
 	return r->num;
 }
 
+static const char *man_lookup_string(struct man_regtab *t, const char *name withtok(null_terminated))
+    __attribute__((nonnull(1)));
 withtok(null_terminated)
 static const char *man_lookup_string(struct man_regtab *t, const char *name withtok(null_terminated))
 {
@@ -1271,6 +1289,8 @@ static struct man_macro *man_mac_find(struct man_mactab *t, const char *name wit
 
 /* Finds `name`'s existing macro slot, or grows the table and creates a
  * fresh (empty-bodied) one. Returns NULL only on allocation failure. */
+static struct man_macro *man_mac_get_or_create(struct man_mactab *t, const char *name withtok(null_terminated))
+    __attribute__((nonnull(1)));
 static struct man_macro *man_mac_get_or_create(struct man_mactab *t, const char *name withtok(null_terminated))
 {
 	struct man_macro *m = man_mac_find(t, name);
@@ -1525,7 +1545,8 @@ static size_t man_cond_skip_delim(const char *s withtok(readable_span(n)), size_
 	return i;
 }
 
-static long man_cond_parse_expr(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i);
+static long man_cond_parse_expr(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i)
+    __attribute__((nonnull(1, 2, 4)));
 
 /* One numeric primary: a parenthesized sub-expression, `\n` register
  * interpolation (including the `\n+xx`/`\n-xx` auto-increment forms,
@@ -1642,6 +1663,8 @@ static long man_cond_parse_factor(struct man_regtab *regs, const char *s withtok
 }
 
 static long man_cond_parse_term(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i)
+    __attribute__((nonnull(1, 2, 4)));
+static long man_cond_parse_term(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i)
 {
 	long v = man_cond_parse_factor(regs, s, n, i);
 	for (;;) {
@@ -1692,6 +1715,8 @@ static long man_cond_parse_expr(struct man_regtab *regs, const char *s withtok(r
 /* A numeric expression, optionally followed by one relational operator
  * and a second numeric expression -- true if the comparison holds, or
  * (no relop present) if the expression alone is nonzero. */
+static int man_cond_parse_relation(struct man_regtab *regs, const char *s, size_t n, size_t *i)
+    __attribute__((nonnull(1, 2, 4)));
 static int man_cond_parse_relation(struct man_regtab *regs, const char *s, size_t n, size_t *i)
 {
 	long lhs = man_cond_parse_expr(regs, s, n, i);
@@ -1838,6 +1863,8 @@ static int man_argv_push(struct man_argv *a, const char *tok, size_t len)
  * `"` or end of line -- doubled `""`-inside-a-quote escaping is not
  * implemented, a small, honest simplification. */
 static int man_tokenize(const char *s withtok(null_terminated), struct man_argv *out out_only)
+    __attribute__((nonnull(1, 2)));
+static int man_tokenize(const char *s withtok(null_terminated), struct man_argv *out out_only)
 {
 	size_t i = 0, n = strlen(s);
 	memset(out, 0, sizeof *out);
@@ -1933,6 +1960,8 @@ struct man_ctx {
 	struct man_lines eqn_body;  /* raw lines collected for that equation */
 };
 
+static int man_ctx_init(struct man_ctx *c, int width)
+    __attribute__((nonnull(1)));
 static int man_ctx_init(struct man_ctx *c, int width)
 {
 	memset(c, 0, sizeof *c);
@@ -2190,6 +2219,11 @@ static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
                                 const struct man_wrapword *words, size_t wn,
                                 int indent, int cols, int is_last, int adjust,
                                 const char *prefix withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
+                                const struct man_wrapword *words, size_t wn,
+                                int indent, int cols, int is_last, int adjust,
+                                const char *prefix withtok(null_terminated))
 {
 	size_t i;
 	int content_cols;
@@ -2370,6 +2404,8 @@ static int man_flush_paragraph(struct man_ctx *c)
  * man_flush_paragraph() once the body text is known) or emitted
  * immediately on its own line (too long to share). */
 static int man_flush_as_tag(struct man_ctx *c, int width)
+    __attribute__((nonnull(1)));
+static int man_flush_as_tag(struct man_ctx *c, int width)
 {
 	size_t tag_vis;
 	if (!man_block_start(c)) return 0;
@@ -2463,6 +2499,8 @@ static void man_th(struct man_ctx *c, struct man_argv *a,
 }
 
 static int man_center3(struct man_buf *doc, int width, const char *l withtok(null_terminated), const char *ctr withtok(null_terminated), const char *r withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static int man_center3(struct man_buf *doc, int width, const char *l withtok(null_terminated), const char *ctr withtok(null_terminated), const char *r withtok(null_terminated))
 {
 	int ll = (int)strlen(l), cl = (int)strlen(ctr), rl = (int)strlen(r);
 	int pad1, pad2;
@@ -2486,7 +2524,7 @@ static int man_center3(struct man_buf *doc, int width, const char *l withtok(nul
 withtok(null_terminated)
 static const char *man_split_request(const char *line withtok(null_terminated),
                                      char *name grant(null_terminated),
-                                     size_t namesz) __attribute__((nonnull(1, 2)));
+                                     size_t namesz) __attribute__((nonnull(1, 2), returns_nonnull));
 static const char *man_split_request(const char *line withtok(null_terminated),
                                      char *name grant(null_terminated),
                                      size_t namesz)
@@ -2873,6 +2911,8 @@ static struct man_tbl_row *man_tbl_rows_new(struct man_tbl_rows *rs)
  * struct man_macro is reused as a plain line list for cond_body/
  * tbl_body above. */
 static int man_tbl_split(const char *s withtok(null_terminated), struct man_argv *out out_only)
+    __attribute__((nonnull(1, 2)));
+static int man_tbl_split(const char *s withtok(null_terminated), struct man_argv *out out_only)
 {
 	size_t i = 0, n = strlen(s);
 	memset(out, 0, sizeof *out);
@@ -2905,6 +2945,8 @@ static void man_tbl_trim_span(const char *s, size_t *start, size_t *len)
  * exactly which modifier letters are recognised-and-applied (b/i) vs
  * recognised-and-consumed-only (everything else, including `(...)`
  * groups like `w(N)`). */
+static void man_tbl_parse_colspec(const char *tok, struct man_tbl_colspec *out)
+    __attribute__((nonnull(1, 2)));
 static void man_tbl_parse_colspec(const char *tok, struct man_tbl_colspec *out)
 {
 	size_t i, n = strlen(tok);
@@ -3366,6 +3408,8 @@ static int man_eqn_toks_push(struct man_eqn_toks *t, const char *s, size_t n, in
 	return 1;
 }
 
+static int man_eqn_tokenize(const char *s withtok(null_terminated), struct man_eqn_toks *out out_only)
+    __attribute__((nonnull(1, 2)));
 static int man_eqn_tokenize(const char *s withtok(null_terminated), struct man_eqn_toks *out out_only)
 {
 	size_t i = 0, n = strlen(s);
@@ -4519,6 +4563,8 @@ static int man_term_height(void)
 enum man_render_mode { MAN_RENDER_ANSI, MAN_RENDER_OVERSTRIKE };
 
 static int man_render_write(FILE *out, const char *styled withtok(readable_span(len)), size_t len, enum man_render_mode mode)
+    __attribute__((nonnull(1)));
+static int man_render_write(FILE *out, const char *styled withtok(readable_span(len)), size_t len, enum man_render_mode mode)
 {
 	size_t i;
 	int font = 0; /* 0 = roman, MAN_M_BOLD, MAN_M_ITAL */
@@ -4551,6 +4597,8 @@ static int man_render_write(FILE *out, const char *styled withtok(readable_span(
 /* ==== built-in "--More--" pager ========================================= */
 
 static int man_builtin_pager(const char *styled, size_t len, int height)
+    __attribute__((nonnull(1)));
+static int man_builtin_pager(const char *styled, size_t len, int height)
 {
 	const char *p = styled, *end = styled + len;
 	int rows = 0;
@@ -4582,6 +4630,7 @@ static int man_builtin_pager(const char *styled, size_t len, int height)
 /* ==== external $PAGER via a real temp file ============================= */
 
 withtok(null_terminated)
+static const char *man_tmpdir(void) __attribute__((returns_nonnull));
 static const char *man_tmpdir(void)
 {
 	const char *d withtok(null_terminated) = getenv("TMPDIR");
@@ -4645,6 +4694,8 @@ static int man_run_external_pager(const char *pager, const char *styled, size_t 
 
 /* Shows one already-formatted page, choosing direct/external-pager/
  * built-in-pager per this file's own header comment ("PAGING"). */
+static void man_display(struct man_buf *formatted)
+    __attribute__((nonnull(1)));
 static void man_display(struct man_buf *formatted)
 {
 	int tty = isatty(STDOUT_FILENO);
@@ -5034,7 +5085,7 @@ int __util_man_main(
 	width = man_term_width();
 
 	if (opt_k) {
-		if (!man_apropos(manpath, names.v, names.n)) {
+		if (!names.v || !man_apropos(manpath, names.v, names.n)) {
 			__util_diagf("man: nothing appropriate\n");
 			had_error = 1;
 		}
