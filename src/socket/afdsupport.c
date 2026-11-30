@@ -33,6 +33,7 @@ static const WCHAR afd_transport_udp[] = AFD_TRANSPORT_UDP;
 typedef char __afd_transport_lengths_match[ // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- implementation-reserved namespace, same as every other libc-internal symbol
 	(sizeof(afd_transport_udp) == sizeof(afd_transport_tcp)) ? 1 : -1];
 
+static const WCHAR *afd_transport_for(int socktype) __attribute__((returns_nonnull));
 static const WCHAR *afd_transport_for(int socktype)
 {
 	return socktype == SOCK_DGRAM ? afd_transport_udp : afd_transport_tcp;

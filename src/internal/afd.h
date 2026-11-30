@@ -1067,7 +1067,8 @@ int __afd_build_bind_request(void *buf, unsigned long share_type,
  * re-parses the result by offset with no reference to this header, and
  * runs with no \Device\Afd at all. */
 unsigned long __afd_connect_request_size(void);
-int __afd_build_connect_request(void *buf, const struct sockaddr *addr, unsigned len);
+int __afd_build_connect_request(void *buf, const struct sockaddr *addr, unsigned len)
+    __attribute__((nonnull(1)));
 /* The IOCTL_AFD_SELECT request body, built and read back through the
  * AFD_POLL_REQ_OFF_* and AFD_POLL_H_OFF_* offsets for the reason that
  * header section gives: ReactOS's ULONG_PTR Exclusive puts Handles at
@@ -1130,12 +1131,18 @@ int __afd_build_connect_request(void *buf, const struct sockaddr *addr, unsigned
  * declines to write reads back as zero rather than as the request; see
  * src/select/select.c's __FD_SOCKET case. */
 unsigned long __afd_poll_request_size(unsigned long nhandles);
-void __afd_build_poll_request(void *buf, long long timeout, unsigned long nhandles);
-void __afd_poll_set_handle(void *buf, unsigned long i, HANDLE h, uint32_t events);
-uint32_t __afd_poll_get_events(const void *buf, unsigned long i);
-NTSTATUS __afd_poll_get_status(const void *buf, unsigned long i);
-uint32_t __afd_poll_get_handle_count(const void *buf);
-uint32_t __afd_poll_events_for(const void *buf, unsigned long nrequested, HANDLE h);
+void __afd_build_poll_request(void *buf, long long timeout, unsigned long nhandles)
+    __attribute__((nonnull(1)));
+void __afd_poll_set_handle(void *buf, unsigned long i, HANDLE h, uint32_t events)
+    __attribute__((nonnull(1)));
+uint32_t __afd_poll_get_events(const void *buf, unsigned long i)
+    __attribute__((nonnull(1)));
+NTSTATUS __afd_poll_get_status(const void *buf, unsigned long i)
+    __attribute__((nonnull(1)));
+uint32_t __afd_poll_get_handle_count(const void *buf)
+    __attribute__((nonnull(1)));
+uint32_t __afd_poll_events_for(const void *buf, unsigned long nrequested, HANDLE h)
+    __attribute__((nonnull(1)));
 /* Issue one AFD ioctl on socket handle h and wait for it to finish --
  * every AFD request (src/socket/ (every .c there)) goes through this.  STATUS_PENDING
  * is waited out on the handle itself (see __afd_open()'s comment on why
@@ -1161,7 +1168,8 @@ int __afd_addr_from_sockaddr(const struct sockaddr *restrict addr, unsigned len,
 /* TA_ADDRESS (as embedded in a TRANSPORT_ADDRESS) -> sockaddr_in,
  * truncating into *addr and *len the way accept()/recvfrom() are specified
  * to. */
-void __afd_addr_to_sockaddr(const TA_ADDRESS *ta, struct sockaddr *addr, unsigned *len);
+void __afd_addr_to_sockaddr(const TA_ADDRESS *ta, struct sockaddr *addr, unsigned *len)
+    __attribute__((nonnull(1)));
 /* Interpret an IOCTL_AFD_WAIT_FOR_LISTEN reply: check that it actually
  * carries a peer address, and, if addr is not NULL, convert it in.
  * Returns 0, or -1 for a reply that does not describe one address --
@@ -1170,7 +1178,8 @@ void __afd_addr_to_sockaddr(const TA_ADDRESS *ta, struct sockaddr *addr, unsigne
  * through AFD_ACCEPT_RSP_OFF_*, so it takes the raw buffer rather than
  * an AFD_RECEIVED_ACCEPT_DATA and needs no particular alignment.
  * Sets no errno; the caller decides what the failure means. */
-int __afd_accept_reply_addr(const void *reply, struct sockaddr *addr, unsigned *len);
+int __afd_accept_reply_addr(const void *reply, struct sockaddr *addr, unsigned *len)
+    __attribute__((nonnull(1)));
 /* The same interpretation, over a TRANSPORT_ADDRESS image on its own:
  * `ta` points at TAAddressCount, not at the enclosing reply.  Three
  * ioctls answer with one of these behind three different headers -- a
@@ -1182,7 +1191,8 @@ int __afd_accept_reply_addr(const void *reply, struct sockaddr *addr, unsigned *
  * truncation rule when addr is not NULL, and returns 0, or -1 for a
  * reply that describes no address.  Sets no errno.  Reads exactly
  * 4 + 2 + 2 + TDI_ADDRESS_LENGTH_IP bytes and needs no alignment. */
-int __afd_transport_addr_out(const void *ta, struct sockaddr *addr, unsigned *len);
+int __afd_transport_addr_out(const void *ta, struct sockaddr *addr, unsigned *len)
+    __attribute__((nonnull(1)));
 /* The IOCTL_AFD_GET_SOCK_NAME and IOCTL_AFD_GET_PEER_NAME replies:
  * __afd_*_reply_size() is the exact byte count each ioctl's output
  * buffer declares for one AF_INET address (26 and 22 -- see the
@@ -1194,9 +1204,11 @@ int __afd_transport_addr_out(const void *ta, struct sockaddr *addr, unsigned *le
  * reference to this header, and runs with no \Device\Afd at all -- the
  * only place the +4-versus-+0 difference can be caught here. */
 unsigned long __afd_sockname_reply_size(void);
-int __afd_sockname_reply_addr(const void *reply, struct sockaddr *addr, unsigned *len);
+int __afd_sockname_reply_addr(const void *reply, struct sockaddr *addr, unsigned *len)
+    __attribute__((nonnull(1)));
 unsigned long __afd_peername_reply_size(void);
-int __afd_peername_reply_addr(const void *reply, struct sockaddr *addr, unsigned *len);
+int __afd_peername_reply_addr(const void *reply, struct sockaddr *addr, unsigned *len)
+    __attribute__((nonnull(1)));
 
 /* Per-socket state bits, stashed in struct __fd's otherwise-unused `pad`
  * byte for __FD_SOCKET descriptors only (test/networking-audit.md sec 2:
