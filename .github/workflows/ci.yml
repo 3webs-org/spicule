@@ -575,12 +575,16 @@ jobs:
           - { stage: initproof, via: nix, packages: "" }
           - { stage: errno, via: nix, packages: "" }
           - { stage: purity, via: nix, packages: "" }
-          - { stage: ownership, via: nix, packages: "" }
+          # Every pass runs both inlined and per-function (ipa=none), so
+          # one job per architecture keeps each under its timeout.
+          - { stage: ownership, via: nix, packages: "", archs: aarch64 }
+          - { stage: ownership, via: nix, packages: "", archs: i386 }
+          - { stage: ownership, via: nix, packages: "", archs: x86_64 }
           - { stage: undefined, via: nix, packages: "" }
           - { stage: unreferenced, via: nix, packages: "" }
           - { stage: widthmod, via: apt, packages: "" }
           - { stage: loopcond, via: nix, packages: "" }
-    name: lint (${{ matrix.stage }})
+    name: lint (${{ matrix.stage }}${{ matrix.archs && format(', {0}', matrix.archs) || '' }})
     steps:
       - uses: actions/checkout@v7
       # via: nix rows get the same toolchain contributors already use
@@ -620,12 +624,13 @@ jobs:
         env:
           CLANG_TIDY: clang-tidy-18
           LINT_TIDY_EXACT: "1"
+          LINT_ARCHS: ${{ matrix.archs }}
         run: nix develop --command bash -c 'tools/lint.sh ${{ matrix.stage }}'
       - name: Upload lint logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: lint-logs-${{ matrix.stage }}
+          name: lint-logs-${{ matrix.stage }}${{ matrix.archs && format('-{0}', matrix.archs) || '' }}
           path: obj/lint/
           if-no-files-found: warn
 
