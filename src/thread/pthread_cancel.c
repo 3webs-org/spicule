@@ -216,6 +216,11 @@ static void __PLAT_APC_CALL cancel_apc(void *argument, void *unused1, void *unus
 	int cancel = 0;
 	(void)unused1;
 	(void)unused2;
+	/* See signal_apc(): this may run before the thread has TLS. */
+	if (!__plat_thread_tls_ready()) {
+		(void)__plat_thread_queue_apc_self(cancel_apc, argument, 0);
+		return;
+	}
 	__plat_fast_lock();
 	self->cancel_queued = 0;
 	if (self->cancel_state == PTHREAD_CANCEL_ENABLE && self->cancel_pending &&
