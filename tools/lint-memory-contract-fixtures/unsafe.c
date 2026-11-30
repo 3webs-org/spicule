@@ -433,3 +433,11 @@ void grow_vector_scaled_relation_unbounded(size_t cap, size_t need)
 	if (vec.n + need > vec.cap) return;
 	vec.n += need;
 } /* memory-contract-expect */
+
+/* Field contracts are an invariant only through stores that were checked:
+ * a push through an incoming vector with no room check still breaks it. */
+void push_without_room_check(struct fixture_vector *vec, unsigned value)
+{
+	vec->v[vec->n] = value;
+	vec->n++;
+} /* memory-contract-expect */

@@ -350,15 +350,23 @@ fieldSpanContract(const Expr *Expression, ASTContext &Context) {
   if (!Pointer || !Pointer->getType()->isPointerType())
     return std::nullopt;
   const RecordDecl *Record = Pointer->getParent();
+  /* A field may carry both readable_elements(n) and writable_elements(cap);
+   * the capacity is the array's real extent, so assume that one. */
+  std::optional<FieldSpanContract> Found;
   for (const AnnotateAttr *Attribute : Pointer->specific_attrs<AnnotateAttr>()) {
     const FieldDecl *Length = nullptr;
     uint64_t Scale = 1;
-    if (parseFieldSpanAnnotation(Attribute->getAnnotation(), Record, Context,
-                                 Pointer->getType()->getPointeeType(), Length,
-                                 Scale))
-      return FieldSpanContract{Member, Length, Scale};
+    if (!parseFieldSpanAnnotation(Attribute->getAnnotation(), Record, Context,
+                                  Pointer->getType()->getPointeeType(), Length,
+                                  Scale))
+      continue;
+    bool Writable = Attribute->getAnnotation().contains("writable_");
+    if (!Found || Writable)
+      Found = FieldSpanContract{Member, Length, Scale};
+    if (Writable)
+      break;
   }
-  return std::nullopt;
+  return Found;
 }
 
 struct RecordSpanContract {
@@ -2478,8 +2486,72 @@ public:
             C.getSValBuilder().makeIntVal(Scale,
                                           C.getASTContext().getSizeType()),
             C.getASTContext().getSizeType());
-      if (!spanProven(PointerValue, LengthValue, State, C,
-                      /*UseAssumedSpans=*/false))
+      /* A pointer this function did not allocate is one some earlier
+       * store already proved against these field contracts (every store
+       * is checked here), so the extent assumed when it was read stands;
+       * a fresh allocation must prove its real extent. */
+      bool Fresh = false;
+      if (const MemRegion *Region = PointerValue.getAsRegion())
+        if (SymbolRef Symbol = allocationSymbol(Region->getBaseRegion()))
+          Fresh = State->get<AllocatedSpanExtent>(Symbol) != nullptr;
+      /* For a pointer this function did not allocate, the pair's own
+       * writable contract on the same pointer field (cap) is an invariant
+       * every earlier store was held to: the array holds at least that
+       * many elements, read from the field as it stands now. */
+      ProgramStateRef ProofState = State;
+      SVal RawLength = Entry.second.first.second;
+      bool CapacityCovers = false;
+      if (!Fresh)
+        if (const MemRegion *Target = PointerValue.getAsRegion())
+          if (const auto *Record =
+                  dyn_cast_or_null<SubRegion>(Entry.first.first.first))
+            for (const RecordSpanContract &Capacity : Contracts) {
+              if (Capacity.Pointer != Pointer || Capacity.Length == Length)
+                continue;
+              bool Writable = false;
+              for (const AnnotateAttr *Attribute :
+                   Pointer->specific_attrs<AnnotateAttr>())
+                if (Attribute->getAnnotation().contains("writable_") &&
+                    Attribute->getAnnotation().contains(
+                        "(" + Capacity.Length->getName().str() + ")"))
+                  Writable = true;
+              if (!Writable)
+                continue;
+              SVal Cap = State->getSVal(
+                  C.getSValBuilder().getRegionManager().getFieldRegion(
+                      Capacity.Length, Record),
+                  Capacity.Length->getType());
+              /* Same element scale on both sides: compare element counts,
+               * where the guards that bound them were written. */
+              if (Capacity.Scale == Scale) {
+                SVal Fits = C.getSValBuilder().evalBinOp(
+                    State, BO_LE, RawLength, Cap,
+                    C.getSValBuilder().getConditionType());
+                if (auto Condition = Fits.getAs<DefinedOrUnknownSVal>())
+                  if (!State->assume(*Condition, false))
+                    CapacityCovers = true;
+                SymbolRef CapSymbol = stripCasts(Cap.getAsSymbol());
+                if (const auto *Next = dyn_cast_or_null<SymIntExpr>(
+                        stripCasts(RawLength.getAsSymbol())))
+                  if (CapSymbol && Next->getOpcode() == BO_Add &&
+                      Next->getRHS() == 1 &&
+                      State->contains<ProvenLessThan>(
+                          {stripCasts(Next->getLHS()), CapSymbol}))
+                    CapacityCovers = true;
+              }
+              if (Capacity.Scale != 1)
+                Cap = C.getSValBuilder().evalBinOp(
+                    State, BO_Mul, Cap,
+                    C.getSValBuilder().makeIntVal(
+                        Capacity.Scale, C.getASTContext().getSizeType()),
+                    C.getASTContext().getSizeType());
+              if (auto Extent = Cap.getAs<DefinedOrUnknownSVal>())
+                ProofState = ProofState->set<AssumedSpanExtent>(
+                    Target->getBaseRegion(), *Extent);
+            }
+      if (!CapacityCovers &&
+          !spanProven(PointerValue, LengthValue, ProofState, C,
+                      /*UseAssumedSpans=*/!Fresh))
         reportFieldSpan(
             "paired length field is not proven within its pointer field's "
             "real allocation extent",

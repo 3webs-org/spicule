@@ -583,3 +583,13 @@ void grow_vector_scaled_relation_bounded(size_t cap, size_t need)
 	if (vec.n + need > vec.cap) return;
 	vec.n += need;
 }
+
+/* The same push once the path proves there is room: the incoming vector's
+ * own contracts (n readable, cap writable) give the array's extent. */
+void push_with_room_check(struct fixture_vector *vec, unsigned value)
+{
+	if (vec->n >= vec->cap)
+		return;
+	vec->v[vec->n] = value;
+	vec->n++;
+}
