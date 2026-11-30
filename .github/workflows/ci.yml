@@ -389,7 +389,7 @@ jobs:
   windows-test:
     needs: build-test-exes
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.crash_hunt > 0 && 60 || 25 }}
     strategy:
       fail-fast: false
       matrix:
