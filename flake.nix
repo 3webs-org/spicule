@@ -421,7 +421,8 @@
             # (e.g. --without-x) `minimal` already computed intact.
             configureFlags =
               (pkgs.lib.filter (f: !(pkgs.lib.hasPrefix "--enable-archs=" f)) old.configureFlags)
-              ++ [ "--enable-archs=i386,x86_64" "--without-freetype" ];
+              # CI runs Spicule's tests with this Wine build.
+              ++ [ "--enable-archs=i386,x86_64" "--without-freetype" "--disable-tests" ];
           });
 
           # tools/lint.sh's Z3-backed stages (sizearith, totality, arithub,
