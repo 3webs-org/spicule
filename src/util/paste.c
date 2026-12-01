@@ -31,10 +31,12 @@
 #include "util.h"
 #include "ownership_stubs.h"
 
-static int parse_delim_list(const char *spec, char **out withtok(heap_allocated),
+out_on_success
+static int parse_delim_list(const char *spec, char **out withtok(heap_allocated) out_only,
                             size_t *out_n)
     __attribute__((nonnull(1, 2, 3)));
-static int parse_delim_list(const char *spec, char **out withtok(heap_allocated),
+out_on_success
+static int parse_delim_list(const char *spec, char **out withtok(heap_allocated) out_only,
                             size_t *out_n)
 {
 	char *buf;
@@ -145,12 +147,13 @@ int __util_paste_main(
 	int argc, char **argv elements_withtok(null_terminated, argc))
 {
 	int serial = 0;
-	char *delims = NULL;
+	char *owned_delims = NULL;
+	const char *delims;
 	size_t ndelim = 0;
 	int i = 1;
 	int nfiles, had_error = 0;
 	FILE **files;
-	static char default_delim[1] = { '\t' };
+	static const char default_delim[1] = { '\t' };
 
 	for (; i < argc; i++) {
 		char *a = argv[i];
@@ -163,34 +166,35 @@ int __util_paste_main(
 			if (!spec) {
 				if (i + 1 >= argc) {
 					fprintf(stderr, "paste: -d: option requires an argument\n");
-					free(delims); /* a prior -d may have already allocated one */
+					free(owned_delims);
 					return 2;
 				}
 				spec = argv[++i];
 			}
-			free(delims);
-			if (parse_delim_list(spec, &delims, &ndelim) < 0) {
+			free(owned_delims);
+			owned_delims = NULL;
+			if (parse_delim_list(spec, &owned_delims, &ndelim) < 0) {
 				fprintf(stderr, "paste: %s: invalid delimiter list\n", spec);
-				free(delims);
 				return 2;
 			}
 			continue;
 		}
 		fprintf(stderr, "paste: invalid option -- '%s'\n", a);
-		free(delims);
+		free(owned_delims);
 		return 2;
 	}
 
 	if (i >= argc) {
 		fprintf(stderr, "paste: missing operand\n");
-		free(delims);
+		free(owned_delims);
 		return 2;
 	}
-	if (!delims) { delims = default_delim; ndelim = 1; }
+	delims = owned_delims ? owned_delims : default_delim;
+	if (!owned_delims) ndelim = sizeof default_delim;
 
 	nfiles = argc - i;
 	files = calloc((size_t)nfiles, sizeof *files); // NOLINT(bugprone-sizeof-expression) -- files is FILE**, *files is FILE*, the array holds pointers
-	if (!files) { fprintf(stderr, "paste: %s\n", strerror(ENOMEM)); if (delims != default_delim) free(delims); return 1; }
+	if (!files) { fprintf(stderr, "paste: %s\n", strerror(ENOMEM)); free(owned_delims); return 1; }
 
 	/* Checker gap (spicule.ResourceLeak): each fopen() below is stored
 	 * into files[j], a heap array indexed by a runtime loop variable --
@@ -222,6 +226,6 @@ int __util_paste_main(
 		for (j = 0; j < nfiles; j++) if (files[j] && files[j] != stdin) (void)fclose(files[j]);
 	}
 	free(files);
-	if (delims != default_delim) free(delims);
+	free(owned_delims);
 	return had_error ? 1 : 0;
 }
