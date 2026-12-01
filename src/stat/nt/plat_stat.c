@@ -39,8 +39,9 @@ static unsigned getle32(const unsigned char *p)
 
 int __plat_lxmod_get(__plat_handle_t h, unsigned *mode)
 {
-	unsigned char request[12] = { 0 };
-	unsigned char reply[32] = { 0 };
+	/* NT requires the EA list and returned records to be ULONG-aligned. */
+	unsigned char request[12] __attribute__((aligned(4))) = { 0 };
+	unsigned char reply[32] __attribute__((aligned(4))) = { 0 };
 	__NT_FILE_GET_EA_INFORMATION *get = (__NT_FILE_GET_EA_INFORMATION *)request;
 	__NT_FILE_FULL_EA_INFORMATION *ea = (__NT_FILE_FULL_EA_INFORMATION *)reply;
 	IO_STATUS_BLOCK io;
@@ -66,7 +67,7 @@ int __plat_lxmod_set(__plat_handle_t h, unsigned mode)
 	 * callee, one translation unit away from this declaration -- proving
 	 * it here too costs nothing and does not depend on tracing into
 	 * another function's body. */
-	unsigned char buffer[LXMOD_EA_LEN] = {0};
+	unsigned char buffer[LXMOD_EA_LEN] __attribute__((aligned(4))) = {0};
 	IO_STATUS_BLOCK io;
 	NTSTATUS st;
 	unsigned len = __lxmod_create_buffer(buffer, mode);
@@ -207,7 +208,7 @@ int __plat_mkdir(int dirfd, const char *path, mode_t mode)
 	IO_STATUS_BLOCK io;
 	HANDLE h;
 	NTSTATUS st;
-	unsigned char mode_ea[32];
+	unsigned char mode_ea[32] __attribute__((aligned(4)));
 	unsigned ea_len;
 	int vfs = __vfs_resolve_at(dirfd, path);
 	if (vfs < 0) return -1;

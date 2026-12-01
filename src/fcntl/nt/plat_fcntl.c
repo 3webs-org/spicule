@@ -23,7 +23,7 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
                 __plat_handle_t *out, int *typeout, int *vfsout, int *vfsnativeout) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	struct __ntpath np;
-	unsigned char mode_ea[32];
+	unsigned char mode_ea[32] __attribute__((aligned(4)));
 	void *ea = 0;
 	unsigned ea_len = 0;
 	int vfs, native;
