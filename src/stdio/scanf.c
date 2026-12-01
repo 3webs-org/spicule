@@ -541,7 +541,7 @@ static void scandrain(struct fld *fl)
  * state before n, which is what makes n == 0 work).
  *
  * Returns 0, or -1 for an encoding error ([EILSEQ]). */
-static int wide_put(int c, wchar_t *ws, int *nn, mbstate_t *st, int assign) __attribute__((nonnull(2, 3)));
+static int wide_put(int c, wchar_t *ws, int *nn, mbstate_t *st, int assign) __attribute__((nonnull(3, 4)));
 static int wide_put(int c, wchar_t *ws, int *nn, mbstate_t *st, int assign)
 {
 	char ch = (char)c;

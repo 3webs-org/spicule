@@ -36,6 +36,9 @@
 #include <string.h>
 #include <errno.h>
 #include "libc.h"
+#ifdef __linux__
+#include "plat_signal.h"
+#endif
 #include "plat_unistd.h"
 
 /* Absolute time (see __plat_time_now()) the pending SIGALRM is due; 0
@@ -101,6 +104,13 @@ unsigned alarm(unsigned s)
 	alarm_seq++;
 
 	if (s) {
+#ifdef __linux__
+		struct sigaction action;
+
+		/* Route the kernel signal through spicule's logical signal mask. */
+		if (sigaction(SIGALRM, NULL, &action) == 0 && action.sa_handler == SIG_DFL)
+			__plat_sig_install_real_handler(SIGALRM);
+#endif
 		due = now + (long long)s * __TICKS_PER_SEC;
 		/* alarm() is always successful (no error return), so a silent
 		 * arming failure just leaves alarm_due at 0. */

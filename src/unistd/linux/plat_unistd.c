@@ -43,10 +43,8 @@
 #include <stdarg.h>
 #include <string.h>
 #include <unistd.h>   /* syscall()'s own public prototype (-Wmissing-prototypes) */
-#include <signal.h>
 #include "libc.h"
 #include "linux/dirfd.h"
-#include "plat_signal.h"
 #include "plat_unistd.h"
 #include "unsafe_pointer.h"
 
@@ -315,13 +313,9 @@ static int set_alarm_timer(long long ticks)
 
 int __plat_alarm_arm(long long due, unsigned long seq, __plat_alarm_fn deliver)
 {
-	struct sigaction action;
 	long long left = due - __plat_time_now();
 	(void)seq;
 	(void)deliver;
-	/* Route the kernel signal through spicule's logical signal mask. */
-	if (sigaction(SIGALRM, NULL, &action) == 0 && action.sa_handler == SIG_DFL)
-		__plat_sig_install_real_handler(SIGALRM);
 	return set_alarm_timer(left > 0 ? left : 1);
 }
 
