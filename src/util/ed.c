@@ -143,19 +143,19 @@ static void ed_sighup_handler(int sig)
 /* ==== core state ========================================================= */
 
 struct ed {
-	char **lines;		/* owned strings, lines[i] is 1-based line i+1 */
+	char **lines withtok(heap_allocated);	/* owned strings, lines[i] is line i+1 */
 	size_t nlines, cap;
 	long cur;		/* 0 only when the buffer is empty */
 
 	long marks[26];		/* 'a'..'z', 0 == unset */
 
-	char *filename;		/* remembered pathname, or NULL */
+	char *filename withtok(heap_allocated);	/* remembered pathname, or NULL */
 	int modified;		/* dirty since last full `w` of the whole buffer */
 	int pending_quit;	/* 0, or 'e'/'q': which command's one-shot warn-then-allow latch is armed */
 
-	char *last_re;		/* last BRE text used by any search or s/// */
-	char *last_repl;	/* last s/// replacement text (for a lone '%') */
-	char *last_bang;	/* last `!` command text, pre-%-expansion */
+	char *last_re withtok(heap_allocated);	/* last BRE used by a search or s/// */
+	char *last_repl withtok(heap_allocated);	/* last s/// replacement text */
+	char *last_bang withtok(heap_allocated);	/* last `!` command, pre-%-expansion */
 
 	int help_mode;		/* H */
 	int prompt_mode;	/* P */
@@ -167,7 +167,7 @@ struct ed {
 
 	/* single-level undo shadow -- see the header comment's own account
 	 * of why a swap, not a stack, is enough. */
-	char **u_lines;
+	char **u_lines withtok(heap_allocated);
 	size_t u_nlines;
 	long u_cur;
 	int u_valid;
@@ -185,13 +185,16 @@ enum exec_ctx { CTX_TOP = 0, CTX_GLIST = 1, CTX_GVSINGLE = 2 };
 
 /* ==== small dynamic string buffer, used throughout ======================= */
 
-struct strbuf { char *data; size_t len, cap; };
+struct strbuf {
+	char *data withtok(heap_allocated);
+	size_t len, cap;
+};
 
-static void strbuf_init(struct strbuf *s) __attribute__((nonnull(1)));
-static void strbuf_init(struct strbuf *s) { s->data = 0; s->len = 0; s->cap = 0; }
+static void strbuf_init(struct strbuf *s out_only) __attribute__((nonnull(1)));
+static void strbuf_init(struct strbuf *s out_only) { s->data = 0; s->len = 0; s->cap = 0; }
 
-static void strbuf_free(struct strbuf *s) __attribute__((nonnull(1)));
-static void strbuf_free(struct strbuf *s)
+static void strbuf_free(struct strbuf *s consume(heap_allocated)) __attribute__((nonnull(1)));
+static void strbuf_free(struct strbuf *s consume(heap_allocated))
 {
 	free(s->data);
 	s->data = 0; s->len = 0; s->cap = 0;
@@ -225,9 +228,8 @@ static int strbuf_putc(struct strbuf *s, char c) { return strbuf_append(s, &c, 1
 static int strbuf_puts(struct strbuf *s, const char *p withtok(null_terminated)) __attribute__((nonnull(1, 2)));
 static int strbuf_puts(struct strbuf *s, const char *p withtok(null_terminated)) { return strbuf_append(s, p, strlen(p)); }
 
-/* Detaches the buffer's storage to the caller, always returning a real
- * (possibly empty) NUL-terminated string rather than NULL, so callers
- * never need a NULL special case for "nothing was ever appended". */
+/* Detaches the buffer's storage, allocating an empty string if necessary. */
+withtok(heap_allocated)
 static char *strbuf_take(struct strbuf *s) __attribute__((nonnull(1)));
 static char *strbuf_take(struct strbuf *s)
 {
@@ -488,6 +490,7 @@ struct linesrc {
  * defensible choice).  Returns NULL on real EOF/error, or on being
  * interrupted mid-read (ed_interrupted is left set in that case so the
  * caller can tell the two apart). */
+withtok(heap_allocated)
 static char *read_line_stdin(FILE *f) __attribute__((nonnull(1)));
 static char *read_line_stdin(FILE *f)
 {
@@ -512,6 +515,7 @@ static char *read_line_stdin(FILE *f)
 	if (got > 0 && buf[got - 1] == '\n') buf[got - 1] = 0;
 	return buf;
 }
+withtok(heap_allocated)
 static char *linesrc_next(struct linesrc *ls) __attribute__((nonnull(1)));
 static char *linesrc_next(struct linesrc *ls)
 {
@@ -656,9 +660,10 @@ static int search_backward(struct ed *ed, const char *pat, long from, long *out)
  * Leaves *endp just past the consumed delimiter, or at the NUL if the
  * delimiter was omitted at end of line (both are valid per XCU). */
 static int extract_delimited(const char *p, char delim,
-	char **out, const char **endp) __attribute__((nonnull(1, 3, 4)));
+	char **out withtok(heap_allocated) out_only,
+	const char **endp) __attribute__((nonnull(1, 3, 4)));
 static int extract_delimited(const char *p, char delim,
-	char **out, const char **endp)
+	char **out withtok(heap_allocated) out_only, const char **endp)
 {
 	struct strbuf sb;
 	strbuf_init(&sb);
@@ -673,6 +678,7 @@ static int extract_delimited(const char *p, char delim,
 	}
 	if (*p == delim) p++;
 	*out = strbuf_take(&sb);
+	if (!*out) return 0;
 	*endp = p;
 	return 1;
 }
@@ -846,6 +852,7 @@ static int expand_replacement(struct strbuf *out, const char *repl, const char *
 /* Builds and returns the (possibly unchanged) replacement text for one
  * line; *changed reports whether any substitution actually happened.
  * Returns NULL on OOM. */
+withtok(heap_allocated)
 static char *substitute_line(regex_t *re, const char *text, const char *repl, long nth, int global, int *changed) __attribute__((nonnull(1, 2, 3, 6)));
 static char *substitute_line(regex_t *re, const char *text, const char *repl, long nth, int global, int *changed)
 {
@@ -1014,6 +1021,7 @@ static long write_lines_to_file(FILE *f, char **lines, long from, long to)
 /* `%` in a shell-command context (both the standalone `!` command and
  * the "!command" form e/r/w accept as their filename argument) expands
  * to the remembered pathname; `\%` is a literal `%`. */
+withtok(heap_allocated)
 static char *expand_percent(struct ed *ed, const char *text) __attribute__((nonnull(1, 2)));
 static char *expand_percent(struct ed *ed, const char *text)
 {
@@ -1042,6 +1050,7 @@ static int cmd_edit(struct ed *ed, const char *arg, int force, int is_startup)
 	size_t newn = 0;
 	long bytes = 0;
 	char *expanded = 0;
+	char *newfn = 0;
 
 	if (!force && ed->modified) {
 		if (ed->pending_quit != 'e') { ed->pending_quit = 'e'; return ed_fail(ed, "buffer modified since last write"); }
@@ -1064,8 +1073,10 @@ static int cmd_edit(struct ed *ed, const char *arg, int force, int is_startup)
 		if (!f) {
 			int e = errno;
 			if (is_startup && e == ENOENT) {
+				newfn = strdup(path);
+				if (!newfn) return ed_fail(ed, "out of memory");
 				free(ed->filename);
-				ed->filename = strdup(path);
+				ed->filename = newfn;
 				/* Not a real error: starting on a not-yet-existing file
 				 * is normal, so this must NOT feed into had_error / the
 				 * final exit status -- set errmsg directly rather than
@@ -1085,6 +1096,13 @@ static int cmd_edit(struct ed *ed, const char *arg, int force, int is_startup)
 	}
 	if (is_bang) pclose(f); else (void)fclose(f);
 
+	if (!is_bang && path != ed->filename) {
+		newfn = strdup(path);
+		if (!newfn) {
+			free_string_array(newlines, newn);
+			return ed_fail(ed, "out of memory");
+		}
+	}
 	free_string_array(ed->lines, ed->nlines);
 	ed->lines = newlines; ed->nlines = newn; ed->cap = newn;
 	ed->cur = ed->nlines;
@@ -1093,12 +1111,7 @@ static int cmd_edit(struct ed *ed, const char *arg, int force, int is_startup)
 	ed->u_lines = 0; ed->u_nlines = 0; ed->u_valid = 0;
 	ed->modified = 0;
 
-	if (!is_bang) {
-		/* `path` may alias ed->filename itself (a bare `e`/`E` with no
-		 * argument reloads the remembered file) -- strdup() BEFORE
-		 * free()ing the old string, never after, so this can't read
-		 * through a just-freed pointer. */
-		char *newfn = strdup(path);
+	if (newfn) {
 		free(ed->filename);
 		ed->filename = newfn;
 	}
@@ -1696,9 +1709,9 @@ static void ed_hup_save(struct ed *ed)
 
 /* ==== cleanup ============================================================== */
 
-static void ed_free(struct ed *ed)
+static void ed_free(struct ed *ed consume(heap_allocated))
     __attribute__((nonnull(1)));
-static void ed_free(struct ed *ed)
+static void ed_free(struct ed *ed consume(heap_allocated))
 {
 	free_string_array(ed->lines, ed->nlines);
 	free_string_array(ed->u_lines, ed->u_nlines);
@@ -1706,6 +1719,8 @@ static void ed_free(struct ed *ed)
 	free(ed->last_re);
 	free(ed->last_repl);
 	free(ed->last_bang);
+	ed->lines = ed->u_lines = NULL;
+	ed->filename = ed->last_re = ed->last_repl = ed->last_bang = NULL;
 }
 
 /* ==== entry point ========================================================== */
