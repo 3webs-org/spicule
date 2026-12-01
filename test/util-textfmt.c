@@ -207,6 +207,22 @@ static void test_cut_range_list(void)
 	CHECK(out_equals("acdehij\n"));
 }
 
+static void test_cut_byte_character_boundaries(void)
+{
+	char *args[] = { "cut", "-b", "6,2,3,5,6", "-n", "scratch/cututf8", 0 };
+	make_file("scratch/cututf8", "a\xc3\xa9\xe2\x82\xacz\n");
+	CHECK(run(cut_path, args) == 0 && out_equals("\xc3\xa9\xe2\x82\xac\n"));
+	args[2] = "2,4-5";
+	CHECK(run(cut_path, args) == 0 && out_equals("\n"));
+	args[2] = "5-";
+	CHECK(run(cut_path, args) == 0 && out_equals("\xe2\x82\xacz\n"));
+	args[2] = "-2";
+	CHECK(run(cut_path, args) == 0 && out_equals("a\n"));
+	args[2] = "999999999999999999999999";
+	CHECK(run(cut_path, args) == 2);
+	unlink("scratch/cututf8");
+}
+
 static void test_cut_dash_d_custom_delim(void)
 {
 	char *argv[] = { (char *)"cut", (char *)"-d", (char *)",", (char *)"-f", (char *)"2", (char *)"scratch/cutcsv", 0 };
@@ -611,6 +627,7 @@ int main(int argc, char **argv)
 
 	test_cut_fields_basic();
 	test_cut_range_list();
+	test_cut_byte_character_boundaries();
 	test_cut_dash_d_custom_delim();
 	test_cut_dash_s_suppresses_no_delim_lines();
 	test_cut_both_b_and_f_is_an_error();

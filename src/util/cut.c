@@ -18,11 +18,8 @@
  * is backed by real multibyte decoding, not just a name. -c counts and
  * slices decoded characters (falling back to one raw byte on an invalid
  * or incomplete sequence, so a corrupt byte is never dropped or lets the
- * rest of the line desync); -b counts and slices raw bytes. -n ("don't
- * split a multi-byte character" at a byte-list boundary) is refused
- * loudly rather than implemented partially -- -b's contract is exact
- * byte offsets, and rounding to a character boundary is a different
- * feature this file doesn't implement.
+ * rest of the line desync); -b counts and slices raw bytes. With -b -n,
+ * selection uses byte offsets and emits only complete characters.
  *
  * -s (suppress lines with no delimiter) is field-mode only; lines
  * without a delimiter pass through unmodified unless -s is given. -d is
@@ -50,16 +47,20 @@ struct range { long start, end; };
 /* spec is never NULL at either call site (both pass the already-validated
  * listspec). */
 __attribute__((nonnull(1)))
-static int parse_list(const char *spec, struct range **out withtok(heap_allocated),
+out_on_success
+static int parse_list(const char *spec, struct range **out withtok(heap_allocated) out_only,
                       size_t *out_n)
     __attribute__((nonnull(2, 3)));
-static int parse_list(const char *spec, struct range **out withtok(heap_allocated),
+out_on_success
+static int parse_list(const char *spec, struct range **out withtok(heap_allocated) out_only,
                       size_t *out_n)
 {
 	struct range *arr = NULL;
 	size_t n = 0, cap = 0;
 	const char *p = spec;
 
+	*out = NULL;
+	*out_n = 0;
 	if (!*spec) return -1;
 
 	while (*p) {
@@ -72,21 +73,24 @@ static int parse_list(const char *spec, struct range **out withtok(heap_allocate
 		if (*p == '-') {
 			p++;
 			start = 1;
+			errno = 0;
 			end = strtol(p, &endp, 10);
-			if (endp == p || end < 1) { free(arr); return -1; }
+			if (endp == p || end < 1 || errno == ERANGE) { free(arr); return -1; }
 			p = endp;
 		} else {
 			if (*p < '0' || *p > '9') { free(arr); return -1; }
+			errno = 0;
 			start = strtol(p, &endp, 10);
-			if (endp == p || start < 1) { free(arr); return -1; }
+			if (endp == p || start < 1 || errno == ERANGE) { free(arr); return -1; }
 			p = endp;
 			if (*p == '-') {
 				p++;
 				if (!*p || *p == ',' || *p == ' ' || *p == '\t') {
 					end = RANGE_OPEN;
 				} else {
+					errno = 0;
 					end = strtol(p, &endp, 10);
-					if (endp == p || end < start) { free(arr); return -1; }
+					if (endp == p || end < start || errno == ERANGE) { free(arr); return -1; }
 					p = endp;
 				}
 			} else {
@@ -118,11 +122,12 @@ static int parse_list(const char *spec, struct range **out withtok(heap_allocate
 /* r is always parse_list()'s own successful `ranges` output, never NULL
  * (parse_list() fails rather than returning n == 0). */
 __attribute__((nonnull(1)))
-static int is_selected(const struct range *r, size_t n, long pos)
+static int is_selected(const struct range *r, size_t n, size_t pos)
 {
 	size_t i;
 	for (i = 0; i < n; i++)
-		if (pos >= r[i].start && (r[i].end == RANGE_OPEN || pos <= r[i].end)) return 1;
+		if (pos >= (size_t)r[i].start &&
+		    (r[i].end == RANGE_OPEN || pos <= (size_t)r[i].end)) return 1;
 	return 0;
 }
 
@@ -142,9 +147,9 @@ static size_t char_len(const unsigned char *p, size_t avail)
 	return r;
 }
 
-static void process_char_mode(FILE *f, const struct range *ranges, size_t nr, int bytemode)
+static void process_char_mode(FILE *f, const struct range *ranges, size_t nr, int bytemode, int whole_chars)
     __attribute__((nonnull(1, 2)));
-static void process_char_mode(FILE *f, const struct range *ranges, size_t nr, int bytemode)
+static void process_char_mode(FILE *f, const struct range *ranges, size_t nr, int bytemode, int whole_chars)
 {
 	char *line = NULL;
 	size_t cap = 0;
@@ -154,17 +159,19 @@ static void process_char_mode(FILE *f, const struct range *ranges, size_t nr, in
 		int had_nl = (len > 0 && line[len - 1] == '\n');
 		size_t ulen = had_nl ? (size_t)(len - 1) : (size_t)len;
 
-		if (bytemode) {
-			long pos;
-			for (pos = 1; pos <= (long)ulen; pos++)
-				if (is_selected(ranges, nr, pos))
-					fputc((unsigned char)line[pos - 1], stdout);
+		if (bytemode && !whole_chars) {
+			for (size_t off = 0; off < ulen; off++)
+				if (is_selected(ranges, nr, off + 1))
+					fputc((unsigned char)line[off], stdout);
 		} else {
 			size_t off = 0;
-			long pos = 1;
+			size_t pos = 1;
 			while (off < ulen) {
 				size_t clen = char_len((const unsigned char *)line + off, ulen - off);
-				if (is_selected(ranges, nr, pos)) {
+				/* Rounding a range's start down and its end to a
+				 * character boundary selects every character whose
+				 * last byte belongs to the original range. */
+				if (is_selected(ranges, nr, bytemode ? off + clen : pos)) {
 					/* clen <= ulen - off by char_len()'s contract, so this
 					 * stays within [line, line+ulen] -- same restatement as
 					 * process_field_mode()'s fwrite() below. */
@@ -302,10 +309,8 @@ int __util_cut_main(
 		fprintf(stderr, "cut: -d and -s are only valid with -f\n");
 		return 2;
 	}
-	if (opt_n) {
-		/* See this file's header: -n's "round to a character boundary"
-		 * behavior is not implemented. */
-		fprintf(stderr, "cut: -n: not implemented -- see src/util/cut.c\n");
+	if (opt_n && mode != 'b') {
+		fprintf(stderr, "cut: -n is only valid with -b\n");
 		return 2;
 	}
 	if (parse_list(listspec, &ranges, &nranges) < 0) {
@@ -315,7 +320,7 @@ int __util_cut_main(
 
 	if (i >= argc) {
 		if (mode == 'f') process_field_mode(stdin, ranges, nranges, delim, opt_s);
-		else process_char_mode(stdin, ranges, nranges, mode == 'b');
+		else process_char_mode(stdin, ranges, nranges, mode == 'b', opt_n);
 	} else {
 		for (; i < argc; i++) {
 			FILE *f;
@@ -335,7 +340,7 @@ int __util_cut_main(
 				continue;
 			}
 			if (mode == 'f') process_field_mode(f, ranges, nranges, delim, opt_s);
-			else process_char_mode(f, ranges, nranges, mode == 'b');
+			else process_char_mode(f, ranges, nranges, mode == 'b', opt_n);
 			if (!use_stdin) (void)fclose(f);
 		}
 	}
