@@ -769,9 +769,9 @@ int __util_sort_main(
 			}
 		}
 
-		for (size_t i = 0; i < lines.n; i++) {
-			size_t current = order[i];
-			if (o.u && i > 0 && line_compare(&o, &lines.entries[last], &lines.entries[current]) == 0)
+		for (size_t output_index = 0; output_index < lines.n; output_index++) {
+			size_t current = order[output_index];
+			if (o.u && output_index > 0 && line_compare(&o, &lines.entries[last], &lines.entries[current]) == 0)
 				continue;
 			if (fprintf(outf, "%s\n", lines.entries[current].text) < 0) {
 				status = 2;
