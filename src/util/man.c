@@ -1974,18 +1974,6 @@ struct man_ctx {
 	struct man_lines eqn_body;  /* raw lines collected for that equation */
 };
 
-static int man_ctx_init(struct man_ctx *c, int width)
-    __attribute__((nonnull(1)));
-static int man_ctx_init(struct man_ctx *c, int width)
-{
-	memset(c, 0, sizeof *c);
-	c->width = width;
-	c->fill = 1;
-	c->adjust = MAN_ADJ_LEFT;
-	c->rs_indent = MAN_BASE_INDENT;
-	return 1;
-}
-
 static void man_ctx_free(struct man_ctx *c consume(heap_allocated))
     __attribute__((nonnull(1)));
 static void man_ctx_free(struct man_ctx *c consume(heap_allocated))
@@ -1993,9 +1981,11 @@ static void man_ctx_free(struct man_ctx *c consume(heap_allocated))
 	mbuf_free(&c->doc);
 	mbuf_free(&c->acc);
 	free(c->pending_prefix);
+	c->pending_prefix = NULL;
 	man_regtab_free(&c->regs);
 	man_mactab_free(&c->macros);
 	free(c->def_end);
+	c->def_end = NULL;
 	man_lines_free(&c->cond_body);
 	man_lines_free(&c->tbl_body);
 	man_lines_free(&c->eqn_body);
@@ -3772,21 +3762,23 @@ static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out 
  * linear-approximation text (malloc'd, caller frees). See this file's
  * own header comment ("EQN") for the grammar this implements and every
  * construct it does NOT. */
+out_on_success
 static int man_eqn_render_line(const char *s, char **out withtok(heap_allocated) out_only) __attribute__((nonnull(1, 2)));
+out_on_success
 static int man_eqn_render_line(const char *s, char **out withtok(heap_allocated) out_only)
 {
 	struct man_eqn_parser parser;
 	struct man_eqn_val result;
 	int ok;
 
+	*out = 0;
 	memset(&parser, 0, sizeof parser);
-	if (!man_eqn_tokenize(s, &parser.toks)) { man_eqn_toks_free(&parser.toks); return 0; }
+	if (!man_eqn_tokenize(s, &parser.toks)) { man_eqn_toks_free(&parser.toks); return -1; }
 	ok = man_eqn_parse_expr(&parser, &result);
 	man_eqn_toks_free(&parser.toks);
-	*out = 0;
-	if (!ok) { man_eqn_val_free(&result); return 0; }
+	if (!ok) { man_eqn_val_free(&result); return -1; }
 	*out = result.text;
-	return 1;
+	return 0;
 }
 
 /* Parses and renders one already-collected `.EQ`...`.EN` block (`body`
@@ -3842,7 +3834,7 @@ static int man_render_eqn(struct man_ctx *c, const struct man_lines *body)
 			memset(&decoded, 0, sizeof decoded);
 			if (!decode_text(&c->regs, &decoded, decoded_src, len, 0)) { mbuf_free(&decoded); free(decoded_src); ok = 0; break; }
 			free(decoded_src);
-			ok = man_eqn_render_line(mbuf_cstr(&decoded), &rendered);
+			ok = man_eqn_render_line(mbuf_cstr(&decoded), &rendered) == 0;
 			mbuf_free(&decoded);
 			if (!ok) break;
 		}
@@ -4486,24 +4478,29 @@ static int man_emit_footer(struct man_ctx *c, struct man_render *r)
 
 /* ==== top-level: format one already-read page's text into c->doc ======= */
 
-static int man_format(const char *text, size_t len, int width, struct man_buf *out) __attribute__((nonnull(1, 4)));
-static int man_format(const char *text, size_t len, int width, struct man_buf *out)
+out_on_success
+static int man_format(const char *text, size_t len, int width, struct man_buf *out out_only) __attribute__((nonnull(1, 4)));
+out_on_success
+static int man_format(const char *text, size_t len, int width, struct man_buf *out out_only)
 {
-	struct man_ctx c;
+	struct man_ctx c = {
+		.width = width, .fill = 1, .adjust = MAN_ADJ_LEFT, .rs_indent = MAN_BASE_INDENT,
+	};
 	struct man_render r;
 	char *copy;
 	size_t at = 0;
 	int ok = 1;
 
-	if (!man_ctx_init(&c, width)) return 0;
+	out->data = NULL;
+	out->len = out->cap = 0;
 	memset(&r, 0, sizeof r);
 
 	{
 		size_t bytes;
-		if (!__util_size_add(len, 1, &bytes)) { man_ctx_free(&c); return 0; }
+		if (!__util_size_add(len, 1, &bytes)) return -1;
 		copy = malloc(bytes);
 	}
-	if (!copy) { man_ctx_free(&c); return 0; }
+	if (!copy) return -1;
 	for (size_t i = 0; i < len; i++) copy[i] = text[i];
 	copy[len] = 0;
 
@@ -4556,7 +4553,7 @@ static int man_format(const char *text, size_t len, int width, struct man_buf *o
 	mbuf_free(&r.title); mbuf_free(&r.section); mbuf_free(&r.date);
 	mbuf_free(&r.source); mbuf_free(&r.manual);
 	man_ctx_free(&c);
-	return ok;
+	return ok ? 0 : -1;
 }
 
 /* ==== terminal geometry ================================================ */
@@ -4724,9 +4721,9 @@ static int man_run_external_pager(const char *pager, const char *styled, size_t 
 
 /* Shows one already-formatted page, choosing direct/external-pager/
  * built-in-pager per this file's own header comment ("PAGING"). */
-static void man_display(struct man_buf *formatted)
+static void man_display(const struct man_buf *formatted)
     __attribute__((nonnull(1)));
-static void man_display(struct man_buf *formatted)
+static void man_display(const struct man_buf *formatted)
 {
 	int tty = isatty(STDOUT_FILENO);
 	const char *pager = tty ? getenv("PAGER") : 0;
@@ -5156,8 +5153,7 @@ int __util_man_main(
 			}
 			free(path);
 
-			memset(&formatted, 0, sizeof formatted);
-			if (!man_format(text, tlen, width, &formatted)) {
+			if (man_format(text, tlen, width, &formatted) < 0) {
 				__util_diagf("man: %s: formatting failed (out of memory)\n", names.v[ni]);
 				free(text);
 				had_error = 1;
