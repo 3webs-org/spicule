@@ -535,6 +535,7 @@ static void rmtree_scratch(void)
 	unlink("scratch/sl_aa"); unlink("scratch/sl_ab"); unlink("scratch/sl_ac");
 	unlink("scratch/sb_aa"); unlink("scratch/sb_ab"); unlink("scratch/sb_ac");
 	unlink("scratch/sh_aa"); unlink("scratch/sh_ab");
+	unlink("scratch/sh_ac"); unlink("scratch/sh_ad"); unlink("scratch/sh_ae");
 	unlink("scratch/csplit_in1"); unlink("scratch/csplit_in2"); unlink("scratch/csplit_in3");
 	unlink("scratch/cl_00"); unlink("scratch/cl_01");
 	unlink("scratch/cr_00"); unlink("scratch/cr_01");
