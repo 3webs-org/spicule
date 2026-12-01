@@ -63,40 +63,44 @@ static int write_all(const char *buf withtok(readable_span(len)), size_t len)
 	return 0;
 }
 
-/* Reads the whole of `fd` into a malloc()'d buffer, growing it as
- * needed.  *out is set regardless of success (freeing it is always the
- * caller's job on a non-NULL result); returns the number of bytes read,
- * or (size_t)-1 on a read failure. */
-static size_t read_all(int fd, char **out withtok(heap_allocated))
-    __attribute__((nonnull(2)));
-static size_t read_all(int fd, char **out withtok(heap_allocated))
+/* Reads the whole input into an owned buffer on success. */
+out_on_success
+static int read_all(int fd, char **out withtok(heap_allocated) out_only, size_t *out_len)
+    __attribute__((nonnull(2, 3)));
+out_on_success
+static int read_all(int fd, char **out withtok(heap_allocated) out_only, size_t *out_len)
 {
 	size_t cap = 65536, len = 0;
 	char *buf = malloc(cap);
 	ssize_t r;
 
-	if (!buf) { *out = 0; return (size_t)-1; }
+	*out = 0;
+	*out_len = 0;
+	if (!buf) return -1;
 
 	for (;;) {
 		if (len == cap) {
 			char *nb;
 			size_t newcap;
 			if (!__util_array_capacity(cap, len, 1, 65536, 1, &newcap)) {
-				free(buf); *out = 0; return (size_t)-1;
+				free(buf);
+				errno = EOVERFLOW;
+				return -1;
 			}
 			nb = realloc(buf, newcap);
-			if (!nb) { free(buf); *out = 0; return (size_t)-1; }
+			if (!nb) { free(buf); return -1; }
 			buf = nb;
 			cap = newcap;
 		}
 		unsafe_assume_writable_span(buf + len, cap - len);
 		r = read(fd, buf + len, cap - len);
-		if (r < 0) { free(buf); *out = 0; return (size_t)-1; }
+		if (r < 0) { free(buf); return -1; }
 		if (r == 0) break;
 		len += (size_t)r;
 	}
 	*out = buf;
-	return len;
+	*out_len = len;
+	return 0;
 }
 
 /* Finds the start offset of the `index`-th line (0-based) in `buf`
@@ -129,16 +133,12 @@ static int tail_one(int fd, enum tail_mode mode, int from_end, long long number,
 	size_t start;
 	int rc = 0;
 
-	len = read_all(fd, &buf);
-	if (len == (size_t)-1) {
+	if (read_all(fd, &buf, &len) < 0) {
 		int saved = errno;
 		__util_diagf("tail: %s: %s\n", label, strerror(saved));
-		free(buf);
 		return -1;
 	}
-	/* read_all() only ever returns a length other than (size_t)-1
-	 * together with a non-NULL *out -- true by construction, but not a
-	 * fact that survives across the call for this checker. */
+	/* Successful reads return an allocated buffer, including at EOF. */
 	unsafe_assume_pointer_nonnull(buf);
 
 	/* Clamp to len+1 (the largest value that can change the outcome:
