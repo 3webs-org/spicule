@@ -139,7 +139,7 @@
 /* ==== pattern collection ================================================== */
 
 struct pat_list {
-	char **v;
+	char **v withtok(heap_allocated) elements_withtok(heap_allocated, n);
 	size_t n, cap;
 };
 
@@ -160,7 +160,8 @@ static int pl_add(struct pat_list *pl, const char *s, size_t len)
 	}
 	dup = strndup(s, len);
 	if (!dup) return -1;
-	pl->v[pl->n++] = dup;
+	pl->v[pl->n] = dup;
+	pl->n++;
 	return 0;
 }
 
@@ -206,19 +207,17 @@ static int add_pattern_file(struct pat_list *pl, const char *path)
 		if (len && line[len - 1] == '\n') line[--len] = 0;
 		if (pl_add(pl, line, (size_t)len) < 0) { rc = ENOMEM; break; }
 	}
-	if (!rc && ferror(f)) rc = errno ? errno : EIO;
+	if (!rc && (ferror(f) || !feof(f))) rc = errno ? errno : EIO;
 	free(line);
 	(void)fclose(f);
 	return rc;
 }
 
-static void pl_free(struct pat_list *pl)
-    __attribute__((nonnull(1)));
-static void pl_free(struct pat_list *pl)
+static void pl_free(char **patterns consume(heap_allocated)
+                    elements_withtok(heap_allocated, n), size_t n)
 {
-	size_t i;
-	for (i = 0; i < pl->n; i++) free(pl->v[i]);
-	free(pl->v);
+	for (size_t i = 0; patterns && i < n; i++) free(patterns[i]);
+	free(patterns);
 }
 
 /* ==== options ============================================================== */
@@ -410,47 +409,47 @@ int __util_grep_main(
 		if (!strcmp(arg, "-e") || !strncmp(arg, "-e", 2)) {
 			const char *val;
 			if (arg[2]) val = arg + 2;
-			else { if (++i >= argc) { __util_diagf("grep: -e: option requires an argument\n"); pl_free(&pl); return 2; } val = argv[i]; }
-			if (split_patterns(&pl, val) < 0) { __util_diagf("grep: out of memory\n"); pl_free(&pl); return 2; }
+			else { if (++i >= argc) { __util_diagf("grep: -e: option requires an argument\n"); pl_free(pl.v, pl.n); return 2; } val = argv[i]; }
+			if (split_patterns(&pl, val) < 0) { __util_diagf("grep: out of memory\n"); pl_free(pl.v, pl.n); return 2; }
 			have_e_or_f = 1;
 			continue;
 		}
 		if (!strcmp(arg, "-f") || !strncmp(arg, "-f", 2)) {
 			const char *val;
 			if (arg[2]) val = arg + 2;
-			else { if (++i >= argc) { __util_diagf("grep: -f: option requires an argument\n"); pl_free(&pl); return 2; } val = argv[i]; }
+			else { if (++i >= argc) { __util_diagf("grep: -f: option requires an argument\n"); pl_free(pl.v, pl.n); return 2; } val = argv[i]; }
 			int err = add_pattern_file(&pl, val);
 			if (err) {
 				__util_diagf("grep: %s: %s\n", val, strerror(err));
-				pl_free(&pl);
+				pl_free(pl.v, pl.n);
 				return 2;
 			}
 			have_e_or_f = 1;
 			continue;
 		}
 		__util_diagf("grep: %s: invalid option\n", arg);
-		pl_free(&pl);
+		pl_free(pl.v, pl.n);
 		return 2;
 	}
 
 	if (o.extended && o.fixed) {
 		__util_diagf("grep: -E and -F are mutually exclusive\n");
-		pl_free(&pl);
+		pl_free(pl.v, pl.n);
 		return 2;
 	}
 	if (o.cflag + o.lflag + o.qflag > 1) {
 		__util_diagf("grep: -c, -l and -q are mutually exclusive\n");
-		pl_free(&pl);
+		pl_free(pl.v, pl.n);
 		return 2;
 	}
 
 	if (!have_e_or_f) {
 		if (i >= argc) {
 			__util_diagf("grep: missing pattern operand\n");
-			pl_free(&pl);
+			pl_free(pl.v, pl.n);
 			return 2;
 		}
-		if (split_patterns(&pl, argv[i]) < 0) { __util_diagf("grep: out of memory\n"); pl_free(&pl); return 2; }
+		if (split_patterns(&pl, argv[i]) < 0) { __util_diagf("grep: out of memory\n"); pl_free(pl.v, pl.n); return 2; }
 		i++;
 	}
 
@@ -464,7 +463,7 @@ int __util_grep_main(
 		if (o.iflag) cflags |= REG_ICASE;
 		if (!o.xflag && !o.wflag) cflags |= REG_NOSUB;
 		res = __util_mallocarray(pl.n ? pl.n : 1, sizeof *res);
-		if (!res) { __util_diagf("grep: out of memory\n"); pl_free(&pl); return 2; }
+		if (!res) { __util_diagf("grep: out of memory\n"); pl_free(pl.v, pl.n); return 2; }
 		for (k = 0; k < (int)pl.n; k++) {
 			int rc = regcomp(&res[k], pl.v[k], cflags);
 			if (rc) {
@@ -474,7 +473,7 @@ int __util_grep_main(
 				__util_diagf("grep: %s: %s\n", pl.v[k], errbuf);
 				for (j = 0; j < k; j++) regfree(&res[j]);
 				free(res);
-				pl_free(&pl);
+				pl_free(pl.v, pl.n);
 				return 2;
 			}
 		}
@@ -528,7 +527,7 @@ int __util_grep_main(
 		for (k = 0; k < (int)pl.n; k++) regfree(&res[k]);
 		free(res);
 	}
-	pl_free(&pl);
+	pl_free(pl.v, pl.n);
 
 	/* "the exit status shall be zero if an input line is selected,
 	 * even if an error was detected" -- -q's own OPTIONS text, and
