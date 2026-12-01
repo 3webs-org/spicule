@@ -614,6 +614,13 @@ int __raise_internal_info(int sig, const void *data)
 }
 
 #ifdef __linux__
+void __sig_sync_timer_delivery(int sig)
+{
+	__sig_lock();
+	if (handlers[sig] == SIG_DFL) __plat_sig_install_real_handler(sig);
+	__sig_unlock();
+}
+
 void __sig_dispatch_kernel(int sig, const void *data)
 {
 	const siginfo_t *info = data;
