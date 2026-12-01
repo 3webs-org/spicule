@@ -914,6 +914,7 @@ static void test_ioctl_fionread_pipe(void)
 	if (p[0] < 0) return;
 	CHECK(ioctl(p[0], FIONREAD, &n) == 0);
 	CHECK(n == 0);   /* nothing written yet */
+	CHECK(ioctl(p[0], FIONREAD, (int *)0) == -1 && errno == EFAULT);
 	CHECK(write(p[1], "hello", 5) == 5);
 	n = -1;
 	CHECK(ioctl(p[0], FIONREAD, &n) == 0);
@@ -978,7 +979,7 @@ static void test_ioctl_unknown_request(void)
 	CHECK(pipe(p) == 0);
 	if (p[0] < 0) return;
 	errno = 0;
-	CHECK(ioctl(p[0], 0x12345678UL, 0) == -1 && errno == EINVAL);
+	CHECK(ioctl(p[0], 0x12345678UL) == -1 && errno == EINVAL);
 	close(p[0]); close(p[1]);
 }
 
