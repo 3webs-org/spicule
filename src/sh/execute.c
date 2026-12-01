@@ -2074,6 +2074,11 @@ int __sh_exec_list(const struct sh_list *list, int *status)
 	if (!list) return 0;
 	exec_list_depth++;
 	for (it = list->items; it; it = it->next) {
+#ifdef _WIN32
+		/* NT queues cross-process signals until the application checks
+		 * them. A loop of builtins may never reach a signal-aware wait. */
+		__sig_drain_pending();
+#endif
 		rc = __sh_exec_andor(it->andor, status);
 		if (rc) break;
 		if (__sh_flow_pending()) break;
