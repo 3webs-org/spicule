@@ -259,16 +259,38 @@ gid_t __plat_detect_gid(void)
 	return (gid_t)__k_getgid();
 }
 
-void __plat_pgrp_publish_self(pid_t self)
+pid_t getpgid(pid_t pid)
 {
-	(void)self;
-	__k_setpgid(0, 0);
+	int group = __k_getpgid((int)pid);
+	return group < 0 ? (pid_t)__darwin_fail() : (pid_t)group;
 }
 
-int __plat_pgrp_is_leader(pid_t pid)
+pid_t getpgrp(void)
 {
-	int pg = __k_getpgid((int)pid);
-	return pg >= 0 && pg == (int)pid;
+	return getpgid(0);
+}
+
+int setpgid(pid_t pid, pid_t group) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+{
+	return __k_setpgid((int)pid, (int)group) < 0 ? __darwin_fail() : 0;
+}
+
+pid_t getsid(pid_t pid)
+{
+	int session = __k_getsid((int)pid);
+	return session < 0 ? (pid_t)__darwin_fail() : (pid_t)session;
+}
+
+pid_t setsid(void)
+{
+	int session = __k_setsid();
+	return session < 0 ? (pid_t)__darwin_fail() : (pid_t)session;
+}
+
+pid_t setpgrp(void)
+{
+	if (__k_getsid(0) != __k_getpid()) __k_setpgid(0, 0);
+	return getpgrp();
 }
 
 int __plat_process_exists(pid_t pid)

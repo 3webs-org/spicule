@@ -452,12 +452,8 @@ static void test_termios_stored_roundtrip(int consolefd)
 /* tcgetsid.html DESCRIPTION: "shall obtain the process group ID of the
  * session for which the terminal specified by fildes is the
  * controlling terminal", RETURN VALUE: "shall return the process group
- * ID of the session associated with the terminal". On this platform
- * there is exactly one, fixed session (src/unistd/ids.c's getsid()/
- * setsid() always answer 1), so the checkable content of the clause is
- * that tcgetsid() agrees with getsid() rather than inventing its own
- * answer -- and that it is positive, since a session ID is a process
- * group ID and (pid_t)-1 is reserved for the error return. */
+ * ID of the session associated with the terminal". For the controlling
+ * terminal both calls must report the caller's session ID. */
 static void test_tcgetsid(int consolefd)
 {
 	if (consolefd < 0) {

@@ -794,7 +794,11 @@ int kill(pid_t pid, int sig)
 	 * the sentinel 1 (ids.c), which names no real process, so without
 	 * this arm killpg(getpgrp(), sig) would wrongly fall through to the
 	 * cross-process ESRCH path below. */
-	if (pid == getpid() || pid == getpgrp() || pid == 0 || pid == -1) {
+	if (pid == getpid() || pid == 0 || pid == -1
+#ifndef __APPLE__
+	    || pid == getpgrp()
+#endif
+	) {
 		int result;
 		if (!sig) return 0;
 		/* kill() is process-directed even when its target set contains only
@@ -909,7 +913,9 @@ int kill(pid_t pid, int sig)
 	}
 }
 
+#ifndef __APPLE__
 int killpg(pid_t pg, int sig) { return kill(pg, sig); }
+#endif
 
 int sigemptyset(sigset_t *s) { memset(s, 0, sizeof *s); return 0; }
 int sigfillset(sigset_t *s) { memset(s, 0xff, sizeof *s); return 0; }

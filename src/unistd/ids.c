@@ -134,6 +134,7 @@ int getgroups(int n, gid_t *g withtok(writable_elements(n)))
 	if (n != 0) { unsafe_assume_pointer_nonnull(g); g[0] = getegid(); }
 	return held;
 }
+#ifndef __APPLE__
 /* The group and session this process is in; see the banner for why they
  * start at 1 and how group-leader transitions are published. */
 static pid_t pgid = 1;
@@ -239,6 +240,7 @@ pid_t getsid(pid_t p)
 	return sid;
 #endif
 }
+#endif
 /* Whether chown actually sets anything is a per-backend question: NT has
  * no POSIX owner/group (st_uid/st_gid just report this process's own
  * IDs, see the banner), so __plat_chown()/__plat_fchown()'s NT side

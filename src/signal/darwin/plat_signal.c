@@ -140,6 +140,12 @@ static int send_signal(pid_t pid, int sig)
 	return __k_kill((int)pid, dwsig) < 0 ? __darwin_fail() : 0;
 }
 
+int killpg(pid_t group, int sig)
+{
+	if (group < 0 || group == 1) { errno = EINVAL; return -1; }
+	return send_signal(-group, sig);
+}
+
 int __plat_process_suspend_self(void)
 {
 	return send_signal((pid_t)__k_getpid(), SIGSTOP);
