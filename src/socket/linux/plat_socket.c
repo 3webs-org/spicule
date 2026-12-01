@@ -349,7 +349,7 @@ int __plat_socket_getrcvbuf(__plat_handle_t h)
  * has always accepted SOCK_CLOEXEC/SOCK_NONBLOCK OR'd into `type`. */
 int __plat_socketpair(int type, __plat_handle_t out[2])
 {
-	int sv[2];
+	int sv[2] = {-1, -1};
 	long ret = raw_syscall(SYS_socketpair, (long)AF_UNIX, (long)type, 0L, (long)sv, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	out[0] = box(sv[0]);

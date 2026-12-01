@@ -28,7 +28,7 @@
 # "everything else is PASS" is a real, matched rule here, not a hidden
 # default. Which cases are "real" -- so a case with no row here still gets
 # adjudicated, rather than silently dropped -- comes independently from
-# tools/libc-test.sh's own glob over
+# tools/libc-test.sh's executable case discovery under
 # third_party/libc-test/src/{functional,regression}/*.c (see its
 # read_ledger()), not from what happens to be listed below. This mirrors
 # test/posix-opts-expected.txt's own wildcard row exactly.
@@ -43,12 +43,11 @@
 # compile/link evidence (and, where noted, a native aarch64-linux run of
 # the unmodified upstream source), not an observed Wine run.
 #
-# COUNTS PASS=114 BUG=4 UNIMPL=6 NA=21 FLAKY=1
+# COUNTS PASS=114 BUG=4 UNIMPL=2 NA=21 FLAKY=1
 clocale_mbfuncs	runtime=wine,target_arch=x86_64,kernel32=no	NA	Design difference: this library's only encoding is UTF-8 (MB_CUR_MAX=4), but the test opens setlocale(LC_CTYPE, "C") and requires the single-byte-C-locale invariant MB_CUR_MAX==1.
 crypt	runtime=wine,target_arch=x86_64,kernel32=no	NA	Design difference: this library implements only POSIX-mandatory DES crypt(3); every test case uses a glibc/BSD extension hash format ($1$/$2a$/$2x$/$2y$/$5$/$6$), which correctly fails with EINVAL.
 daemon-failure	runtime=wine,target_arch=x86_64,kernel32=no	NA	The test needs the shim's t_fdfill() to exhaust the fd table so daemon()'s open("/dev/null") fails with EMFILE, but t_fdfill() is stubbed (no enforced RLIMIT_NOFILE), so daemon() succeeds instead.
-dlopen	runtime=wine,target_arch=x86_64,kernel32=no	NA	dlopen() correctly reports the missing module, but this harness only builds each corpus source as its own standalone executable, so dlopen_dso.so is never produced for this test to open (see dlopen_dso's own row).
-dlopen_dso	runtime=wine,target_arch=x86_64,kernel32=no	UNIMPL	tcc: error: unresolved reference to 'main'
+dlopen	runtime=wine,target_arch=x86_64,kernel32=no	NA	dlopen() correctly reports the missing module, but this harness only builds each corpus source as its own standalone executable, so dlopen_dso.so is never produced for this test to open.
 execle-env	runtime=wine,target_arch=x86_64,kernel32=no	NA	no /bin/sh on the target; execle("/bin/sh",...) cannot succeed
 fcntl	runtime=wine,target_arch=x86_64,kernel32=no	BUG	F_SETLK across fork(): the child's lock request succeeds against a range the parent holds, when POSIX requires a conflict. Real NT/Wine lock code is process-keyed, not file-object-keyed, so this is suspected to be an identity bug in the patched Wine fork's RtlCloneUserProcess clone handshake, not spicule's fork()/fcntl().
 malloc-brk-fail	runtime=wine,target_arch=x86_64,kernel32=no	NA	Design difference: malloc() uses the pre-existing NT process heap (src/malloc/nt/plat_malloc.c), whose already-reserved arena can still satisfy allocation after address-space exhaustion, unlike the musl/brk-specific premise this test assumes.
@@ -67,12 +66,9 @@ sscanf_long	runtime=wine,target_arch=x86_64,kernel32=no	NA	Unverifiable in this 
 syscall-sign-extend	runtime=wine,target_arch=x86_64,kernel32=no	UNIMPL	syscall-sign-extend.c:7: error: include file 'sys/syscall.h' not found
 tgmath	runtime=wine,target_arch=x86_64,kernel32=no	UNIMPL	tgmath.c:28 uses `0.5+0*I`, but I is undefined under this tcc (no _Complex support); tgmath's real-only float/double/long-double dispatch works, only the complex half of this case fails.
 tls_align	runtime=wine,target_arch=x86_64,kernel32=no	BUG	Builds and links clean now that tls_align_dso.c is linked in (extra_srcs_for()) but fails at runtime under the project's patched Wine in real CI (rc=1); the prior PASS rested on compile/link evidence alone (no Wine in that sandbox), and which of the four TLS descriptor checks fails is not yet triaged.
-tls_align_dlopen	runtime=wine,target_arch=x86_64,kernel32=no	NA	dlopen() correctly reports the nonexistent path, but this harness only builds each corpus source as its own standalone executable, so tls_align_dso.so is never produced for this test to open (see tls_align_dso's own row).
-tls_align_dso	runtime=wine,target_arch=x86_64,kernel32=no	UNIMPL	tcc: error: unresolved reference to 'main'
-tls_get_new-dtv	runtime=wine,target_arch=x86_64,kernel32=no	NA	dlopen() correctly reports the exhausted search, but this harness only builds each corpus source as its own standalone executable, so tls_get_new-dtv_dso.so is never produced for this test to open (see tls_get_new-dtv_dso's own row).
-tls_get_new-dtv_dso	runtime=wine,target_arch=x86_64,kernel32=no	UNIMPL	tcc: error: unresolved reference to 'main'
-tls_init_dlopen	runtime=wine,target_arch=x86_64,kernel32=no	NA	dlopen() correctly reports the nonexistent path, but this harness only builds each corpus source as its own standalone executable, so tls_init_dso.so is never produced for this test to open (see tls_init_dso's own row).
-tls_init_dso	runtime=wine,target_arch=x86_64,kernel32=no	UNIMPL	tcc: error: unresolved reference to 'main'
+tls_align_dlopen	runtime=wine,target_arch=x86_64,kernel32=no	NA	dlopen() correctly reports the nonexistent path, but this harness only builds each corpus source as its own standalone executable, so tls_align_dso.so is never produced for this test to open.
+tls_get_new-dtv	runtime=wine,target_arch=x86_64,kernel32=no	NA	dlopen() correctly reports the exhausted search, but this harness only builds each corpus source as its own standalone executable, so tls_get_new-dtv_dso.so is never produced for this test to open.
+tls_init_dlopen	runtime=wine,target_arch=x86_64,kernel32=no	NA	dlopen() correctly reports the nonexistent path, but this harness only builds each corpus source as its own standalone executable, so tls_init_dso.so is never produced for this test to open.
 tls_local_exec	runtime=wine,target_arch=x86_64,kernel32=no	BUG	Over-aligned TLS addresses fail: pinned tcc writes IMAGE_TLS_DIRECTORY.Characteristics=0, so the PE loader is never told the required 4096-byte alignment.
 vfork	runtime=wine,target_arch=x86_64,kernel32=no	NA	no /bin/sh on the target; the second half execl()s "/bin/sh -c"
 wordexp	runtime=wine,target_arch=x86_64,kernel32=no	NA	The supported subset (IFS splitting, ${x:-d}/${x-d}/${x:+y}) passes; the remaining cases assume a full external POSIX shell environment (e.g. echo/printf images) this NT target does not provide.

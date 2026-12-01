@@ -101,6 +101,7 @@
 
 struct dline { const char *never_null s; size_t len; };
 
+/* 0, or the error number that stopped the read. */
 static int read_whole_stream(FILE *f, char **out withtok(heap_allocated),
                              size_t *outlen)
     __attribute__((nonnull(1, 2, 3)));
@@ -108,27 +109,33 @@ static int read_whole_stream(FILE *f, char **out withtok(heap_allocated),
                              size_t *outlen)
 {
 	size_t cap = 65536, len = 0;
-	char *buf = malloc(cap);
-	if (!buf) return 0;
+	char *buf;
+	if (ferror(f)) return EIO;
+	buf = malloc(cap);
+	if (!buf) return ENOMEM;
 	for (;;) {
 		size_t got;
 		if (len == cap) {
 			size_t newcap;
 			char *g;
-			if (!__util_array_capacity(cap, cap, 1, 65536, 1, &newcap)) { free(buf); return 0; }
+			if (!__util_array_capacity(cap, cap, 1, 65536, 1, &newcap)) { free(buf); return EFBIG; }
 			g = realloc(buf, newcap);
-			if (!g) { free(buf); return 0; }
+			if (!g) { free(buf); return ENOMEM; }
 			buf = g; cap = newcap;
 		}
 		unsafe_assume_writable_span(buf + len, cap - len);
 		got = fread(buf + len, 1, cap - len, f);
+		if (ferror(f)) {
+			int err = errno;
+			free(buf);
+			return err ? err : EIO;
+		}
 		len += got;
 		if (got == 0) break;
 	}
-	if (ferror(f)) { free(buf); return 0; }
 	*out = buf;
 	*outlen = len;
-	return 1;
+	return 0;
 }
 
 static struct dline *dline_grow(struct dline *out, size_t *cap, size_t used)
@@ -298,12 +305,12 @@ static int editop_push(struct editop **ops withtok(heap_allocated), size_t *cap,
 static int myers_build_ops(const struct dline *a, long n, int noeol_a,
 	const struct dline *b, long m, int noeol_b,
 	int bflag, struct editop **out_ops withtok(heap_allocated), size_t *out_nops)
-    __attribute__((nonnull(1, 4, 8, 9)));
+    __attribute__((nonnull(8, 9)));
 static int myers_build_ops(const struct dline *a, long n, int noeol_a,
 	const struct dline *b, long m, int noeol_b,
 	int bflag, struct editop **out_ops withtok(heap_allocated), size_t *out_nops)
 {
-	long max = n + m;
+	long max;
 	long vsize, off, d, found_d = -1;
 	/* v/trace/saved/vv store edit-graph x-coordinates, which range up to
 	 * n (== na, a file's line count) -- these must be the same width as
@@ -320,13 +327,18 @@ static int myers_build_ops(const struct dline *a, long n, int noeol_a,
 
 	*out_ops = 0;
 	*out_nops = 0;
+	if ((n > 0 && !a) || (m > 0 && !b)) return 0;
+	/* The frontier has 2 * (n + m) + 1 slots indexed by long. */
+	if (n < 0 || m < 0 || n > (LONG_MAX - 1) / 2 || m > (LONG_MAX - 1) / 2 - n)
+		return 0;
+	max = n + m;
 	if (max == 0) return 1;
 
 	off = max;
 	vsize = 2 * max + 1;
 	v = __util_mallocarray((size_t)vsize, sizeof *v);
 	if (!v) return 0;
-	trace = __util_mallocarray((size_t)(max + 1), sizeof *trace);
+	trace = __util_mallocarray((size_t)max + 1, sizeof *trace);
 	if (!trace) { free(v); return 0; }
 	{
 		long i;
@@ -464,9 +476,7 @@ static int hunk_push(struct hunk **hunks withtok(heap_allocated), size_t *cap, s
  * op a MATCH) while genuinely producing no hunks at all, and that must
  * not be mistaken for hunk_push() having failed to allocate. */
 static struct hunk *build_hunks(const struct editop *ops, size_t nops, size_t *out_n, int *ok)
-    __attribute__((nonnull(4)));
-static struct hunk *build_hunks(const struct editop *ops, size_t nops, size_t *out_n, int *ok)
-    __attribute__((nonnull(1, 3)));
+    __attribute__((nonnull(3, 4)));
 static struct hunk *build_hunks(const struct editop *ops, size_t nops, size_t *out_n, int *ok)
 {
 	struct hunk *hunks = 0;
@@ -476,6 +486,11 @@ static struct hunk *build_hunks(const struct editop *ops, size_t nops, size_t *o
 	int in_hunk = 0;
 	size_t i;
 
+	if (!ops) {
+		*out_n = 0;
+		*ok = nops == 0;
+		return NULL;
+	}
 	*ok = 1;
 	for (i = 0; i < nops; i++) {
 		const struct editop *op = &ops[i];
@@ -565,6 +580,8 @@ static void print_ctxline(FILE *out, const char *prefix, enum side side,
 	size_t n = (side == SIDE_A) ? na : nb;
 	int noeol = (side == SIDE_A) ? noeol_a : noeol_b;
 
+	if (!lines || idx >= n) return;
+
 	/* fwrite(), not fprintf("%.*s", (int)len, ...): a dline's length is
 	 * size_t and its text is not NUL-terminated (it points straight into
 	 * the mmap'd/malloc'd file buffer -- see split_lines()).  A single
@@ -629,7 +646,7 @@ static void print_line_body(FILE *out, const struct dline *l)
 }
 
 static void print_ed(FILE *out, const struct hunk *hunks, size_t nh, const struct dline *b)
-    __attribute__((nonnull(1, 2, 4)));
+    __attribute__((nonnull(1, 2)));
 static void print_ed(FILE *out, const struct hunk *hunks, size_t nh, const struct dline *b)
 {
 	size_t i;
@@ -652,7 +669,7 @@ static void print_ed(FILE *out, const struct hunk *hunks, size_t nh, const struc
 }
 
 static void print_falt(FILE *out, const struct hunk *hunks, size_t nh, const struct dline *b)
-    __attribute__((nonnull(1, 2, 4)));
+    __attribute__((nonnull(1, 2)));
 static void print_falt(FILE *out, const struct hunk *hunks, size_t nh, const struct dline *b)
 {
 	size_t i;
@@ -877,7 +894,7 @@ static int diff_files(const char *path1 withtok(null_terminated), const char *pa
 	struct hunk *hunks = 0;
 	size_t nh = 0;
 	time_t mt1, mt2;
-	int result;
+	int result, err;
 
 	mt1 = mt2 = time(0);
 
@@ -893,15 +910,17 @@ static int diff_files(const char *path1 withtok(null_terminated), const char *pa
 	if (!is_stdin1) { struct stat st; if (stat(path1, &st) == 0) mt1 = st.st_mtime; }
 	if (!is_stdin2) { struct stat st; if (stat(path2, &st) == 0) mt2 = st.st_mtime; }
 
-	if (!read_whole_stream(f1, &buf1, &len1)) {
-		__util_diagf("diff: %s: %s\n", path1, strerror(errno));
+	err = read_whole_stream(f1, &buf1, &len1);
+	if (err) {
+		__util_diagf("diff: %s: %s\n", path1, strerror(err));
 		if (!is_stdin1) (void)fclose(f1);
 		if (!is_stdin2) (void)fclose(f2);
 		return 2;
 	}
 	if (!is_stdin1) (void)fclose(f1);
-	if (!read_whole_stream(f2, &buf2, &len2)) {
-		__util_diagf("diff: %s: %s\n", path2, strerror(errno));
+	err = read_whole_stream(f2, &buf2, &len2);
+	if (err) {
+		__util_diagf("diff: %s: %s\n", path2, strerror(err));
 		free(buf1);
 		if (!is_stdin2) (void)fclose(f2);
 		return 2;

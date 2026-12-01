@@ -1220,6 +1220,20 @@ static void buf_append(char **buf, size_t *len, size_t *cap, const char *s, size
 	(*buf)[*len] = 0;
 }
 
+static int format_decimal(const char **text)
+{
+	const char *p = *text;
+	int value = 0;
+
+	while (isdigit((unsigned char)*p)) {
+		int digit = *p++ - '0';
+		if (value > (INT_MAX - digit) / 10) return -1;
+		value = value * 10 + digit;
+	}
+	*text = p;
+	return value;
+}
+
 /* Builds `printf`'s/`sprintf()`'s whole formatted output. Every
  * directive is resolved by synthesizing a single-conversion C format
  * string (flags/width/precision baked in as literal digits, `*`
@@ -1256,12 +1270,18 @@ static char *awk_format(struct awk_interp *ip, const char *fmt, struct awk_value
 				p++;
 			}
 			flags[nflags] = 0;
-			if (*p == '*') { width = (ai < nargs) ? d2int(v_num(&args[ai++])) : 0; p++; }
-			else while (isdigit((unsigned char)*p)) { width = (width < 0 ? 0 : width) * 10 + (*p++ - '0'); }
+			if (*p == '*') { width = (args && ai < nargs) ? d2int(v_num(&args[ai++])) : 0; p++; }
+			else if (isdigit((unsigned char)*p)) {
+				width = format_decimal(&p);
+				if (width < 0) goto format_overflow;
+			}
 			if (*p == '.') {
 				p++;
-				if (*p == '*') { prec = (ai < nargs) ? d2int(v_num(&args[ai++])) : 0; p++; }
-				else { prec = 0; while (isdigit((unsigned char)*p)) prec = prec * 10 + (*p++ - '0'); }
+				if (*p == '*') { prec = (args && ai < nargs) ? d2int(v_num(&args[ai++])) : 0; p++; }
+				else {
+					prec = format_decimal(&p);
+					if (prec < 0) goto format_overflow;
+				}
 			}
 			conv = *p;
 			if (!conv) { buf_append(&out, &len, &cap, start, (size_t)(p - start)); break; }
@@ -1290,7 +1310,7 @@ static char *awk_format(struct awk_interp *ip, const char *fmt, struct awk_value
 				struct awk_value dummy;
 				struct awk_value *arg;
 
-				if (ai < nargs) { arg = &args[ai++]; }
+				if (args && ai < nargs) { arg = &args[ai++]; }
 				else { v_uninit_init(&dummy); arg = &dummy; }
 				if (width >= 0) snprintf(wbuf, sizeof wbuf, "%d", width);
 				if (prec >= 0) snprintf(pbuf, sizeof pbuf, ".%d", prec);
@@ -1357,6 +1377,11 @@ static char *awk_format(struct awk_interp *ip, const char *fmt, struct awk_value
 	if (!out) out = xstrdup("");
 	unsafe_assume_string_terminated(out); /* buf_append() always maintains a trailing NUL, see its own comment */
 	return out;
+
+format_overflow:
+	free(out);
+	__util_diagf("awk: format width or precision exceeds INT_MAX\n");
+	return NULL;
 }
 
 /* ==== built-in and user function calls ==================================== */
@@ -1937,11 +1962,12 @@ static struct awk_value call_builtin(struct awk_interp *ip, struct awk_node *cal
 		struct awk_value fmtv = eval(ip, a[0]);
 		int i;
 		char *s;
-		for (i = 1; i < na; i++) args[i - 1] = eval(ip, a[i]);
+		for (i = 1; args && i < na; i++) args[i - 1] = eval(ip, a[i]);
 		s = awk_format(ip, v_str(&fmtv, convfmt_str(ip)), args, na - 1);
 		v_free(&fmtv);
-		for (i = 0; i < na - 1; i++) v_free(&args[i]);
+		for (i = 0; args && i < na - 1; i++) v_free(&args[i]);
 		free(args);
+		if (!s) awk_unwind_fatal();
 		v_str_init(&v, s, VK_STR);
 		return v;
 	}
@@ -2154,13 +2180,14 @@ static enum awk_sig exec_stmt(struct awk_interp *ip, struct awk_node *n, struct 
 			char *s;
 			if (n->nlist == 0) { v_str_init(&fmtv, xstrdup(""), VK_STR); }
 			else fmtv = eval(ip, n->list[0]);
-			for (i = 1; i < n->nlist; i++) args[i - 1] = eval(ip, n->list[i]);
+			for (i = 1; args && i < n->nlist; i++) args[i - 1] = eval(ip, n->list[i]);
 			s = awk_format(ip, v_str(&fmtv, convfmt_str(ip)), args, n->nlist > 0 ? n->nlist - 1 : 0);
+			v_free(&fmtv);
+			for (i = 0; args && i < n->nlist - 1; i++) v_free(&args[i]);
+			free(args);
+			if (!s) awk_unwind_fatal();
 			fputs(s, f);
 			free(s);
-			v_free(&fmtv);
-			for (i = 0; i < n->nlist - 1; i++) v_free(&args[i]);
-			free(args);
 		}
 		return ip->unwind;
 	}

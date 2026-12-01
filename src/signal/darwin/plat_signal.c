@@ -373,6 +373,27 @@ void __plat_sig_install_fault_handlers(void)
 		__plat_sig_install_real_handler(fault_sigs[i]);
 }
 
+/* Adopt the kernel mask inherited across exec. Install dispatch first
+ * so pending native signals enter the library's blocked-signal queue. */
+void __darwin_sigmask_init(void)
+{
+	unsigned native;
+	sigset_t mask;
+	int sig;
+	if (__k_pthread_sigmask(DW_SIG_SETMASK, 0, &native) < 0 || !native) return;
+	__darwin_sigset_from(native, &mask);
+	__sig_current_mask_install(&mask);
+	for (sig = 1; sig < _NSIG; sig++) {
+		struct dw_sigaction_out act;
+		if (sigismember(&mask, sig) == 1 &&
+		    __k_sigaction(__darwin_sig_to(sig), 0, &act) == 0 &&
+		    act.handler != DW_SIG_IGN)
+			__plat_sig_install_real_handler(sig);
+	}
+	native = __darwin_sigset_to(&mask);
+	__k_pthread_sigmask(DW_SIG_UNBLOCK, &native, 0);
+}
+
 int __plat_sig_deliverable_to_other_process(void)
 {
 	return 1;
@@ -422,6 +443,7 @@ static int open_shared_stop_event(const struct _UNICODE_STRING *name, int *creat
 	}
 	__k_close(fd);
 	*out = unsafe_assume_valid_pointer((struct spicule_darwin_sync *)p);
+	__atomic_store_n(&(*out)->shared, 1, __ATOMIC_RELAXED);
 	if (*created) {
 		(*out)->word = 0;
 		(*out)->max = 0;

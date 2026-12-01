@@ -159,6 +159,18 @@ static int match_ampm(const char *s)
 	return 0;
 }
 
+/* Parses a clock field whose caller has limited it to one or two digits. */
+static int clock_digits(const char *s, size_t len)
+{
+	int value = 0;
+
+	for (size_t i = 0; i < len; i++) {
+		if (!isdigit((unsigned char)s[i])) return -1;
+		value = value * 10 + s[i] - '0';
+	}
+	return value;
+}
+
 /* `time` production: hr24clock_hr_min | hr24clock_hour:minute |
  * wallclock_hr_min am_pm | wallclock_hour:minute am_pm | noon |
  * midnight. Fills tm_hour/tm_min/tm_sec (sec always 0 -- the grammar
@@ -171,7 +183,6 @@ static int parse_clocktime(char *const *words, int n, int *ip, struct tm *out)
 {
 	int i = *ip;
 	const char *w, *colon;
-	char digits[16];
 	int hour, min, ampm = 0;
 	size_t wlen;
 
@@ -189,33 +200,23 @@ static int parse_clocktime(char *const *words, int n, int *ip, struct tm *out)
 		if (g && wlen == 2) return -1; /* "am"/"pm" alone is not a time */
 		if (g) { ampm = g; wlen -= 2; }
 	}
-	if (wlen == 0 || wlen >= sizeof digits) return -1;
-	memcpy(digits, w, wlen);
-	digits[wlen] = 0;
+	if (wlen == 0 || wlen > 5) return -1;
 
-	colon = strchr(digits, ':');
+	colon = memchr(w, ':', wlen);
 	if (colon) {
-		char hbuf[8], mbuf[8];
-		size_t hl = (size_t)(colon - digits);
-		if (hl == 0 || hl > 2 || strlen(colon + 1) != 2) return -1;
-		memcpy(hbuf, digits, hl); hbuf[hl] = 0;
-		memcpy(mbuf, colon + 1, 2); mbuf[2] = 0;
-		if (!isdigit((unsigned char)hbuf[0]) || (hl == 2 && !isdigit((unsigned char)hbuf[1]))) return -1;
-		if (!isdigit((unsigned char)mbuf[0]) || !isdigit((unsigned char)mbuf[1])) return -1;
-		hour = atoi(hbuf);
-		min = atoi(mbuf);
+		size_t hl = (size_t)(colon - w);
+		if (hl == 0 || hl > 2 || wlen != hl + 3) return -1;
+		hour = clock_digits(w, hl);
+		min = clock_digits(colon + 1, 2);
+	} else if (wlen <= 2) {
+		hour = clock_digits(w, wlen);
+		min = 0;
 	} else {
-		size_t dl = strlen(digits);
-		size_t j;
-		for (j = 0; j < dl; j++) if (!isdigit((unsigned char)digits[j])) return -1;
-		switch (dl) {
-		case 1: case 2: hour = atoi(digits); min = 0; break;
-		case 3: { char hb[2]; hb[0] = digits[0]; hb[1] = 0; hour = atoi(hb); min = atoi(digits + 1); break; }
-		case 4: { char hb[3]; hb[0] = digits[0]; hb[1] = digits[1]; hb[2] = 0; hour = atoi(hb); min = atoi(digits + 2); break; }
-		default: return -1;
-		}
+		if (wlen > 4) return -1;
+		hour = clock_digits(w, wlen - 2);
+		min = clock_digits(w + wlen - 2, 2);
 	}
-	if (min > 59) return -1;
+	if (hour < 0 || min < 0 || min > 59) return -1;
 
 	if (!ampm && i + 1 < n) {
 		int g = match_ampm(words[i + 1]);

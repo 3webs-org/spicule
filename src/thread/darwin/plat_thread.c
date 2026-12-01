@@ -34,6 +34,7 @@
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
 #include <errno.h>
+#include <limits.h>
 #include <signal.h>
 #include <string.h>
 #include "libc.h"
@@ -48,6 +49,7 @@
 
 #define DEFAULT_STACK_BYTES ((size_t)1 << 20)
 
+#define UL_COMPARE_AND_WAIT 1u
 #define UL_COMPARE_AND_WAIT_SHARED 3u
 #define ULF_WAKE_ALL 0x00000100u
 #define ULF_NO_ERRNO 0x01000000u
@@ -55,6 +57,8 @@
 #define DW_THREAD_BASIC_INFO 3
 #define DW_THREAD_BASIC_INFO_COUNT 10u
 #define DW_MACH_PORT_RIGHT_RECEIVE 1
+#define DW_VM_REGION_BASIC_INFO_64 9
+#define DW_VM_REGION_BASIC_INFO_COUNT_64 9u
 
 #if defined(__aarch64__)
 #define DW_THREAD_STATE_FLAVOR 6 /* ARM_THREAD_STATE64 */
@@ -101,6 +105,7 @@ struct darwin_thread {
 	int state;
 	struct darwin_thread *next_zombie;
 	int apc_lock;
+	int apc_wake_ready;
 	unsigned apc_count;
 	struct darwin_apc apcs[APC_SLOTS];
 	unsigned char *map;
@@ -113,19 +118,27 @@ static __thread struct darwin_thread *self_thread;
 
 static void reap_zombies(void);
 static struct darwin_thread main_thread;
+static uintptr_t main_stack_base;
+static size_t main_stack_size;
 
-int __darwin_word_wait(int *word, int expected, long long timeout_ns)
+static int word_wait(int *word, int expected, long long timeout_ns, unsigned operation)
 {
-	int r = __k_ulock_wait2(UL_COMPARE_AND_WAIT_SHARED | ULF_NO_ERRNO, word,
+	int r = __k_ulock_wait2(operation | ULF_NO_ERRNO, word,
 	                        (uint64_t)(unsigned)expected,
 	                        timeout_ns < 0 ? 0 : (uint64_t)(timeout_ns ? timeout_ns : 1), 0);
 	if (r >= 0) return 0;
 	return -__darwin_errno_from(-r);
 }
 
-void __darwin_word_wake(int *word, int all)
+static void word_wake(int *word, int all, unsigned operation)
 {
-	__k_ulock_wake(UL_COMPARE_AND_WAIT_SHARED | ULF_NO_ERRNO | (all ? ULF_WAKE_ALL : 0), word, 0);
+	__k_ulock_wake(operation | ULF_NO_ERRNO | (all ? ULF_WAKE_ALL : 0), word, 0);
+}
+
+static unsigned sync_operation(const struct spicule_darwin_sync *obj)
+{
+	return __atomic_load_n(&obj->shared, __ATOMIC_RELAXED)
+		? UL_COMPARE_AND_WAIT_SHARED : UL_COMPARE_AND_WAIT;
 }
 
 static int alloc_sync(struct spicule_darwin_sync **out) __attribute__((nonnull(1)));
@@ -153,7 +166,7 @@ int __plat_event_set(__plat_handle_t h)
 {
 	struct spicule_darwin_sync *obj = (struct spicule_darwin_sync *)h;
 	__atomic_store_n(&obj->word, 1, __ATOMIC_RELEASE);
-	__darwin_word_wake(&obj->word, 1);
+	word_wake(&obj->word, 1, sync_operation(obj));
 	return 0;
 }
 
@@ -183,7 +196,7 @@ int __plat_semaphore_post(__plat_handle_t h)
 		                                __ATOMIC_RELEASE, __ATOMIC_RELAXED))
 			break;
 	}
-	__darwin_word_wake(&obj->word, 0);
+	word_wake(&obj->word, 0, sync_operation(obj));
 	return 0;
 }
 
@@ -224,6 +237,18 @@ static long long now_ns(void)
 	return ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
+static long long wait_deadline_ns(long long relative_ticks)
+{
+	long long now = now_ns();
+	long long duration;
+	/* A far-future timeout may exceed the nanosecond range. */
+	if (relative_ticks > LLONG_MAX / 100 || relative_ticks < -(LLONG_MAX / 100))
+		return LLONG_MAX;
+	if (relative_ticks < 0) relative_ticks = -relative_ticks;
+	duration = relative_ticks * 100;
+	return now > LLONG_MAX - duration ? LLONG_MAX : now + duration;
+}
+
 int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout,
                     long long relative_ticks)
 {
@@ -233,7 +258,7 @@ int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout,
 		return __darwin_process_wait_handle(h) < 0 ? __PLAT_WAIT_ERROR : __PLAT_WAIT_OK;
 	obj = (struct spicule_darwin_sync *)h;
 	if (has_timeout)
-		deadline = now_ns() + (relative_ticks < 0 ? -relative_ticks : relative_ticks) * 100LL;
+		deadline = wait_deadline_ns(relative_ticks);
 	for (;;) {
 		long long left = -1;
 		int r;
@@ -247,7 +272,7 @@ int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout,
 		 * signal that lands between the queue check above and the
 		 * ulock wait would otherwise be lost. */
 		if (alertable && (left < 0 || left > APC_POLL_NS)) left = APC_POLL_NS;
-		r = __darwin_word_wait(&obj->word, 0, left);
+		r = word_wait(&obj->word, 0, left, sync_operation(obj));
 		if (r == 0 || r == -EINTR || r == -ETIMEDOUT) continue;
 		errno = -r;
 		return __PLAT_WAIT_ERROR;
@@ -260,6 +285,7 @@ static void thread_main(struct darwin_thread *t)
 	struct thread_area *area = unsafe_assume_valid_pointer((struct thread_area *)t->map);
 	__k_thread_set_tsd_base(area->tsd);
 	self_thread = t;
+	__atomic_store_n(&t->apc_wake_ready, 1, __ATOMIC_RELEASE);
 	t->entry(t->arg);
 	__plat_thread_terminate_self();
 }
@@ -350,12 +376,30 @@ void __plat_thread_tls_release(void)
 {
 }
 
+static void find_main_stack(uintptr_t anchor)
+{
+	/* The kernel creates the initial stack outside our allocator. */
+	uint64_t address = anchor, length = 0;
+	int info[DW_VM_REGION_BASIC_INFO_COUNT_64];
+	unsigned count = DW_VM_REGION_BASIC_INFO_COUNT_64;
+	__dw_mach_port_t object = 0;
+	if (__k_mach_vm_region(mach_task_self_, &address, &length,
+	                       DW_VM_REGION_BASIC_INFO_64, info, &count, &object) != 0)
+		return;
+	if (object) __k_mach_port_deallocate(mach_task_self_, object);
+	if (address > anchor || anchor - address >= length) return;
+	main_stack_base = (uintptr_t)address;
+	main_stack_size = (size_t)length;
+}
+
 static struct darwin_thread *current_thread(void)
 {
 	struct darwin_thread *t = self_thread;
 	if (t) return t;
 	main_thread.done.kind = SPICULE_DW_SYNC_EVENT;
 	main_thread.port = __k_mach_thread_self();
+	find_main_stack((uintptr_t)&t);
+	__atomic_store_n(&main_thread.apc_wake_ready, 1, __ATOMIC_RELEASE);
 	self_thread = &main_thread;
 	return &main_thread;
 }
@@ -416,7 +460,7 @@ int __plat_wait_any(__plat_handle_t *handles, unsigned count, int alertable,
 {
 	long long deadline = 0;
 	if (has_timeout)
-		deadline = now_ns() + (relative_ticks < 0 ? -relative_ticks : relative_ticks) * 100LL;
+		deadline = wait_deadline_ns(relative_ticks);
 	for (;;) {
 		unsigned i;
 		if (alertable && __darwin_run_apcs()) return __PLAT_WAIT_INTR;
@@ -466,6 +510,7 @@ static int map_named(const char *prefix, const char *name, int flags, int mode,
 	}
 	__k_close(fd);
 	*out = unsafe_assume_valid_pointer((struct spicule_darwin_sync *)p);
+	__atomic_store_n(&(*out)->shared, 1, __ATOMIC_RELAXED);
 	return 0;
 }
 
@@ -662,6 +707,9 @@ int __plat_thread_queue_apc(__plat_handle_t h, __plat_apc_fn fn, void *arg1, voi
 	t->apcs[t->apc_count].arg2 = arg2;
 	t->apc_count++;
 	apc_unlock(t);
+	/* A new thread drains its queue at its first alertable wait.
+	 * Until it installs TSD, the signal trampoline cannot use TLS. */
+	if (!__atomic_load_n(&t->apc_wake_ready, __ATOMIC_ACQUIRE)) return 0;
 	if (__k_pthread_kill(t->port, DW_SIGEMT) < 0) return __darwin_fail();
 	return 0;
 }
@@ -716,9 +764,18 @@ int __plat_thread_redirect_ip(__plat_handle_t h, void *target)
 int __plat_thread_stack_extent(__plat_handle_t h, void **base, size_t *size)
 {
 	struct darwin_thread *t = (struct darwin_thread *)h;
-	if (!t || t->state == THREAD_MAIN) {
-		errno = ENOSYS;
+	if (!t) {
+		errno = ESRCH;
 		return -1;
+	}
+	if (t->state == THREAD_MAIN) {
+		if (!main_stack_size) {
+			errno = ESRCH;
+			return -1;
+		}
+		*base = (void *)main_stack_base;
+		*size = main_stack_size;
+		return 0;
 	}
 	*base = t->map + sizeof(struct thread_area);
 	*size = t->map_size - sizeof(struct thread_area);

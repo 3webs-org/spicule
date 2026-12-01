@@ -239,7 +239,7 @@ struct m4_frame {
 struct m4_macro_def {
 	int is_builtin;
 	int builtin_id;
-	char *never_null text withtok(heap_allocated);		/* NULL when is_builtin */
+	char *text withtok(heap_allocated);		/* NULL when is_builtin */
 	struct m4_macro_def *down withtok(heap_allocated);	/* the pushdef()'d definition beneath, if any */
 };
 
@@ -1771,8 +1771,14 @@ static void dispatch_macro(struct m4_state *st, struct m4_macro *m, const char *
 
 		if (is_traced(st, name)) trace_print(name, args, nargs);
 
-		if (def->is_builtin) result = call_builtin(st, def->builtin_id, args, nargs);
-		else result = build_user_expansion(name, def->text, args, nargs, st);
+		{
+			char *empty_args[1] = { NULL };
+			char **values = args ? args : empty_args;
+			int count = args ? nargs : 0;
+
+			if (def->is_builtin) result = call_builtin(st, def->builtin_id, values, count);
+			else result = build_user_expansion(name, def->text ? def->text : "", values, count, st);
+		}
 
 		free_args(args, nargs);
 

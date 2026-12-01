@@ -2240,7 +2240,7 @@ static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
                                 const struct man_wrapword *words, size_t wn,
                                 int indent, int cols, int is_last, int adjust,
                                 const char *prefix withtok(null_terminated))
-    __attribute__((nonnull(1, 2, 3)));
+    __attribute__((nonnull(1, 2, 9)));
 static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
                                 const struct man_wrapword *words, size_t wn,
                                 int indent, int cols, int is_last, int adjust,
@@ -2261,6 +2261,7 @@ static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
 		return mbuf_appendc(&c->doc, '\n');
 	}
 
+	if (!words) return 0;
 	content_cols = (int)wn - 1;
 	for (i = 0; i < wn; i++) content_cols += words[i].wcols;
 
@@ -2365,7 +2366,6 @@ static int man_wrap_emit(struct man_ctx *c, const char *styled withtok(null_term
 					first_line = 0;
 					wn = 0;
 					line_cols = 0;
-					any_word = 0;
 					sep = 0;
 					wstart += (size_t)p;
 					wlen -= (size_t)p;
@@ -2378,7 +2378,6 @@ static int man_wrap_emit(struct man_ctx *c, const char *styled withtok(null_term
 					first_line = 0;
 					wn = 0;
 					line_cols = 0;
-					any_word = 0;
 					sep = 0;
 				}
 			}
@@ -2899,8 +2898,10 @@ static void man_tbl_row_free(struct man_tbl_row *row consume(heap_allocated)) __
 static void man_tbl_row_free(struct man_tbl_row *row consume(heap_allocated))
 {
 	size_t i;
-	for (i = 0; i < row->ncells; i++) free(row->cells[i].text);
-	free(row->cells);
+	if (row->cells) {
+		for (i = 0; i < row->ncells; i++) free(row->cells[i].text);
+		free(row->cells);
+	}
 	row->cells = 0; row->ncells = 0;
 }
 
@@ -2935,11 +2936,13 @@ static struct man_tbl_row *man_tbl_rows_new(struct man_tbl_rows *rs)
  * man_argv purely as a generic growable char* array, the same way
  * struct man_macro is reused as a plain line list for cond_body/
  * tbl_body above. */
-static int man_tbl_split(const char *s withtok(null_terminated), struct man_argv *out out_only)
-    __attribute__((nonnull(1, 2)));
-static int man_tbl_split(const char *s withtok(null_terminated), struct man_argv *out out_only)
+static int man_tbl_split(const char *s withtok(readable_span(n)), size_t n,
+                         struct man_argv *out out_only)
+    __attribute__((nonnull(1, 3)));
+static int man_tbl_split(const char *s withtok(readable_span(n)), size_t n,
+                         struct man_argv *out out_only)
 {
-	size_t i = 0, n = strlen(s);
+	size_t i = 0;
 	memset(out, 0, sizeof *out);
 	while (i < n) {
 		size_t start;
@@ -3104,6 +3107,7 @@ static int man_tbl_emit_cell(struct man_buf *doc, const struct man_tbl_cell *cel
 static int man_render_table(struct man_ctx *c, const struct man_lines *body) __attribute__((nonnull(1, 2)));
 static int man_render_table(struct man_ctx *c, const struct man_lines *body)
 {
+	enum { max_table_spec_bytes = 511 };
 	size_t li = 0, i;
 	int have_box = 0, have_allbox = 0, have_center = 0;
 	char tabch = '\t';
@@ -3129,14 +3133,11 @@ static int man_render_table(struct man_ctx *c, const struct man_lines *body)
 		man_tbl_trim_span(body->v[li], &start, &len);
 		if (len > 0 && body->v[li][start + len - 1] == ';') {
 			struct man_argv opts;
-			char optline[512];
-			size_t copylen = len - 1;
-			size_t k;
-			if (copylen >= sizeof optline) copylen = sizeof optline - 1;
-			for (k = 0; k < copylen; k++) optline[k] = body->v[li][start + k];
-			optline[copylen] = 0;
-			unsafe_assume_string_terminated(optline);
-			if (!man_tbl_split(optline, &opts)) { man_argv_free(&opts); return 0; }
+			size_t options_len = len - 1;
+			const char *options = body->v[li] + start;
+			if (options_len > max_table_spec_bytes) options_len = max_table_spec_bytes;
+			unsafe_assume_readable_span(options, options_len);
+			if (!man_tbl_split(options, options_len, &opts)) { man_argv_free(&opts); return 0; }
 			for (i = 0; i < opts.n; i++) {
 				const char *kw withtok(null_terminated) = opts.v[i];
 				if (!strncasecmp(kw, "tab(", 4) && strlen(kw) >= 6) tabch = kw[4];
@@ -3156,8 +3157,8 @@ static int man_render_table(struct man_ctx *c, const struct man_lines *body)
 		struct man_argv toks;
 		struct man_tbl_fmtrow *row;
 		int done_here = 0;
-		char tmp[512];
 		size_t clen;
+		const char *format;
 
 		man_tbl_trim_span(body->v[li], &start, &len);
 		if (len == 0) { li++; continue; }
@@ -3171,14 +3172,10 @@ static int man_render_table(struct man_ctx *c, const struct man_lines *body)
 		}
 
 		clen = llen;
-		if (clen >= sizeof tmp) clen = sizeof tmp - 1;
-		{
-			size_t k;
-			for (k = 0; k < clen; k++) tmp[k] = body->v[li][start + k];
-		}
-		tmp[clen] = 0;
-		unsafe_assume_string_terminated(tmp);
-		if (!man_tbl_split(tmp, &toks)) { man_argv_free(&toks); man_tbl_fmt_free(&fmt); return 0; }
+		if (clen > max_table_spec_bytes) clen = max_table_spec_bytes;
+		format = body->v[li] + start;
+		unsafe_assume_readable_span(format, clen);
+		if (!man_tbl_split(format, clen, &toks)) { man_argv_free(&toks); man_tbl_fmt_free(&fmt); return 0; }
 
 		row = man_tbl_fmt_new_row(&fmt);
 		if (!row) { man_argv_free(&toks); man_tbl_fmt_free(&fmt); return 0; }

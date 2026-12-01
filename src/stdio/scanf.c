@@ -177,7 +177,7 @@ static void unrd(struct sc *sc, int c)
 		size_t newcap, bytes;
 		if (!__size_mul_checked((size_t)sc->pbcap, 2, &newcap) ||
 		    newcap > (size_t)INT_MAX ||
-		    !__size_mul_checked(newcap, sizeof *q, &bytes)) return;
+		    !__size_mul_checked(newcap, sizeof *q, &bytes) || !bytes) return;
 		q = sc->pb == sc->pbinit ? malloc(bytes) : realloc(sc->pb, bytes);
 		/* Nowhere to put it or report it: the character is lost. */
 		if (!q) return;

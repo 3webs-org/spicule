@@ -157,7 +157,8 @@ static int write_all(int fd, const char *buf withtok(readable_span(len)),
 
 /* Reads all of fd into a NUL-terminated heap buffer (the NUL is beyond
  * *outlen, never counted in it -- callers that want a body treat this
- * purely as a byte span). Returns 0/-1; on success *outbuf and *outlen
+ * purely as a byte span). Returns 0 or the error number that stopped
+ * the read. On success *outbuf and *outlen
  * are always valid (an empty stream yields a 0-length, non-NULL buffer). */
 static int slurp_fd(int fd, char **outbuf withtok(heap_allocated), size_t *outlen)
     __attribute__((nonnull(2, 3)));
@@ -166,21 +167,25 @@ static int slurp_fd(int fd, char **outbuf withtok(heap_allocated), size_t *outle
 	size_t cap = 65536, len = 0;
 	char *buf = malloc(cap);
 	*outbuf = NULL;
-	if (!buf) { errno = ENOMEM; return -1; }
+	if (!buf) return ENOMEM;
 	for (;;) {
 		ssize_t n;
 		if (len + 4096 > cap) {
 			size_t ncap;
 			char *nb;
-			if (!__util_size_mul(cap, 2, &ncap)) { free(buf); errno = ENOMEM; return -1; }
+			if (!__util_size_mul(cap, 2, &ncap)) { free(buf); return ENOMEM; }
 			nb = realloc(buf, ncap);
-			if (!nb) { free(buf); errno = ENOMEM; return -1; }
+			if (!nb) { free(buf); return ENOMEM; }
 			buf = nb;
 			cap = ncap;
 		}
 		unsafe_assume_writable_span(buf + len, cap - len - 1);
 		n = read(fd, buf + len, cap - len - 1);
-		if (n < 0) { free(buf); return -1; }
+		if (n < 0) {
+			int err = errno;
+			free(buf);
+			return err ? err : EIO;
+		}
 		if (n == 0) break;
 		len += (size_t)n;
 	}
@@ -465,7 +470,7 @@ static int do_send(const struct passwd *me, const char *subject, char **rcpts, i
 	char *body;
 	size_t bodylen;
 	size_t pos = 0;
-	int i, r;
+	int i, r, rc;
 	char subjbuf[512];
 
 	if (subject && has_header_injection(subject)) {
@@ -507,8 +512,9 @@ static int do_send(const struct passwd *me, const char *subject, char **rcpts, i
 		}
 	}
 
-	if (slurp_fd(STDIN_FILENO, &body, &bodylen) < 0) {
-		__util_diagf("mailx: standard input: %s\n", strerror(errno));
+	rc = slurp_fd(STDIN_FILENO, &body, &bodylen);
+	if (rc) {
+		__util_diagf("mailx: standard input: %s\n", strerror(rc));
 		free(body);
 		return 1;
 	}
@@ -887,8 +893,9 @@ static int do_receive(const struct passwd *me, const char *path, int headers_onl
 		return 1;
 	}
 
-	if (slurp_fd(fd, &buf, &len) < 0 || !buf) {
-		__util_diagf("mailx: %s: %s\n", path, strerror(errno));
+	rc = slurp_fd(fd, &buf, &len);
+	if (rc) {
+		__util_diagf("mailx: %s: %s\n", path, strerror(rc));
 		free(buf);
 		flock(fd, LOCK_UN);
 		(void)close(fd);

@@ -29,12 +29,27 @@ __wraps static uint64_t step(unsigned short xi[3])
 	return x;
 }
 
-double erand48(unsigned short s[3]) { return (double)step(s) / 281474976710656.0; }
-double drand48(void) { return erand48(xsubi_default); }
-long nrand48(unsigned short s[3]) { return (long)(step(s) >> 17); }
-long lrand48(void) { return nrand48(xsubi_default); }
-long jrand48(unsigned short s[3]) { return (long)(int32_t)(uint32_t)(step(s) >> 16); }
-long mrand48(void) { return jrand48(xsubi_default); }
+static double next_fraction(unsigned short state[3])
+{
+	return (double)step(state) / 281474976710656.0;
+}
+
+static long next_unsigned31(unsigned short state[3])
+{
+	return (long)(step(state) >> 17);
+}
+
+static long next_signed32(unsigned short state[3])
+{
+	return (long)(int32_t)(uint32_t)(step(state) >> 16);
+}
+
+double erand48(unsigned short s[3]) { return next_fraction(s); }
+double drand48(void) { return next_fraction(xsubi_default); }
+long nrand48(unsigned short s[3]) { return next_unsigned31(s); }
+long lrand48(void) { return next_unsigned31(xsubi_default); }
+long jrand48(unsigned short s[3]) { return next_signed32(s); }
+long mrand48(void) { return next_signed32(xsubi_default); }
 
 void srand48(long seed)
 {

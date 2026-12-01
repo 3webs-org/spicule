@@ -189,6 +189,7 @@ static int split_patterns(struct pat_list *pl, const char *s)
 /* Each line of pattern_file is one pattern -- unlike split_patterns(),
  * no further splitting on embedded '\n' happens here (a line read by
  * getline() cannot itself contain one). */
+/* 0, or the error number: the fopen() or read failure, or ENOMEM. */
 static int add_pattern_file(struct pat_list *pl, const char *path)
     __attribute__((nonnull(1)));
 static int add_pattern_file(struct pat_list *pl, const char *path)
@@ -200,20 +201,14 @@ static int add_pattern_file(struct pat_list *pl, const char *path)
 	int rc = 0;
 
 	f = fopen(path, "r");
-	if (!f) return -1;
+	if (!f) return errno ? errno : EIO;
 	while ((len = getline(&line, &cap, f)) >= 0) {
 		if (len && line[len - 1] == '\n') line[--len] = 0;
-		if (pl_add(pl, line, (size_t)len) < 0) { rc = -1; break; }
+		if (pl_add(pl, line, (size_t)len) < 0) { rc = ENOMEM; break; }
 	}
+	if (!rc && ferror(f)) rc = errno ? errno : EIO;
 	free(line);
-	{
-		/* fclose(f) is cleanup, not the operation being diagnosed; if
-		 * rc < 0 (pl_add() failed, e.g. errno == ENOMEM on its realloc
-		 * path), a failure here must not overwrite that reason. */
-		int saved_errno = errno;
-		(void)fclose(f);
-		errno = saved_errno;
-	}
+	(void)fclose(f);
 	return rc;
 }
 
@@ -424,8 +419,9 @@ int __util_grep_main(
 			const char *val;
 			if (arg[2]) val = arg + 2;
 			else { if (++i >= argc) { __util_diagf("grep: -f: option requires an argument\n"); pl_free(&pl); return 2; } val = argv[i]; }
-			if (add_pattern_file(&pl, val) < 0) {
-				__util_diagf("grep: %s: %s\n", val, strerror(errno));
+			int err = add_pattern_file(&pl, val);
+			if (err) {
+				__util_diagf("grep: %s: %s\n", val, strerror(err));
 				pl_free(&pl);
 				return 2;
 			}

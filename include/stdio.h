@@ -186,11 +186,17 @@ int puts(const char * withtok(null_terminated)) __attribute__((nonnull(1)));
 int printf(const char *__restrict, ...) __attribute__((nonnull(1)));
 int fprintf(FILE *__restrict, const char *__restrict, ...) __attribute__((nonnull(1, 2)));
 int sprintf(char *__restrict, const char *__restrict, ...) __attribute__((nonnull(1, 2)));
+/* Every failure path of snprintf()/vsnprintf() (src/stdio/printf.c:
+ * vsnprintf's size check and each place vfprintf_st() sets sk->bad) sets
+ * errno first, as POSIX requires, so spicule.ErrnoDiscipline may trust
+ * errno after a diagnosed failure. */
+grants_thread_token(errno_grounds)
 int snprintf(char *__restrict, size_t, const char *__restrict, ...) __attribute__((nonnull(3)));
 
 int vprintf(const char *__restrict, __isoc_va_list) __attribute__((nonnull(1)));
 int vfprintf(FILE *__restrict, const char *__restrict, __isoc_va_list) __attribute__((nonnull(1, 2)));
 int vsprintf(char *__restrict, const char *__restrict, __isoc_va_list) __attribute__((nonnull(1, 2)));
+grants_thread_token(errno_grounds)
 int vsnprintf(char *__restrict, size_t, const char *__restrict, __isoc_va_list) __attribute__((nonnull(3)));
 
 /* f is deliberately left unmarked: fscanf/vfscanf/vscanf only forward

@@ -29,6 +29,7 @@
 #include <string.h>
 #include <sys/wait.h>
 #include "libc.h"
+#include "plat_misc.h"
 #include "plat_process.h"
 #include "plat_unistd.h"
 #include "unsafe_pointer.h"
@@ -191,7 +192,8 @@ _Noreturn static void spawn_child_fail(int pipe_w, int e)
  * first, so no dup2() can clobber a source another target still needs,
  * then install each target and close the temporaries. */
 _Noreturn static void spawn_child(int pipe_w, const char *path, char *const argv[],
-                                  char *const envp[], const __plat_handle_t std[3])
+                                  char *const envp[], const __plat_handle_t std[3],
+                                  int nice_value, unsigned signal_mask)
 {
 	struct fd_move fm[3 + 64];
 	const struct __spawn_dup2_target *extra;
@@ -213,16 +215,23 @@ _Noreturn static void spawn_child(int pipe_w, const char *path, char *const argv
 		fm[i].mv = fm[i].orig;
 		if (fm[i].mv >= 0 && fm[i].mv <= max_target) {
 			int t = __k_fcntl(fm[i].mv, DW_F_DUPFD, max_target + 1);
-			if (t >= 0) fm[i].mv = t;
+			if (t < 0) spawn_child_fail(pipe_w, __darwin_errno());
+			fm[i].mv = t;
 		}
 	}
 	for (i = 0; i < ntotal; i++) {
 		if (fm[i].mv < 0) __k_close(fm[i].target);
-		else if (__k_dup2(fm[i].mv, fm[i].target) >= 0) __k_fcntl(fm[i].target, DW_F_SETFD, 0);
+		else if (__k_dup2(fm[i].mv, fm[i].target) < 0 ||
+		         __k_fcntl(fm[i].target, DW_F_SETFD, 0) < 0)
+			spawn_child_fail(pipe_w, __darwin_errno());
 	}
 	for (i = 0; i < ntotal; i++)
 		if (fm[i].mv >= 0 && fm[i].mv != fm[i].target && fm[i].mv != fm[i].orig)
 			__k_close(fm[i].mv);
+	if (nice_value >= 0 && __plat_priority_set_self(0, nice_value) < 0)
+		spawn_child_fail(pipe_w, errno);
+	if (__k_pthread_sigmask(DW_SIG_SETMASK, &signal_mask, 0) < 0)
+		spawn_child_fail(pipe_w, __darwin_errno());
 	__k_execve(path, argv, envp);
 	spawn_child_fail(pipe_w, __darwin_errno());
 }
@@ -232,11 +241,20 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
                          __plat_handle_t *out_job)
 {
 	__plat_handle_t rp, wp;
-	int pipe_r, pipe_w, pid, e = 0;
+	int pipe_r, pipe_w, pid, e = 0, nice_value = -1;
+	const sigset_t *requested = __spawn_pending_sigmask();
+	sigset_t inherited;
+	unsigned signal_mask;
 	ssize_t n;
+	if (!requested) {
+		__sig_current_mask_copy(&inherited);
+		requested = &inherited;
+	}
+	signal_mask = __darwin_sigset_to(requested);
 	if (__plat_pipe(&rp, &wp, 0, 0) < 0) return -1;
 	pipe_r = __darwin_unbox(rp);
 	pipe_w = __darwin_unbox(wp);
+	__spawn_pending_priority(&nice_value);
 	pid = __k_fork();
 	if (pid < 0) {
 		int err = __darwin_errno();
@@ -247,7 +265,7 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	}
 	if (pid == 0) {
 		__k_close(pipe_r);
-		spawn_child(pipe_w, path, argv, envp, std);
+		spawn_child(pipe_w, path, argv, envp, std, nice_value, signal_mask);
 	}
 	__k_close(pipe_w);
 	do n = __k_read(pipe_r, &e, sizeof e);

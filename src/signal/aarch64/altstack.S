@@ -28,6 +28,9 @@
 #include "asm.h"
 
 	.text
+#ifdef __APPLE__
+	.p2align 2
+#endif
 	.globl SYM(__sig_call_on_altstack)
 	FUNC_TYPE(__sig_call_on_altstack)
 SYM(__sig_call_on_altstack):

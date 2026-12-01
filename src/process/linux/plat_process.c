@@ -31,6 +31,7 @@
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>     /* malloc()/free(), used deep in the cloned child in
                          * __plat_process_spawn(); safe since clone() here
                          * has no CLONE_VM to share heap state with the
@@ -582,9 +583,11 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 		for (i = 0; i < ntotal; i++) {
 			fm[i].mv = fm[i].orig;
 			if (fm[i].mv < 0 || fm[i].mv > max_target) continue;
+			/* F_DUPFD takes an int minimum. No scratch fd can exceed this. */
+			if (max_target == INT_MAX) continue;
 			{
 				long t = raw_syscall(SYS_fcntl, (long)fm[i].mv,
-				                      (long)F_DUPFD_LX, (long)(max_target + 1), 0L, 0L, 0L);
+				                      (long)F_DUPFD_LX, (long)max_target + 1L, 0L, 0L, 0L);
 				/* F_DUPFD failing here (fd-table exhaustion) is the only
 				 * way fm[i].mv can still land inside the target zone --
 				 * fall back to the original, unstaged source rather than

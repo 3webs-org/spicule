@@ -345,19 +345,19 @@ static void print_entries(const struct ls_opts *o, struct entry *ent, size_t n)
 	}
 }
 
-static int grow_entries(struct entry **arr withtok(heap_allocated), size_t *n, size_t *cap)
-    __attribute__((nonnull(1, 2, 3)));
-static int grow_entries(struct entry **arr withtok(heap_allocated), size_t *n, size_t *cap)
+static struct entry *grow_entries(struct entry *arr, size_t n, size_t *cap)
+    __attribute__((nonnull(3)));
+withtok(heap_allocated)
+static struct entry *grow_entries(struct entry *arr, size_t n, size_t *cap)
 {
 	size_t ncap;
-	if (!__util_array_capacity(*cap, *n, 1, 32, sizeof(struct entry), &ncap)) return -1;
-	if (ncap != *cap) {
-		struct entry *g = __util_reallocarray(*arr, ncap, sizeof(struct entry));
-		if (!g) return -1;
-		*arr = g;
-		*cap = ncap;
-	}
-	return 0;
+	struct entry *grown;
+	if (!__util_array_capacity(*cap, n, 1, 32, sizeof *arr, &ncap)) return NULL;
+	if (ncap == *cap) return arr;
+	grown = __util_reallocarray(arr, ncap, sizeof *arr);
+	if (!grown) return NULL;
+	*cap = ncap;
+	return grown;
 }
 
 withtok(heap_allocated)
@@ -413,16 +413,14 @@ static int read_directory(const struct ls_opts *o, const char *dir, struct entry
 		int is_dot = namelen == 1 && de->d_name[0] == '.';
 		int is_dotdot = namelen == 2 && de->d_name[0] == '.' && de->d_name[1] == '.';
 		char *full;
+		struct entry *grown;
 
 		if (!o->a && !o->A && de->d_name[0] == '.') continue;
 		if (o->A && (is_dot || is_dotdot)) continue;
 
-		/* grow_entries() returning 0 leaves *arr sized for at least n+1
-		 * entries, but that fact is established through a T**
-		 * out-parameter that ValidPointer's interprocedural reasoning
-		 * doesn't carry back here -- restating it by hand only
-		 * worsened the proof. Left open. */
-		if (grow_entries(&arr, &n, &cap) < 0) { (void)closedir(dp); goto nomem; }
+		grown = grow_entries(arr, n, &cap);
+		if (!grown) { (void)closedir(dp); goto nomem; }
+		arr = grown;
 		{
 			size_t namebytes;
 			if (!__util_size_add(namelen, 1, &namebytes)) { (void)closedir(dp); goto nomem; }
@@ -472,6 +470,7 @@ static int list_dir(const struct ls_opts *o, const char *path, int print_header,
 
 	if (read_directory(o, path, &ent, &n) < 0) { *exit_status = 1; return -1; }
 	if (print_header) printf("%s:\n", path);
+	if (!ent) return 0; /* no entries passed the directory filters */
 	if (!o->f) qsort(ent, n, sizeof *ent, cmp_entries);
 	print_entries(o, ent, n);
 
@@ -587,16 +586,16 @@ int __util_ls_main(
 
 		for (fi = 0; fi < nfiles; fi++) {
 			struct stat st;
+			struct entry *grown;
 			if (lstat(files[fi], &st) < 0) {
 				__util_diagf("ls: %s: %s\n", files[fi], strerror(errno));
 				exit_status = 1;
 				continue;
 			}
 			if (S_ISDIR(st.st_mode)) continue;
-			/* grow_entries() returning 0 leaves *arr sized for at
-			 * least nplain+1 entries -- same T** out-parameter gap
-			 * as read_directory()'s identical call, left open there. */
-			if (grow_entries(&plain, &nplain, &cap) < 0) { __util_diagf("ls: out of memory\n"); exit_status = 1; continue; }
+			grown = grow_entries(plain, nplain, &cap);
+			if (!grown) { __util_diagf("ls: out of memory\n"); exit_status = 1; continue; }
+			plain = grown;
 			plain[nplain].name = (char *)files[fi];
 			plain[nplain].st = st;
 			plain[nplain].stat_ok = 1;

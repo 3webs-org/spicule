@@ -206,6 +206,7 @@ static void wake_waiters(struct rwlock_data *data)
 		if (!best || waiter->owner->sched_priority > best->owner->sched_priority)
 			best = waiter;
 	}
+	if (!best) return;
 	data->writer = best->owner;
 	unlink_waiter(best);
 	__plat_semaphore_post(best->semaphore);

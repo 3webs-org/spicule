@@ -64,6 +64,7 @@
 #include <errno.h>
 #include <limits.h>
 #include "libc.h"
+#include "linux/dirfd.h"
 #include "plat_stat.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
@@ -104,6 +105,7 @@
 #define SYS_statfs    99
 #define SYS_fstatfs   100
 #define SYS_utimensat 320
+#define SYS_utimensat_time64 412
 #define SYS_umask     60
 #else
 #error "plat_stat.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
@@ -186,18 +188,6 @@ static int is_sys_error(long ret)
 static int unbox(__plat_handle_t h)
 {
 	return (int)((long)h - 1);
-}
-
-/* See src/fcntl/linux/plat_fcntl.c's own resolve_dirfd() -- identical
- * logic, duplicated per this tree's own-syscall-table-per-file
- * discipline. */
-static int resolve_dirfd(int dirfd)
-{
-	struct __fd *f;
-	if (dirfd == AT_FDCWD) return AT_FDCWD;
-	f = __fd_get(dirfd);
-	if (!f) return -1;
-	return unbox(f->h);
 }
 
 /* The kernel's fixed, architecture-independent struct statx (linux/
@@ -315,10 +305,10 @@ int __plat_chmod(__plat_handle_t h, mode_t mode)
  * with no translation. */
 int __plat_chmodat(int dirfd, const char *path, int flags, mode_t mode) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; flags and file mode have distinct roles
 {
-	int rd = resolve_dirfd(dirfd);
+	int rd = linux_dirfd(dirfd, path);
 	long ret;
 
-	if (rd == -1 && dirfd != AT_FDCWD) return -1; /* errno already set */
+	if (rd == -1) return -1; /* errno already set */
 
 	if (flags & AT_SYMLINK_NOFOLLOW) {
 		ret = raw_syscall(SYS_fchmodat2, (long)rd, (long)path,
@@ -355,10 +345,10 @@ void __plat_umask_apply(mode_t m)
  * itself (see this file's banner). */
 int __plat_mkdir(int dirfd, const char *path, mode_t mode)
 {
-	int rd = resolve_dirfd(dirfd);
+	int rd = linux_dirfd(dirfd, path);
 	long ret;
 
-	if (rd == -1 && dirfd != AT_FDCWD) return -1; /* errno already set */
+	if (rd == -1) return -1; /* errno already set */
 
 	ret = raw_syscall(SYS_mkdirat, (long)rd, (long)path, (long)(mode & 07777), 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
@@ -373,10 +363,10 @@ int __plat_mkdir(int dirfd, const char *path, mode_t mode)
  * so only S_IFIFO and the CAP_MKNOD-gated EPERM path are reachable. */
 int __plat_mknod(int dirfd, const char *path, mode_t mode, dev_t dev) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; mode and dev have distinct roles
 {
-	int rd = resolve_dirfd(dirfd);
+	int rd = linux_dirfd(dirfd, path);
 	long ret;
 
-	if (rd == -1 && dirfd != AT_FDCWD) return -1; /* errno already set */
+	if (rd == -1) return -1; /* errno already set */
 
 	ret = raw_syscall(SYS_mknodat, (long)rd, (long)path, (long)mode, (long)dev, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
@@ -399,7 +389,7 @@ static void statx_to_stat(const struct __lx_statx *stx, struct stat *st)
 	st->st_nlink = (nlink_t)stx->stx_nlink;
 	st->st_uid = (uid_t)stx->stx_uid;
 	st->st_gid = (gid_t)stx->stx_gid;
-	st->st_size = (off_t)stx->stx_size;
+	st->st_size = S_ISDIR(st->st_mode) ? 0 : (off_t)stx->stx_size;
 	st->st_blksize = (blksize_t)stx->stx_blksize;
 	st->st_blocks = (blkcnt_t)stx->stx_blocks;
 	st->st_atim.tv_sec = (time_t)stx->stx_atime.tv_sec;
@@ -440,11 +430,11 @@ int __plat_fstat(__plat_handle_t h, int type, struct stat *st)
  * real `rd` dirfd exactly like the raw syscall expects. */
 int __plat_fstatat(int dirfd, const char *path, int flags, struct stat *st)
 {
-	int rd = resolve_dirfd(dirfd);
+	int rd = linux_dirfd(dirfd, path);
 	struct __lx_statx stx;
 	long ret;
 
-	if (rd == -1 && dirfd != AT_FDCWD) return -1; /* errno already set */
+	if (rd == -1) return -1; /* errno already set */
 
 	memset(&stx, 0, sizeof stx);
 	ret = raw_syscall(SYS_statx, (long)rd, (long)path,
@@ -520,27 +510,56 @@ int __plat_statvfs_path(const char *path, struct statvfs *buf)
 	return 0;
 }
 
-int __plat_set_times(__plat_handle_t h, const struct timespec ts[2])
+static int set_times_linux(int fd, const char *path, int flags,
+                           const struct timespec ts[2])
 {
-	long ret = raw_syscall(SYS_utimensat, (long)unbox(h), 0L /* NULL path: see banner */,
-	                      (long)ts, 0L, 0L, 0L);
+	long ret;
+#ifdef __i386__
+	/* The time64 syscall expects two 64-bit fields per timestamp. */
+	struct { long long sec, nsec; } wide[2];
+	struct { long sec, nsec; } narrow[2];
+	if (ts) {
+		for (int i = 0; i < 2; i++) {
+			wide[i].sec = ts[i].tv_sec;
+			wide[i].nsec = ts[i].tv_nsec;
+		}
+	}
+	ret = raw_syscall(SYS_utimensat_time64, fd, (long)path,
+	                  ts ? (long)wide : 0L, flags, 0L, 0L);
+	if (ret == -ENOSYS) {
+		if (ts) {
+			for (int i = 0; i < 2; i++) {
+				long ns = ts[i].tv_nsec;
+				time_t sec = ns == UTIME_NOW || ns == UTIME_OMIT ? 0 : ts[i].tv_sec;
+				if (sec < LONG_MIN || sec > LONG_MAX) { errno = EOVERFLOW; return -1; }
+				narrow[i].sec = (long)sec;
+				narrow[i].nsec = ns;
+			}
+		}
+		ret = raw_syscall(SYS_utimensat, fd, (long)path,
+		                  ts ? (long)narrow : 0L, flags, 0L, 0L);
+	}
+#else
+	ret = raw_syscall(SYS_utimensat, fd, (long)path, (long)ts, flags, 0L, 0L);
+#endif
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
+}
+
+int __plat_set_times(__plat_handle_t h, const struct timespec ts[2])
+{
+	return set_times_linux(unbox(h), NULL, 0, ts);
 }
 
 /* `flags` (AT_SYMLINK_NOFOLLOW or 0) needs no translation -- same value
  * on both sides, as throughout this file. */
 int __plat_set_times_at(int dirfd, const char *path, int flags, const struct timespec ts[2])
 {
-	int rd = resolve_dirfd(dirfd);
-	long ret;
+	int rd = linux_dirfd(dirfd, path);
 
-	if (rd == -1 && dirfd != AT_FDCWD) return -1; /* errno already set */
+	if (rd == -1) return -1; /* errno already set */
 
-	ret = raw_syscall(SYS_utimensat, (long)rd, (long)path, (long)ts,
-	                  (long)(flags & AT_SYMLINK_NOFOLLOW), 0L, 0L);
-	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
-	return 0;
+	return set_times_linux(rd, path, flags & AT_SYMLINK_NOFOLLOW, ts);
 }
 
 // NOLINTEND(misc-include-cleaner)

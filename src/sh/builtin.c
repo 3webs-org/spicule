@@ -651,14 +651,15 @@ static int bi_umask(struct sh_builtin_ctx *ctx)
 	}
 
 	s = ctx->argv[argi];
-	bad = !*s || *s < '0' || *s > '7';
+	bad = !s || *s < '0' || *s > '7';
 	if (!bad) {
 		v = strtoul(s, &end, 8);
 		bad = *end != 0 || v > 07777;
 	}
 	if (bad) {
 		(void)fprintf(stderr,
-			"umask: %s: not an octal mode -- symbolic mode operands are not implemented\n", s);
+			"umask: %s: not an octal mode -- symbolic mode operands are not implemented\n",
+			s ? s : "");
 		ctx->status = 1;
 		return 0;
 	}

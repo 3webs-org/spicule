@@ -166,18 +166,22 @@ static int envblock_child(void)
 			return RC_ENV_MISMATCH;
 		}
 	}
-	/* An entry with no '=' cannot be part of a Windows environment
-	 * block, so it is dropped on the way in: it must name no variable,
-	 * and it must not be sitting in environ either. */
+	/* An entry with no '=' never names a variable. Windows block
+	 * encoding drops it, while the native exec vector preserves it. */
 	if (getenv(ENV_NOEQ_ENTRY)) {
 		printf("child: %s names a variable\n", ENV_NOEQ_ENTRY);
 		return RC_ENV_MISMATCH;
 	}
-	for (i = 0; environ[i]; i++)
-		if (!strcmp(environ[i], ENV_NOEQ_ENTRY)) {
-			printf("child: \"%s\" was passed through\n", ENV_NOEQ_ENTRY);
-			return RC_ENV_MISMATCH;
-		}
+	for (i = 0; environ[i] && strcmp(environ[i], ENV_NOEQ_ENTRY); i++) ;
+#if defined(__linux__) || defined(__APPLE__)
+	/* Native exec passes the environment vector through unchanged. */
+	if (!environ[i]) return RC_ENV_MISMATCH;
+#else
+	if (environ[i]) {
+		printf("child: \"%s\" was passed through\n", ENV_NOEQ_ENTRY);
+		return RC_ENV_MISMATCH;
+	}
+#endif
 	/* An entry whose name is empty by a naive reading, because it starts
 	 * with '=', is a real Windows entry and must not have been mistaken
 	 * for either of the malformed shapes. */
@@ -380,6 +384,29 @@ static int spawn_status(const char *self, char *const av[], char *const ev[])
 
 /* A command line longer than a UNICODE_STRING can describe must be
  * refused, not silently cut down to whatever its length wrapped to. */
+static int reject_oversized_exec(const char *self)
+{
+#if defined(__linux__) || defined(__APPLE__)
+	const size_t length = 2 * 1024 * 1024;
+#else
+	const size_t length = 40000;
+#endif
+	char *big = malloc(length + 1);
+	char *av[] = { (char *)self, (char *)"--exit", (char *)"73", big, NULL };
+	int status, pid, error;
+	if (!big) return 1;
+	memset(big, 'x', length);
+	big[length] = 0;
+	pid = __spawn(self, av, environ);
+	error = errno;
+	if (pid > 0) waitpid(pid, &status, 0);
+	if (pid != -1 || error != E2BIG) { free(big); return 1; }
+	execv(self, av);
+	error = errno;
+	free(big);
+	return error == E2BIG ? 0 : 1;
+}
+
 static void test_cmdline_limit(const char *self)
 {
 	static const size_t sizes[] = { 1000, 16000, 32000 };
@@ -401,22 +428,9 @@ static void test_cmdline_limit(const char *self)
 		free(big);
 	}
 
-	/* Past the limit: a clean E2BIG, and no process started. */
-	big = malloc(40001);
-	CHECK(big != 0);
-	if (!big) return;
-	memset(big, 'x', 40000);
-	big[40000] = 0;
-	snprintf(lenbuf, sizeof lenbuf, "40000");
-	av[0] = (char *)self; av[1] = (char *)"--arglen";
-	av[2] = lenbuf; av[3] = big; av[4] = 0;
-	errno = 0;
-	CHECK(__spawn(self, av, environ) == -1);
-	CHECK(errno == E2BIG);
-	errno = 0;
-	CHECK(execv(self, av) == -1);
-	CHECK(errno == E2BIG);
-	free(big);
+	/* Run the rejection probe in a child so an unexpected successful
+	 * exec cannot replace the test runner. */
+	CHECK(run_role(self, "--reject-oversized-exec") == 0);
 }
 
 /* Spawn self in the --envblock role with the given environment and
@@ -568,11 +582,16 @@ static void test_argv0_roundtrip(const char *self)
 		}
 	}
 
-	/* A quote in the program name has no encoding: fail, do not mangle. */
+	/* Native argv can carry a quote in argv[0]. The Windows command
+	 * line has no encoding for it in the program-name field. */
 	av[0] = (char *)"a\"b"; av[1] = (char *)"--argv0"; av[2] = av[0]; av[3] = 0;
+#if defined(__linux__) || defined(__APPLE__)
+	CHECK(spawn_status(self, av, environ) == RC_OK);
+#else
 	errno = 0;
 	CHECK(__spawn(self, av, environ) == -1);
 	CHECK(errno == EINVAL);
+#endif
 }
 
 /* wait3()/wait4(): same reaping as waitpid(), but with a struct rusage
@@ -976,6 +995,7 @@ int main(int argc, char **argv)
 	if (argc > 1 && !strcmp(argv[1], "--burn-cpu")) return burn_child_cpu() == 0 ? 0 : 3;
 	if (argc > 1 && !strcmp(argv[1], "--argv0")) return argv0_child(argc, argv);
 	if (argc > 1 && !strcmp(argv[1], "--envblock")) return envblock_child();
+	if (argc > 1 && !strcmp(argv[1], "--reject-oversized-exec")) return reject_oversized_exec(argv[0]);
 	if (argc > 1 && !strcmp(argv[1], "--arglen"))
 		return argc == 4 && strlen(argv[3]) == (size_t)atol(argv[2]) ? RC_OK : RC_ARGV_MISMATCH;
 	if (argc > 1 && (!strcmp(argv[1], "--argv") || !strcmp(argv[1], "--argv-env")))
@@ -1046,9 +1066,6 @@ int main(int argc, char **argv)
 	test_failed_exec_keeps_cloexec(argv[0]);
 	test_argv0_roundtrip(argv[0]);
 	test_wait_rusage(argv[0]);
-	/* Last: an execv() that is *meant* to fail with E2BIG will, if the
-	 * length check is ever lost, succeed instead -- and a successful
-	 * execv never comes back, so anything after it would not run. */
 	test_cmdline_limit(argv[0]);
 
 	if (fails) { printf("exec: failures: %d\n", fails); return 1; }

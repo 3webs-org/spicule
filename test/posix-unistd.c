@@ -689,51 +689,25 @@ static void test_chmod_cannot_clear_read_bits(void)
 }
 #endif
 
-/* sys_stat.h.html: S_IWGRP (020) and S_IWOTH (002) are documented as
- * independent bits from S_IWUSR (0200).  Verified live (not from
- * memory): starting from a read-only file, fchmod(fd, 0020) -- group
- * write ONLY, no owner/other write bit -- clears FILE_ATTRIBUTE_READONLY
- * exactly as fchmod(fd, 0222) would, and the file comes back as mode
- * 0644 (owner-write shape), never 0640.  (fchmod on an already-open
- * O_RDONLY fd, not chmod-by-path, sidesteps the separate Wine quirk
- * documented in test_open_umask_bug where the server's
- * FileWriteAttributes-as-Unix-O_WRONLY mapping refuses a chmod back
- * from read-only by path -- see that comment for the citation.) */
-#if SPICULE_TEST(BUG, posix_unistd_chmod_group_other_write_aliases_owner) /* BUG (compiles and links; formerly UNIMPL):: chmod.html says the individual mode bits requested
-       * become the new mode; here S_IWGRP/S_IWOTH alone have the
-       * identical, all-or-nothing effect as S_IWUSR|S_IWGRP|S_IWOTH
-       * together.  The proximate mechanism is right -- chmod_handle()
-       * in src/stat/chmod.c tests "mode & 0222" as one aggregate
-       * boolean against a single FILE_ATTRIBUTE_READONLY bit -- but the
-       * conclusion drawn from it was not: "there is no NTFS concept of
-       * group- or other-write distinct from owner-write to store the
-       * difference in" is false.  A DACL holds one ACE per SID, which
-       * is per-identity granularity POSIX's three classes do not even
-       * need all of.  The aggregate is a property of the mapping spicule
-       * chose, not of NTFS.  See the banner above this group.
-       *
-       * This is the case that proves $LXMOD alone (src/stat/lxmod.c)
-       * cannot close this group: fchmod(fd, 0020) persists lxmod=0020
-       * exactly, so stat() would report 0020, not the 0640 this test
-       * requires. 0640 (owner rw, group r-only, other none) is not a
-       * literal bit round-trip of anything requested here; it is what a
-       * real DACL mapping would produce under a "write implies read,
-       * owner always keeps rw" rule this tree has never implemented.
-       * See test_chmod_cannot_clear_read_bits just above for why that
-       * ACL work is not done here. */
+/* Group and other write permission are independent mode bits. Wine
+ * cannot persist the full mode through $LXMOD and its fallback uses
+ * a single read-only attribute for all three write bits. */
+#if SPICULE_TEST(BUG, posix_unistd_chmod_group_other_write_aliases_owner)
 static void test_chmod_group_other_write_aliases_owner(void)
 {
 	struct stat st;
-	int fd = open("t-gow.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644);
-	CHECK(fd >= 0 && close(fd) == 0);
-	CHECK(chmod("t-gow.txt", 0000) == 0);
-	fd = open("t-gow.txt", O_RDONLY);
+	int fd = open("t-gow.txt", O_CREAT | O_RDWR | O_TRUNC, 0644);
 	CHECK(fd >= 0);
-	CHECK(fchmod(fd, 0020) == 0);		/* group-write only */
+	if (fd < 0) return;
+	CHECK(fchmod(fd, 0000) == 0);
+	CHECK(fchmod(fd, S_IWGRP) == 0);
+	CHECK(fstat(fd, &st) == 0);
+	CHECK((st.st_mode & 0777) == S_IWGRP);
+	CHECK(fchmod(fd, S_IWOTH) == 0);
+	CHECK(fstat(fd, &st) == 0);
+	CHECK((st.st_mode & 0777) == S_IWOTH);
 	CHECK(close(fd) == 0);
-	CHECK(stat("t-gow.txt", &st) == 0);
-	CHECK((st.st_mode & 0777) == 0640);	/* would fail: NTFS gives 0644, not 0640 */
-	unlink("t-gow.txt");
+	CHECK(unlink("t-gow.txt") == 0);
 }
 #endif
 
@@ -1934,15 +1908,14 @@ static void test_id_session_stubs(void)
 	int fd = open("idst.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644);
 	CHECK(fd >= 0);
 	if (fd < 0) return;
-	CHECK(stat("idst.txt", &before) == 0);
-
 	/* chown.html: 0 on success, for every spelling. */
 	CHECK(fchown(fd, getuid(), getgid()) == 0);
 	CHECK(lchown("idst.txt", getuid(), getgid()) == 0);
 	CHECK(fchownat(AT_FDCWD, "idst.txt", getuid(), getgid(), 0) == 0);
 	CHECK(fchownat(AT_FDCWD, "idst.txt", getuid(), getgid(), AT_SYMLINK_NOFOLLOW) == 0);
-	/* -1 for either id means "do not change it", and here nothing
-	 * changes for any value: the ids reported must be unmoved. */
+	/* A fresh file can inherit its parent directory's group. Take the
+	 * baseline after setting both IDs, then check that -1 preserves them. */
+	CHECK(stat("idst.txt", &before) == 0);
 	CHECK(fchown(fd, (uid_t)-1, (gid_t)-1) == 0);
 	CHECK(stat("idst.txt", &after) == 0);
 	CHECK(after.st_uid == before.st_uid && after.st_gid == before.st_gid);

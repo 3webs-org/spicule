@@ -8,8 +8,8 @@
  * (<sys/fcntl.h>, <sys/mman.h>, <sys/signal.h>, <sys/stat.h>, ...),
  * which are the same for arm64 and x86_64 unless noted.
  */
-#ifndef _SPICULE_DARWIN_ABI_H
-#define _SPICULE_DARWIN_ABI_H
+#ifndef SPICULE_DARWIN_ABI_H
+#define SPICULE_DARWIN_ABI_H
 
 #include <stdint.h>
 

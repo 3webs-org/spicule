@@ -104,6 +104,8 @@ static void line_array_free(struct line_array *a)
 /* Reads every line of `f` into `out` (freshly malloc'd copies, no
  * trailing '\n'). A final line with no trailing newline is still kept
  * -- getline() itself returns it, newline or not. */
+/* 0, or the error number: EOVERFLOW, ENOMEM, or the read error that
+ * stopped getline(). */
 static int read_lines(FILE *f, struct line_array *out)
     __attribute__((nonnull(1, 2)));
 static int read_lines(FILE *f, struct line_array *out)
@@ -117,15 +119,21 @@ static int read_lines(FILE *f, struct line_array *out)
 		size_t len = (size_t)got, bytes;
 		char *copy;
 		if (buf[len - 1] == '\n') len--;
-		if (!__util_size_add(len, 1, &bytes)) { free(buf); line_array_free(out); return 0; }
+		if (!__util_size_add(len, 1, &bytes)) { free(buf); line_array_free(out); return EOVERFLOW; }
 		copy = malloc(bytes);
-		if (!copy) { free(buf); line_array_free(out); return 0; }
+		if (!copy) { free(buf); line_array_free(out); return ENOMEM; }
 		for (size_t i = 0; i < len; i++) copy[i] = buf[i];
 		copy[len] = 0;
-		if (!line_array_push(out, copy)) { free(copy); free(buf); line_array_free(out); return 0; }
+		if (!line_array_push(out, copy)) { free(copy); free(buf); line_array_free(out); return ENOMEM; }
+	}
+	if (got < 0 && ferror(f)) {
+		int err = errno;
+		free(buf);
+		line_array_free(out);
+		return err ? err : EIO;
 	}
 	free(buf);
-	return 1;
+	return 0;
 }
 
 /* newfile's own naming rule, quoted in this file's own header comment
@@ -273,8 +281,9 @@ int __util_admin_main(
 		int use_stdin = !*iname;
 		FILE *f = use_stdin ? stdin : fopen(iname, "r");
 		if (!f) { __util_diagf("admin: %s: %s\n", iname, strerror(errno)); return 1; }
-		if (!read_lines(f, &body)) {
-			__util_diagf("admin: %s: %s\n", *iname ? iname : "(standard input)", strerror(errno));
+		int err = read_lines(f, &body);
+		if (err) {
+			__util_diagf("admin: %s: %s\n", *iname ? iname : "(standard input)", strerror(err));
 			if (!use_stdin) (void)fclose(f);
 			return 1;
 		}
@@ -296,8 +305,9 @@ int __util_admin_main(
 			line_array_free(&body);
 			return 1;
 		}
-		if (!read_lines(f, &text)) {
-			__util_diagf("admin: %s: %s\n", tname, strerror(errno));
+		int err = read_lines(f, &text);
+		if (err) {
+			__util_diagf("admin: %s: %s\n", tname, strerror(err));
 			(void)fclose(f); line_array_free(&body);
 			return 1;
 		}

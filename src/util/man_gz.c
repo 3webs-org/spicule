@@ -343,7 +343,7 @@ static int inflate_decode_block(
 			if (dsym > 29) { br->errmsg = "invalid distance code in DEFLATE stream"; return 0; }
 			distance = DIST_BASE[dsym] + bit_getn(br, DIST_EXTRA[dsym]);
 			if (br->errmsg) return 0;
-			if (distance > out->len) {
+			if (!out->data || distance > out->len) {
 				br->errmsg = "back-reference distance points before start of output";
 				return 0;
 			}
@@ -597,7 +597,7 @@ int man_gunzip(const char *in_, size_t inlen, char **out withtok(heap_allocated)
 	stored_crc = read_u32le(in + br.pos);
 	stored_isize = read_u32le(in + br.pos + 4);
 
-	real_crc = man_gz_crc32(ob.data, ob.len);
+	real_crc = ob.data ? man_gz_crc32(ob.data, ob.len) : 0; /* CRC32 of empty output */
 	if (real_crc != stored_crc) {
 		*errmsg = "gzip CRC32 mismatch (corrupt data)";
 		free(ob.data);

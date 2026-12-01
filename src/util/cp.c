@@ -218,10 +218,12 @@ static int cpt_cb(const char *path, const struct stat *st, int type, struct FTW 
 	switch (type) {
 	case FTW_D: {
 		struct stat existing;
-		if (mkdir(dstpath, 0777) < 0 &&
-		    !(errno == EEXIST && stat(dstpath, &existing) == 0 && S_ISDIR(existing.st_mode))) {
-			__util_diagf("cp: cannot create directory '%s': %s\n", dstpath, strerror(errno));
-			cpt_tree_failed = 1;
+		if (mkdir(dstpath, 0777) < 0) {
+			int err = errno;
+			if (!(err == EEXIST && stat(dstpath, &existing) == 0 && S_ISDIR(existing.st_mode))) {
+				__util_diagf("cp: cannot create directory '%s': %s\n", dstpath, strerror(err));
+				cpt_tree_failed = 1;
+			}
 		}
 		break;
 	}

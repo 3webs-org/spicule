@@ -401,9 +401,12 @@ static char macho_section_letter(const struct macho_section_64 *sec)
     __attribute__((nonnull(1)));
 static char macho_section_letter(const struct macho_section_64 *sec)
 {
-	if (!strncmp(sec->segname, "__TEXT", 16) && !strncmp(sec->sectname, "__text", 16)) return 'T';
-	if (!strncmp(sec->sectname, "__bss", 16) || !strncmp(sec->sectname, "__common", 16)) return 'B';
-	if (!strncmp(sec->segname, "__DATA", 16) && !strncmp(sec->sectname, "__data", 16)) return 'D';
+	if (!memcmp(sec->segname, "__TEXT", sizeof "__TEXT") &&
+	    !memcmp(sec->sectname, "__text", sizeof "__text")) return 'T';
+	if (!memcmp(sec->sectname, "__bss", sizeof "__bss") ||
+	    !memcmp(sec->sectname, "__common", sizeof "__common")) return 'B';
+	if (!memcmp(sec->segname, "__DATA", sizeof "__DATA") &&
+	    !memcmp(sec->sectname, "__data", sizeof "__data")) return 'D';
 	return 'S';
 }
 

@@ -540,10 +540,7 @@ struct ofile {
 	ULONG event_type;            /* OF_EVENT */
 	int event_state;             /* OF_EVENT */
 	LONG mutant_state;           /* OF_MUTANT: NT count, 1 when unowned */
-	/* OF_SOCKET: `fd` above is the real host AF_INET/SOCK_STREAM socket
-	 * -- src/socket/socket.c validates the family/type/protocol before
-	 * __afd_open() is ever reached, so every \Device\Afd\Endpoint open
-	 * this file sees is for exactly that pair.  A LISTENING endpoint's
+	/* OF_SOCKET: `fd` above is a real host IPv4 socket. A listening endpoint's
 	 * pending-accept queue is the only extra state the driver side
 	 * needs: IOCTL_AFD_WAIT_FOR_LISTEN does a real accept(2) and parks
 	 * the result here under an incrementing sequence number;
@@ -1682,7 +1679,8 @@ static ACCESS_MASK map_generic(ACCESS_MASK a)
 }
 
 static NTSTATUS do_create(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES oa,
-                          PIO_STATUS_BLOCK io, ULONG attrs, ULONG disposition, ULONG options)
+                          PIO_STATUS_BLOCK io, ULONG attrs, ULONG disposition,
+                          ULONG options, const void *ea, ULONG ealen)
 {
 	struct vpath vp;
 	struct vnode *node;
@@ -1736,14 +1734,18 @@ static NTSTATUS do_create(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES oa
 	}
 
 	if (vp.afddev) {
-		/* A fresh AF_INET/SOCK_STREAM endpoint -- see the ofile
-		 * comment for why nothing from the EA buffer (whichever of
-		 * the two AFD_OPEN_PACKET/AFD_CREATE_PACKET shapes it is)
-		 * needs reading: src/socket/socket.c has already rejected
-		 * every other domain/type/protocol before __afd_open() is
-		 * ever called, so the pair is fixed by construction. */
+		/* Both AFD packet formats begin with the endpoint flags. */
 		#define SYS_socket 41
-		int hostfd = (int)syscall(SYS_socket, AF_INET, SOCK_STREAM, 0);
+		const size_t packet_offset = AFD_EA_HEADER_SIZE + AFD_EA_NAME_LEN + 1;
+		const unsigned char *bytes = ea;
+		uint32_t endpoint_flags;
+		int hostfd, type;
+		if (!bytes || ealen < packet_offset + sizeof endpoint_flags ||
+		    memcmp(bytes + AFD_EA_HEADER_SIZE, AFD_EA_NAME, AFD_EA_NAME_LEN + 1))
+			return STATUS_INVALID_PARAMETER;
+		memcpy(&endpoint_flags, bytes + packet_offset, sizeof endpoint_flags);
+		type = endpoint_flags & AFD_ENDPOINT_CONNECTIONLESS ? SOCK_DGRAM : SOCK_STREAM;
+		hostfd = (int)syscall(SYS_socket, AF_INET, type, 0);
 		if (hostfd < 0) return STATUS_INSUFFICIENT_RESOURCES;
 		f = vmalloc(sizeof *f);
 		if (!f) { syscall(SYS_close, hostfd); return STATUS_NO_MEMORY; }
@@ -1861,7 +1863,7 @@ NTSTATUS NTAPI NtCreateFile(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES 
 {
 	NTSTATUS st;
 	(void)alloc; (void)share;
-	st = do_create(out, access, oa, io, attrs, disposition, options);
+	st = do_create(out, access, oa, io, attrs, disposition, options, ea, ealen);
 	if (NT_SUCCESS(st) && io && io->Information == FILE_CREATED && ea && ealen >= 19) {
 		__NT_FILE_FULL_EA_INFORMATION *x = ea;
 		if (x->EaNameLength == 6 && x->EaValueLength == 4 &&
@@ -1882,7 +1884,7 @@ NTSTATUS NTAPI NtOpenFile(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES oa
                           PIO_STATUS_BLOCK io, ULONG share, ULONG options)
 {
 	(void)share;
-	return do_create(out, access, oa, io, 0, FILE_OPEN, options);
+	return do_create(out, access, oa, io, 0, FILE_OPEN, options, NULL, 0);
 }
 
 NTSTATUS NTAPI NtQueryEaFile(HANDLE h, PIO_STATUS_BLOCK io, PVOID buf,
@@ -4242,7 +4244,7 @@ NTSTATUS NTAPI NtFsControlFile(HANDLE h, HANDLE ev, PIO_APC_ROUTINE apc, PVOID a
  * src/socket/afdsupport.c's __afd_ioctl(): every AFD request (bind,
  * listen, connect, accept, send, recv, select/poll, disconnect,
  * getsockname) goes through NtDeviceIoControlFile below, against the real
- * host AF_INET/SOCK_STREAM socket __afd_open() already created. Requests
+ * host IPv4 socket __afd_open() already created. Requests
  * and replies are read/written through afd.h's own AFD_*_OFF_* byte
  * offsets, the same ones src/socket/'s request builders use, so this
  * parses exactly what the library sends rather than a second guessed

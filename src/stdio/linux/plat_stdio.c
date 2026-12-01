@@ -38,6 +38,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include "libc.h"
+#include "linux/dirfd.h"
 #include "plat_stdio.h"
 
 /* Linux syscall number (aarch64 confirmed against this host's own
@@ -130,36 +131,15 @@ static int is_sys_error(long ret)
 	return (unsigned long)ret >= (unsigned long)-4095L;
 }
 
-static int unbox(__plat_handle_t h)
-{
-	return (int)((long)h - 1);
-}
-
-/* Matches src/unistd/linux/plat_unistd.c's/src/fcntl/linux/
- * plat_fcntl.c's own resolve_dirfd() exactly, duplicated here per this
- * tree's own-syscall-table-per-file discipline: turns spicule's own
- * AT_FDCWD sentinel or fd-table index into what the raw *at() syscalls
- * need. Returns -1 with errno already set (by __fd_get()) only on a
- * bad table index -- never a legitimate result otherwise, since
- * AT_FDCWD is -100 and every unboxed real fd is >= 0. */
-static int resolve_dirfd(int dirfd)
-{
-	struct __fd *f;
-	if (dirfd == AT_FDCWD) return AT_FDCWD;
-	f = __fd_get(dirfd);
-	if (!f) return -1;
-	return unbox(f->h);
-}
-
 int __plat_rename(int olddirfd, const char *old, int newdirfd, const char *new)
 {
 	int rold, rnew;
 	long ret;
 
-	rold = resolve_dirfd(olddirfd);
-	if (rold == -1 && olddirfd != AT_FDCWD) return -1; /* errno already set */
-	rnew = resolve_dirfd(newdirfd);
-	if (rnew == -1 && newdirfd != AT_FDCWD) return -1;
+	rold = linux_dirfd(olddirfd, old);
+	if (rold == -1) return -1; /* errno already set */
+	rnew = linux_dirfd(newdirfd, new);
+	if (rnew == -1) return -1;
 
 	ret = raw_syscall(SYS_renameat, (long)rold, (long)old, (long)rnew, (long)new, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }

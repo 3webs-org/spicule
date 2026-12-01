@@ -57,12 +57,9 @@
 #include "plat_process.h"
 
 /* posix_spawn()'s POSIX_SPAWN_SETSCHEDPARAM/POSIX_SPAWN_SETSCHEDULER
- * (full story in libc.h). Lives here, portable, since its one consumer
- * (NT's __plat_process_spawn()) and one producer (posix_spawn.c's
- * spawn_common()) both already reach this file's __spawn() for
- * everything else a spawn needs. */
-static int pending_priority;
-static int pending_priority_set;
+ * (full story in libc.h). The request belongs to the spawning thread. */
+static __thread int pending_priority;
+static __thread int pending_priority_set;
 
 void __spawn_set_pending_priority(int nice_value)
 {

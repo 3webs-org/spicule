@@ -876,6 +876,10 @@ while IFS="$(printf '\t')" read -r idx n t; do
 		aopts=detect_leaks=$LEAKS
 		case $n in
 		malloc|posix-alloc) aopts=$aopts,allocator_may_return_null=1 ;;
+		# This test deliberately triggers a hardware SIGSEGV in a child
+		# and checks the signal in its wait status. Let the kernel deliver
+		# it without ASan replacing the child's signal death with exit(1).
+		posix-signal-fault-linux) aopts=$aopts,handle_segv=0 ;;
 		esac
 		if ASAN_OPTIONS=$aopts UBSAN_OPTIONS=print_stacktrace=1 \
 		   timeout 120 "$exe" > "$exe.out" 2>&1 < /dev/null; then

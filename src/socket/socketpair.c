@@ -55,11 +55,9 @@ static int install_pair_handle(__plat_handle_t h, int dgram, int cloexec, int no
 	return fd;
 }
 
-/* pair[0] gets SOCK_CLOEXEC/SOCK_NONBLOCK from socket() directly.
- * pair[1] comes from accept() (no accept4() here), so both are applied
- * via separate fcntl() calls after the fd exists -- leaving the same
- * exec()/blocking-I/O race window accept4() exists to close, with no
- * narrower fix available without it. */
+/* Keep the private handshake blocking until both endpoints exist.
+ * The client can be created close-on-exec, but the accepted endpoint
+ * needs a separate fcntl() because there is no accept4() here. */
 static int socketpair_stream(int cloexec, int nonblock, int pair[2])
     __attribute__((nonnull(3)));
 static int socketpair_stream(int cloexec, int nonblock, int pair[2])
@@ -79,14 +77,15 @@ static int socketpair_stream(int cloexec, int nonblock, int pair[2])
 	length = sizeof address;
 	if (getsockname(listener, (struct sockaddr *)&address, &length) < 0) goto fail;
 
-	client = socket(AF_INET, SOCK_STREAM | cloexec | nonblock, 0);
+	client = socket(AF_INET, SOCK_STREAM | cloexec, 0);
 	if (client < 0 ||
 	    connect(client, (struct sockaddr *)&address, sizeof address) < 0)
 		goto fail;
 	server = accept(listener, 0, 0);
 	if (server < 0) goto fail;
 	if (cloexec && fcntl(server, F_SETFD, FD_CLOEXEC) < 0) goto fail;
-	if (nonblock && fcntl(server, F_SETFL, O_NONBLOCK) < 0) goto fail;
+	if (nonblock && (fcntl(client, F_SETFL, O_NONBLOCK) < 0 ||
+	                 fcntl(server, F_SETFL, O_NONBLOCK) < 0)) goto fail;
 	(void)close(listener);
 	pair[0] = client;
 	pair[1] = server;
@@ -120,8 +119,9 @@ static int socketpair_dgram(int cloexec, int nonblock, int pair[2])
 	int saved;
 
 	a = socket(AF_INET, SOCK_DGRAM | cloexec | nonblock, 0);
+	if (a < 0) return -1;
 	b = socket(AF_INET, SOCK_DGRAM | cloexec | nonblock, 0);
-	if (a < 0 || b < 0) goto fail;
+	if (b < 0) goto fail;
 
 	memset(&addr_a, 0, sizeof addr_a);
 	addr_a.sin_family = AF_INET;

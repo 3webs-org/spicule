@@ -69,11 +69,14 @@ static int emit_token(struct tok **arrp, size_t *np, size_t *capp, struct buf *c
 {
 	size_t ncap;
 	char *restrict text;
+	struct tok *arr = *arrp;
 	if (!__util_array_capacity(*capp, *np, 1, 16, sizeof(struct tok), &ncap)) return -1;
-	if (ncap != *capp) {
-		struct tok *grown = __util_reallocarray(*arrp, ncap, sizeof(struct tok));
+	if (ncap <= *np) { errno = ENOMEM; return -1; }
+	if (ncap != *capp || !arr) {
+		struct tok *grown = __util_reallocarray(arr, ncap, sizeof *arr);
 		if (!grown) return -1;
-		*arrp = grown;
+		arr = grown;
+		*arrp = arr;
 		*capp = ncap;
 	}
 	{
@@ -84,8 +87,8 @@ static int emit_token(struct tok **arrp, size_t *np, size_t *capp, struct buf *c
 	if (!text) return -1;
 	for (size_t i = 0; i < cur->len; i++) text[i] = cur->p[i];
 	text[cur->len] = 0;
-	(*arrp)[*np].text = text;
-	(*arrp)[*np].line = tokline;
+	arr[*np].text = text;
+	arr[*np].line = tokline;
 	(*np)++;
 	cur->len = 0;
 	return 0;

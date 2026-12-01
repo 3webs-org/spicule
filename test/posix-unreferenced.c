@@ -1131,12 +1131,16 @@ static void test_renameat_einval(void)
        * against real NT behaviour. */
 static void test_renameat_eacces(void)
 {
-	CHECK(mkdir("ren.d/ro", 0755) == 0);
-	CHECK(write_file("ren.d/ro/f", "f") == 0);
-	CHECK(chmod("ren.d/ro", 0500) == 0);
+	CHECK(mkdir("ren-no-write.d", 0755) == 0);
+	CHECK(write_file("ren-no-write.d/f", "f") == 0);
+	CHECK(chmod("ren-no-write.d", 0500) == 0);
 	errno = 0;
-	CHECK(renameat(AT_FDCWD, "ren.d/ro/f", AT_FDCWD, "ren.d/ro/g") == -1);
+	CHECK(renameat(AT_FDCWD, "ren-no-write.d/f", AT_FDCWD, "ren-no-write.d/g") == -1);
 	CHECK(errno == EACCES || errno == EPERM || errno == EROFS);
+	CHECK(chmod("ren-no-write.d", 0755) == 0);
+	unlink("ren-no-write.d/f");
+	unlink("ren-no-write.d/g");
+	CHECK(rmdir("ren-no-write.d") == 0);
 }
 #endif
 
@@ -1595,12 +1599,15 @@ static void test_fchmodat_dot_component(void)
        * denial applied and it did not". */
 static void test_fchmodat_eperm(void)
 {
-	CHECK(mkdir("chm.d/noexec", 0755) == 0);
-	CHECK(write_file("chm.d/noexec/g", "g") == 0);
-	CHECK(chmod("chm.d/noexec", 0000) == 0);
+	CHECK(mkdir("chm-no-search.d", 0755) == 0);
+	CHECK(write_file("chm-no-search.d/g", "g") == 0);
+	CHECK(chmod("chm-no-search.d", 0000) == 0);
 	errno = 0;
-	CHECK(fchmodat(AT_FDCWD, "chm.d/noexec/g", 0444, 0) == -1);
+	CHECK(fchmodat(AT_FDCWD, "chm-no-search.d/g", 0444, 0) == -1);
 	CHECK(errno == EACCES || errno == EPERM || errno == EROFS);
+	CHECK(chmod("chm-no-search.d", 0755) == 0);
+	CHECK(unlink("chm-no-search.d/g") == 0);
+	CHECK(rmdir("chm-no-search.d") == 0);
 }
 #endif
 

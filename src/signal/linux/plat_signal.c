@@ -54,6 +54,7 @@
  * offset. */
 #if defined(__aarch64__)
 #define SYS_eventfd2          19
+#define SYS_fcntl             25
 #define SYS_ppoll             73
 #define SYS_read              63
 #define SYS_write             64
@@ -69,6 +70,7 @@
 #define SYS_mmap_ps           222
 #elif defined(__x86_64__)
 #define SYS_eventfd2          290
+#define SYS_fcntl             72
 #define SYS_ppoll             271
 #define SYS_read              0
 #define SYS_write             1
@@ -86,6 +88,7 @@
 #define SYS_mmap_ps           9
 #elif defined(__i386__)
 #define SYS_eventfd2          328
+#define SYS_fcntl               55
 #define SYS_ppoll             309
 #define SYS_read                3
 #define SYS_write               4
@@ -210,6 +213,7 @@ static int is_sys_error(long ret)
  */
 #define EFD_SEMAPHORE_LX 1
 #define EFD_CLOEXEC_LX   02000000
+#define F_DUPFD_CLOEXEC_LX 1030
 
 static int unbox(__plat_handle_t h) { return (int)((long)h - 1); }
 /* __plat_handle_t is an opaque one-word carrier shared with the NT
@@ -225,24 +229,26 @@ static __plat_handle_t box(int fd) { return unsafe_assume_valid_pointer((__plat_
  * kernel gave this eventfd, and the next open()/dup() landing there closes
  * the real fd out from under wake_event without this library knowing.
  * Confirmed as a real bug via strace: a later dup3() silently clobbering
- * this eventfd's fd. __fd_install() below closes that gap. */
+ * this eventfd's fd. Register it at the descriptor the kernel assigned,
+ * and leave any closed standard descriptor available to the application. */
 __plat_handle_t __plat_sigevent_create(int initially_signalled)
 {
 	long ret = syscall(SYS_eventfd2, (long)(initially_signalled ? 1 : 0),
 	                   (long)(EFD_SEMAPHORE_LX | EFD_CLOEXEC_LX));
-	int fd;
 	if (is_sys_error(ret)) return __PLAT_HANDLE_NULL;
-	/* ret is the eventfd2(2) syscall's own return-register value, just
-	 * proven a real success (not an encoded -errno) by is_sys_error()
-	 * immediately above; a successful eventfd2(2) returns a small
-	 * nonnegative file descriptor number by the Linux syscall ABI's own
-	 * contract. HANDLE is void* only because this internal
-	 * __fd_install() signature is still NT-shaped (this file's own
-	 * banner above); on this backend it carries the plain descriptor
-	 * number, never dereferenced. */
-	fd = __fd_install(unsafe_assume_valid_pointer((HANDLE)(long)ret), O_CLOEXEC, 0);
-	if (fd < 0) { syscall(SYS_close, ret, 0L, 0L, 0L, 0L, 0L); return __PLAT_HANDLE_NULL; }
-	return box(fd);
+	if (ret < 3) {
+		long moved = syscall(SYS_fcntl, ret, (long)F_DUPFD_CLOEXEC_LX, 3L, 0L, 0L, 0L);
+		syscall(SYS_close, ret, 0L, 0L, 0L, 0L, 0L);
+		if (is_sys_error(moved)) return __PLAT_HANDLE_NULL;
+		ret = moved;
+	}
+	if (ret >= FD_MAX) {
+		syscall(SYS_close, ret, 0L, 0L, 0L, 0L, 0L);
+		return __PLAT_HANDLE_NULL;
+	}
+	__plat_handle_t h = box((int)ret);
+	__fd_install_at((int)ret, h, O_CLOEXEC, 0);
+	return h;
 }
 
 /* wake_event's "post" operation -- __plat_event_set() (a different
@@ -593,7 +599,7 @@ static void real_dispatch(int sig, siginfo_t *info, void *ucontext)
 {
 	(void)ucontext;
 	__sig_lock();
-	__raise_internal_info(sig, info);
+	__sig_dispatch_kernel(sig, info);
 	__sig_unlock();
 }
 

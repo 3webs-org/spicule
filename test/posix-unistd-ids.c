@@ -109,6 +109,7 @@ static void test_getid_always_successful(void)
 	CHECK(eu != (uid_t)-1);
 	CHECK(g != (gid_t)-1);
 	CHECK(eg != (gid_t)-1);
+#if (!defined(__linux__) && !defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 	/* 1000 is detect_uid()'s no-error fallback.  Every real NT token
 	 * user SID maps elsewhere, so observing it means token detection did
 	 * not run successfully and would leave the old bug indistinguishable. */
@@ -124,8 +125,9 @@ static void test_getid_always_successful(void)
 	 * that they *can* differ is unconstructible, not unimplemented. */
 	CHECK(u == eu);
 	CHECK(g == eg);
+#endif
 
-#ifdef __linux__
+#ifdef _SPICULE_NATIVE_BUILD
 	/* fuzz/ntstubs.c supplies a local SAM SID ending in RID 4242.  This
 	 * independent fixture distinguishes the token/RID mapping from the
 	 * old hardcoded 1000 while exercising Cygwin's local 0x30000 range. */
@@ -622,19 +624,16 @@ static void test_chown_family(void)
 	fd = open("chf.txt", O_CREAT | O_RDWR | O_TRUNC, 0644);
 	CHECK(fd >= 0);
 	if (fd < 0) return;
-	CHECK(stat("chf.txt", &before) == 0);
-
 	/* chown.html RETURN VALUE: "Upon successful completion, these
 	 * functions shall return 0."  DESCRIPTION: "If owner or group is
 	 * specified as (uid_t)-1 or (gid_t)-1, respectively, the
 	 * corresponding ID of the file shall not be changed."
 	 *
-	 * The success path is already asserted by test/posix-unistd.c's
-	 * test_id_session_stubs(); what is added here is the clause
-	 * *pair* that a stub can still be held to -- a successful chown to
-	 * the ids the file already has must leave st_uid/st_gid exactly
-	 * where they were, and so must the (uid_t)-1 form. */
+	 * Capture the baseline after setting the IDs because a fresh file
+	 * can inherit its parent directory's group. */
 	CHECK(chown("chf.txt", getuid(), getgid()) == 0);
+	CHECK(stat("chf.txt", &before) == 0);
+	CHECK(before.st_uid == getuid() && before.st_gid == getgid());
 	CHECK(chown("chf.txt", (uid_t)-1, (gid_t)-1) == 0);
 	CHECK(lchown("chf.txt", (uid_t)-1, (gid_t)-1) == 0);
 	CHECK(fchown(fd, (uid_t)-1, (gid_t)-1) == 0);

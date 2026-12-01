@@ -146,7 +146,7 @@ char *__handle_path(HANDLE h)
 {
 	int fd = unbox(h);
 	char path[32];
-	char buf[PATH_MAX];
+	char buf[PATH_MAX] = {0};
 	char *r;
 	long n;
 	size_t bytes;

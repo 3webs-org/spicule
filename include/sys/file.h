@@ -27,6 +27,7 @@ extern "C" {
 #endif
 
 #include <features.h>
+#include <ownership.h>
 
 /* Values match glibc's and *BSD's; nothing standardizes them, but plenty
  * of existing source hardcodes the numeric literal instead of the macro. */
@@ -35,6 +36,9 @@ extern "C" {
 #define LOCK_NB 4   /* modifier: don't block (ORed with LOCK_SH/LOCK_EX) */
 #define LOCK_UN 8   /* unlock */
 
+/* Every failure path sets errno: __fd_get(), EBADF/EINVAL, and each
+ * platform's __plat_flock_lock()/__plat_flock_unlock(). */
+grants_thread_token(errno_grounds)
 int flock(int, int);
 
 #ifdef __cplusplus

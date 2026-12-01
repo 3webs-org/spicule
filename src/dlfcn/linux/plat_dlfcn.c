@@ -2018,7 +2018,9 @@ static struct dlobj *load_object(const char *file withtok(null_terminated), int 
 		if (ph->p_type != PT_LOAD) continue;
 
 		vstart = pgdown(ph->p_vaddr);
-		filelen = pgup((ph->p_vaddr - vstart) + ph->p_filesz);
+		/* A BSS-only segment may start partway into a page, but
+		 * it has no file-backed pages, including that first page. */
+		filelen = ph->p_filesz ? pgup((ph->p_vaddr - vstart) + ph->p_filesz) : 0;
 		memend = pgup((ph->p_vaddr - vstart) + ph->p_memsz);
 		/* Same bias+vaddr reconstruction as ADDR() -- see
 		 * apply_one_irelative() below -- just not spelled through that

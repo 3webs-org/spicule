@@ -795,9 +795,9 @@ stage_cppcheck() {
 	suppr=$builddir/cppcheck-suppressions.stripped
 	mkdir -p "$builddir"
 	sed -e 's/[[:space:]]*#.*//' -e '/^[[:space:]]*$/d' \
-		tools/cppcheck-suppressions.txt > "$suppr"
+		tools/cppcheck-suppressions.txt > "$suppr" || return 1
 	for arch in $LINT_ARCHS; do
-		gen_alltypes "$arch" || continue
+		gen_alltypes "$arch" || { any=1; continue; }
 		out=$builddir/$arch.cppcheck.log
 		asm_define=
 		plat_define=
@@ -823,7 +823,10 @@ stage_cppcheck() {
 			"$arch_define" $plat_define $asm_define \
 			-Iarch/"$(arch_of "$arch")" -Iarch/generic -I"$builddir/$arch/include" \
 			-Iinclude -Isrc/internal \
-			$(sources_for "$arch") > "$out" 2>&1
+			$(sources_for "$arch") > "$out" 2>&1 || {
+			note "cppcheck [$arch]: checker exited with status $? -> $out"
+			any=1
+		}
 		n=$(grep -c . "$out")
 		note "cppcheck [$arch]: $n line(s) -> $out"
 		show_findings "$out" warning

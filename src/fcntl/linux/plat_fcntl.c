@@ -67,6 +67,7 @@
 #include <errno.h>
 #include <limits.h>
 #include "libc.h"
+#include "linux/dirfd.h"
 #include "plat_fcntl.h"
 #include "unsafe_pointer.h"
 
@@ -220,18 +221,6 @@ static int unbox(__plat_handle_t h)
 	return (int)((long)h - 1);
 }
 
-/* See src/unistd/linux/plat_unistd.c's own resolve_dirfd() -- identical
- * logic, duplicated per this tree's own-syscall-table-per-file
- * discipline. */
-static int resolve_dirfd(int dirfd)
-{
-	struct __fd *f;
-	if (dirfd == AT_FDCWD) return AT_FDCWD;
-	f = __fd_get(dirfd);
-	if (!f) return -1;
-	return unbox(f->h);
-}
-
 /* The kernel's raw 64-bit struct flock (fcntl(2) F_GETLK/F_SETLK/
  * F_SETLKW): confirmed field-for-field against this host's own
  * <fcntl.h> via offsetof()/sizeof() (l_type/l_whence at 0/2, l_start at
@@ -284,8 +273,8 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode,
 	 * the front door (src/fcntl/open.c) already initialized them to. */
 	(void)vfsout; (void)vfsnativeout;
 
-	rd = resolve_dirfd(dirfd);
-	if (rd == -1 && dirfd != AT_FDCWD) return -1; /* errno already set */
+	rd = linux_dirfd(dirfd, path);
+	if (rd == -1) return -1; /* errno already set */
 
 	ret = raw_syscall(SYS_openat, (long)rd, (long)path, (long)to_linux_open_flags(flags), (long)mode, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }

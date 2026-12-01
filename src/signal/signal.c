@@ -613,6 +613,19 @@ int __raise_internal_info(int sig, const void *data)
 	return 0;
 }
 
+#ifdef __linux__
+void __sig_dispatch_kernel(int sig, const void *data)
+{
+	const siginfo_t *info = data;
+
+	if (sig == SIGCHLD && (act_flags[SIGCHLD] & SA_NOCLDSTOP) &&
+	    (info->si_code == CLD_STOPPED || info->si_code == CLD_CONTINUED ||
+	     info->si_code == CLD_TRAPPED))
+		return;
+	__raise_internal_info(sig, info);
+}
+#endif
+
 int __raise_internal(int sig) { return __raise_internal_info(sig, 0); }
 
 /* Queue a process-directed signal without consulting this helper thread's
@@ -721,6 +734,11 @@ static int sig_job_control(struct __child *c, __plat_handle_t h, int sig)
  * the complete child identity and transition at the point it succeeds. */
 void __sigchld_job_control(struct __child *c, int sig)
 {
+#ifdef __linux__
+	/* The kernel sends SIGCHLD for job-control transitions. */
+	(void)c;
+	(void)sig;
+#else
 	siginfo_t si;
 
 	if (!c) return;
@@ -735,6 +753,7 @@ void __sigchld_job_control(struct __child *c, int sig)
 		__raise_internal_info(SIGCHLD, &si);
 	}
 	__sig_unlock();
+#endif
 }
 
 int kill(pid_t pid, int sig)

@@ -159,7 +159,7 @@ static const unsigned char cc_defaults[NCCS] = {
 
 enum { G_IFLAG, G_OFLAG, G_CFLAG, G_LFLAG };
 
-struct boolflag { const char *name; int group; tcflag_t bit; int def_on; };
+struct boolflag { const char *name; tcflag_t bit; int group; int def_on; };
 
 /* stty.html's Control/Input/Output/Local Modes groups, minus the
  * non-boolean members of each (CSIZE and the delay masks -- handled
@@ -170,43 +170,43 @@ struct boolflag { const char *name; int group; tcflag_t bit; int def_on; };
  * filter and by apply_sane() below. */
 static const struct boolflag boolflags[] = {
 	/* Control Modes */
-	{ "parenb", G_CFLAG, PARENB, 0 },
-	{ "parodd", G_CFLAG, PARODD, 0 },
-	{ "hupcl",  G_CFLAG, HUPCL,  1 },
-	{ "cstopb", G_CFLAG, CSTOPB, 0 },
-	{ "cread",  G_CFLAG, CREAD,  1 },
-	{ "clocal", G_CFLAG, CLOCAL, 0 },
+	{ "parenb", PARENB, G_CFLAG, 0 },
+	{ "parodd", PARODD, G_CFLAG, 0 },
+	{ "hupcl",  HUPCL, G_CFLAG, 1 },
+	{ "cstopb", CSTOPB, G_CFLAG, 0 },
+	{ "cread",  CREAD, G_CFLAG, 1 },
+	{ "clocal", CLOCAL, G_CFLAG, 0 },
 	/* Input Modes */
-	{ "ignbrk", G_IFLAG, IGNBRK, 0 },
-	{ "brkint", G_IFLAG, BRKINT, 0 },
-	{ "ignpar", G_IFLAG, IGNPAR, 0 },
-	{ "parmrk", G_IFLAG, PARMRK, 0 },
-	{ "inpck",  G_IFLAG, INPCK,  0 },
-	{ "istrip", G_IFLAG, ISTRIP, 0 },
-	{ "inlcr",  G_IFLAG, INLCR,  0 },
-	{ "igncr",  G_IFLAG, IGNCR,  0 },
-	{ "icrnl",  G_IFLAG, ICRNL,  1 },
-	{ "ixon",   G_IFLAG, IXON,   1 },
-	{ "ixany",  G_IFLAG, IXANY,  0 },
-	{ "ixoff",  G_IFLAG, IXOFF,  0 },
+	{ "ignbrk", IGNBRK, G_IFLAG, 0 },
+	{ "brkint", BRKINT, G_IFLAG, 0 },
+	{ "ignpar", IGNPAR, G_IFLAG, 0 },
+	{ "parmrk", PARMRK, G_IFLAG, 0 },
+	{ "inpck",  INPCK, G_IFLAG, 0 },
+	{ "istrip", ISTRIP, G_IFLAG, 0 },
+	{ "inlcr",  INLCR, G_IFLAG, 0 },
+	{ "igncr",  IGNCR, G_IFLAG, 0 },
+	{ "icrnl",  ICRNL, G_IFLAG, 1 },
+	{ "ixon",   IXON, G_IFLAG, 1 },
+	{ "ixany",  IXANY, G_IFLAG, 0 },
+	{ "ixoff",  IXOFF, G_IFLAG, 0 },
 	/* Output Modes [XSI] */
-	{ "opost",  G_OFLAG, OPOST,  1 },
-	{ "onlcr",  G_OFLAG, ONLCR,  1 },
-	{ "ocrnl",  G_OFLAG, OCRNL,  0 },
-	{ "onocr",  G_OFLAG, ONOCR,  0 },
-	{ "onlret", G_OFLAG, ONLRET, 0 },
-	{ "ofill",  G_OFLAG, OFILL,  0 },
-	{ "ofdel",  G_OFLAG, OFDEL,  0 },
+	{ "opost",  OPOST, G_OFLAG, 1 },
+	{ "onlcr",  ONLCR, G_OFLAG, 1 },
+	{ "ocrnl",  OCRNL, G_OFLAG, 0 },
+	{ "onocr",  ONOCR, G_OFLAG, 0 },
+	{ "onlret", ONLRET, G_OFLAG, 0 },
+	{ "ofill",  OFILL, G_OFLAG, 0 },
+	{ "ofdel",  OFDEL, G_OFLAG, 0 },
 	/* Local Modes */
-	{ "isig",   G_LFLAG, ISIG,   1 },
-	{ "icanon", G_LFLAG, ICANON, 1 },
-	{ "iexten", G_LFLAG, IEXTEN, 1 },
-	{ "echo",   G_LFLAG, ECHO,   1 },
-	{ "echoe",  G_LFLAG, ECHOE,  1 },
-	{ "echok",  G_LFLAG, ECHOK,  1 },
-	{ "echonl", G_LFLAG, ECHONL, 0 },
-	{ "noflsh", G_LFLAG, NOFLSH, 0 },
-	{ "tostop", G_LFLAG, TOSTOP, 0 },
+	{ "isig",   ISIG, G_LFLAG, 1 },
+	{ "icanon", ICANON, G_LFLAG, 1 },
+	{ "iexten", IEXTEN, G_LFLAG, 1 },
+	{ "echo",   ECHO, G_LFLAG, 1 },
+	{ "echoe",  ECHOE, G_LFLAG, 1 },
+	{ "echok",  ECHOK, G_LFLAG, 1 },
+	{ "echonl", ECHONL, G_LFLAG, 0 },
+	{ "noflsh", NOFLSH, G_LFLAG, 0 },
+	{ "tostop", TOSTOP, G_LFLAG, 0 },
 };
 #define NBOOLFLAGS (int)(sizeof boolflags / sizeof *boolflags)
 

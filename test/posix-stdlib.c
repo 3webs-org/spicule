@@ -622,12 +622,6 @@ static void test_mkstemp_permission_bits(void)
 		unlink(t);
 	}
 #endif
-	printf("note: mkstemp() permission bits (S_IRUSR|S_IWUSR only) are "
-	       "N/A -- $LXMOD is consumed only for execute/search bits and "
-	       "FILE_ATTRIBUTE_READONLY stores aggregate write permission; "
-	       "the read bits stat() reports have no NT DACL behind them, so "
-	       "\"owner-only readable\" cannot round-trip through this "
-	       "library's permission model at all\n");
 }
 
 /* ---- realpath.html: caller-supplied (non-NULL) resolved_name buffer. ---- */

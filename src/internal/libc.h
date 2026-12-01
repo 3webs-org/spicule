@@ -287,12 +287,33 @@ enum {
 #define __VFS_KIND(v) ((v) & 0xff)
 
 struct __fd {
+	/* NT: a pipe's st_ino, fixed when pipe2() made it; 0 means ask the
+	 * handle. Asking a synchronous pipe handle waits behind any read
+	 * pending on the same file object, in this process or a fork child,
+	 * so fstat() of a pipe uses this instead. */
+	unsigned long long pipe_ino;
+	long long pos;         /* the position of an O_APPEND/async-opened handle; -1 = use the kernel's */
 	__plat_handle_t h;     /* NULL when the slot is free */
+	/* getdents()'s own continuation state (src/dirent/getdents.c),
+	 * separate from a DIR's (dirent_internal.h's __dirstream, which
+	 * owns its buffer for its own lifetime): getdents() reads directly
+	 * off a bare fd with no such object to hold one, and a single
+	 * backend fill can legitimately decode into more records than the
+	 * caller's own buffer has room for -- see getdents.c's own comment
+	 * on why the leftover has to survive to the fd's NEXT getdents()
+	 * call rather than being re-fetched (the backend's read position
+	 * has already moved past it by then). dbuf is lazily __malloc()'d
+	 * on this fd's first getdents() call, NULL until then; freed by
+	 * __fd_release_dynamic() before this slot is ever repurposed. */
+	unsigned char *dbuf;
+	size_t dbufpos;         /* byte offset in dbuf of the next undecoded record */
+	size_t dbuflen;         /* bytes of dbuf holding real records; 0 = empty */
 	unsigned flags;        /* O_ACCMODE, O_APPEND, O_NONBLOCK, O_CLOEXEC as given
 	                        * to open -- the access mode is load-bearing, not
 	                        * decorative: write() refuses an O_RDONLY descriptor,
 	                        * and O_RDONLY is 0, so a slot filled in without it
 	                        * silently reads back as read-only */
+	unsigned short shm_mode;
 	unsigned char type;    /* __FD_* */
 	unsigned char eof;     /* a pipe/console that has reported end of input */
 	unsigned char dirflag; /* for directories: 0 or FILE_OPEN_REPARSE_POINT used */
@@ -308,28 +329,7 @@ struct __fd {
 	 * sufficient and avoids depending on that ioctl. */
 	unsigned char peer[16];
 	unsigned char peer_len;
-	unsigned char shm_mode_valid; /* mode below came from shm_open metadata */
-	unsigned short shm_mode;
-	/* NT: a pipe's st_ino, fixed when pipe2() made it; 0 means ask the
-	 * handle. Asking a synchronous pipe handle waits behind any read
-	 * pending on the same file object, in this process or a fork child,
-	 * so fstat() of a pipe uses this instead. */
-	unsigned long long pipe_ino;
-	long long pos;         /* the position of an O_APPEND/async-opened handle; -1 = use the kernel's */
-	/* getdents()'s own continuation state (src/dirent/getdents.c),
-	 * separate from a DIR's (dirent_internal.h's __dirstream, which
-	 * owns its buffer for its own lifetime): getdents() reads directly
-	 * off a bare fd with no such object to hold one, and a single
-	 * backend fill can legitimately decode into more records than the
-	 * caller's own buffer has room for -- see getdents.c's own comment
-	 * on why the leftover has to survive to the fd's NEXT getdents()
-	 * call rather than being re-fetched (the backend's read position
-	 * has already moved past it by then). dbuf is lazily __malloc()'d
-	 * on this fd's first getdents() call, NULL until then; freed by
-	 * __fd_release_dynamic() before this slot is ever repurposed. */
-	unsigned char *dbuf;
-	size_t dbufpos;         /* byte offset in dbuf of the next undecoded record */
-	size_t dbuflen;         /* bytes of dbuf holding real records; 0 = empty */
+	unsigned char shm_mode_valid; /* shm_mode came from shm_open metadata */
 };
 
 extern struct __fd __fds[FD_MAX];
@@ -1020,6 +1020,10 @@ int __fsize_exceeded(void);
 int __raise_internal(int) SPICULE_REQUIRES(__spicule_sig_lock_token);
 int __raise_internal_info(int, const void *)
     SPICULE_REQUIRES(__spicule_sig_lock_token);
+#ifdef __linux__
+void __sig_dispatch_kernel(int, const void *)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+#endif
 int __sig_queue_process_info(int, const void *);
 /* How many times a signal-catching function has been entered.  Compared
  * across an alertable wait by src/unistd/sleep.c to tell a caught signal
@@ -1040,21 +1044,18 @@ struct __sigset_t;
  * in either body. */
 void __sig_current_mask_copy(struct __sigset_t *) __attribute__((nonnull(1)));
 void __sig_current_mask_install(const struct __sigset_t *) __attribute__((nonnull(1)));
-/* posix_spawn()'s POSIX_SPAWN_SETSIGMASK, for a non-empty mask: the one
+/* posix_spawn()'s POSIX_SPAWN_SETSIGMASK: the one
  * piece of state src/process/posix_spawn.c has that __spawn() itself
  * (src/process/spawn.c) takes no parameter for.  spawn_common() sets
  * this immediately before calling __spawn() and clears it immediately
  * after, success or failure, so it can never leak onto an unrelated
- * spawn.  The NT __fd_runtime_data()/__fd_init() pair
- * (src/internal/nt/plat_fd_init.c) is the only consumer: it rides the
+ * spawn. The NT __fd_runtime_data()/__fd_init() pair
+ * (src/internal/nt/plat_fd_init.c) rides the
  * mask to the child in a trailer appended to the same RuntimeData blob
  * that already carries the inherited-descriptor table, and __fd_init()
  * installs it (__sig_current_mask_install(), above) before main() ever
- * runs. Defined in src/internal/fd.c, the portable file, so
- * posix_spawn.c needs no NT-specific include -- Linux's own
- * __fd_runtime_data() (src/internal/linux/plat_fd_init.c) simply never
- * calls the getter, the same "set but never consulted" shape
- * struct __plat_fork_result.job (plat_process.h) uses on that backend. */
+ * runs. Darwin translates the mask to kernel signal numbers and sets it
+ * in the fork child before exec. */
 void __spawn_set_pending_sigmask(const struct __sigset_t *) __attribute__((nonnull(1)));
 void __spawn_clear_pending_sigmask(void);
 const struct __sigset_t *__spawn_pending_sigmask(void);
@@ -1071,15 +1072,10 @@ const struct __sigset_t *__spawn_pending_sigmask(void);
  * it applies the priority itself, directly, with
  * __plat_priority_set() (plat_misc.h) -- the identical call
  * src/misc/resource.c's own setpriority() makes for a non-self target.
- * Linux's __plat_process_spawn() never calls the getter, the same
- * "declared, only the NT backend consults it" shape as the sigmask
- * pair. */
+ * Darwin captures the value before fork and applies it before exec. */
 void __spawn_set_pending_priority(int nice_value);
 void __spawn_clear_pending_priority(void);
-/* 1 with *out set if a priority is pending, 0 otherwise. out required:
- * the one real call site (src/process/nt/plat_process.c) only ever
- * passes the address of its own local, never NULL, and this always
- * writes through it before returning 1. */
+/* 1 with *out set if a priority is pending, 0 otherwise. */
 int __spawn_pending_priority(int *out) __attribute__((nonnull(1)));
 
 /* One posix_spawn_file_actions_adddup2() target above 2, as it stood

@@ -386,7 +386,7 @@ static int try_one_server(const struct sockaddr_in *sv, const char *name,
 {
 	long fd, r;
 	int qlen, attempt;
-	unsigned char qbuf[300], rbuf[1500];
+	unsigned char qbuf[300], rbuf[1500] = {0};
 	uint16_t id;
 
 	/* parse_response()'s `be16(msg) != id` check is the only thing

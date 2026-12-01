@@ -66,7 +66,7 @@
 
 struct level {
 	struct level *lru_prev, *lru_next;	/* only meaningful while dp != NULL */
-	DIR *never_null dp;
+	DIR *dp;			/* NULL before opening or after eviction */
 	long pos;		/* telldir() position, valid while dp == NULL and pos != 0 */
 	char *path;
 };
@@ -189,6 +189,7 @@ static int close_one(struct walkstate *ws, struct lru *lru, struct level *lv)
     __attribute__((nonnull(1, 3)));
 static int close_one(struct walkstate *ws, struct lru *lru, struct level *lv)
 {
+	if (!lv->dp) { errno = EBADF; return -1; }
 	lv->pos = telldir(lv->dp);
 	(void)closedir(lv->dp);
 	lv->dp = NULL;

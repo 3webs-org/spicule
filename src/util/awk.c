@@ -255,22 +255,16 @@ int __util_awk_main(
 	int argc, char **argv elements_withtok(null_terminated, argc))
 {
 	const char *fsarg = NULL;
-	/* vassigns/progfiles and each -v's strdup() are freed once applied
-	 * below, but only on the path that reaches that point -- every
-	 * early usage-error return leaves them unfreed.
-	 * spicule.AllocationLifetime flags those returns; left open rather
-	 * than threading cleanup through every CLI usage error, same
-	 * rationale as this file's tail comment on the parsed program. */
 	struct vassign *vassigns = NULL;
 	int nvassigns = 0;
 	char **progfiles = NULL;
 	int nprogfiles = 0;
 	int have_f = 0;
-	int i;
+	int i, vi;
 	char *progtext;
 	struct awk_program *prog;
 	struct awk_interp ip;
-	int status;
+	int status = 2;
 
 	for (i = 1; i < argc; i++) {
 		char *arg = argv[i];
@@ -283,25 +277,25 @@ int __util_awk_main(
 		switch (arg[1]) {
 		case 'F':
 			val = opt_value(argv, argc, &i, 'F', arg);
-			if (!val) return 2;
+			if (!val) goto cleanup;
 			fsarg = val;
 			break;
 		case 'v': {
 			char *name, *v2;
 			char *dup;
 			val = opt_value(argv, argc, &i, 'v', arg);
-			if (!val) return 2;
+			if (!val) goto cleanup;
 			unsafe_assume_string_terminated(val);
 			dup = strdup(val);
-			if (!dup) { __util_diagf("awk: out of memory\n"); return 2; }
+			if (!dup) { __util_diagf("awk: out of memory\n"); goto cleanup; }
 			if (!split_assignment(dup, &name, &v2) || !name || !v2) {
 				__util_diagf("awk: -v: %s: not a valid name=value assignment\n", val);
 				free(dup);
-				return 2;
+				goto cleanup;
 			}
 			{
 				struct vassign *g = __util_reallocarray(vassigns, (size_t)nvassigns + 1, sizeof *g);
-				if (!g) { __util_diagf("awk: out of memory\n"); return 2; }
+				if (!g) { free(dup); __util_diagf("awk: out of memory\n"); goto cleanup; }
 				vassigns = g;
 				vassigns[nvassigns].name = name;
 				vassigns[nvassigns].val = v2;
@@ -311,10 +305,10 @@ int __util_awk_main(
 		}
 		case 'f':
 			val = opt_value(argv, argc, &i, 'f', arg);
-			if (!val) return 2;
+			if (!val) goto cleanup;
 			{
 				char **g = __util_reallocarray(progfiles, (size_t)nprogfiles + 1, sizeof *g);
-				if (!g) { __util_diagf("awk: out of memory\n"); return 2; }
+				if (!g) { __util_diagf("awk: out of memory\n"); goto cleanup; }
 				progfiles = g;
 				progfiles[nprogfiles++] = (char *)val;
 			}
@@ -322,37 +316,24 @@ int __util_awk_main(
 			break;
 		default:
 			__util_diagf("awk: -%c: invalid option\n", arg[1]);
-			return 2;
+			goto cleanup;
 		}
 	}
 
-	/* ---- fatal-error unwind: armed once here, covers every phase below
-	 * (loading -f progfiles, parsing, running) without per-phase
-	 * machinery -- see awk_priv.h's comment on awk_fatal_env/
-	 * awk_unwind_fatal() for the full design. The catching branch below
-	 * deliberately touches nothing but awk_fatal_armed and a hardcoded
-	 * status: ip/prog/progtext are ordinary non-volatile locals modified
-	 * after this setjmp(), so touching them here would itself be UB. */
-	if (setjmp(awk_fatal_env)) {
-		awk_fatal_armed = 0;
-		return 2;
-	}
+	/* The option arrays and their counts stay unchanged after setjmp,
+	 * so they can be cleaned up even when a fatal error unwinds here. */
+	if (setjmp(awk_fatal_env)) goto failed;
 	awk_fatal_armed = 1;
 
 	if (have_f) {
 		progtext = load_progfiles(progfiles, nprogfiles);
-		/* progfiles only ever borrows pointers into argv (see the -f
-		 * case below); the array itself is never needed again once
-		 * load_progfiles() has read every entry. */
-		free(progfiles);
-		if (!progtext) { awk_fatal_armed = 0; return 2; }
 	} else {
-		if (i >= argc || !argv[i]) { __util_diagf("awk: missing program text\n"); awk_fatal_armed = 0; return 2; }
+		if (i >= argc || !argv[i]) { __util_diagf("awk: missing program text\n"); goto failed; }
 		progtext = argv[i];
 		i++;
 	}
 
-	if (!progtext) { awk_fatal_armed = 0; return 2; }
+	if (!progtext) { goto failed; }
 	prog = awk_parse_program(progtext);
 	/* progtext is heap-owned only in the -f path (load_progfiles()); the
 	 * bare-program-text path points it at argv[i], which must not be
@@ -360,22 +341,13 @@ int __util_awk_main(
 	 * (its lexer just walks it), so freeing here is safe regardless of
 	 * whether parsing succeeded. */
 	if (have_f) free(progtext);
-	if (!prog) { awk_fatal_armed = 0; return 2; }
+	if (!prog) { goto failed; }
 
 	awk_interp_init(&ip, prog);
 	awk_interp_setup_environ(&ip, environ);
 	if (fsarg) awk_interp_set_str(&ip, "FS", fsarg);
-	{
-		int vi;
-		for (vi = 0; vi < nvassigns; vi++) {
-			awk_interp_set_str(&ip, vassigns[vi].name, vassigns[vi].val);
-			/* vassigns[vi].name is the strdup() from the -v case
-			 * below; .val just points partway into that same
-			 * block, so freeing .name alone is enough. */
-			free(vassigns[vi].name);
-		}
-		free(vassigns);
-	}
+	for (vi = 0; vi < nvassigns; vi++)
+		awk_interp_set_str(&ip, vassigns[vi].name, vassigns[vi].val);
 	awk_interp_setup_argv(&ip, argv[0], argc - i, argv + i);
 
 	status = awk_interp_run(&ip);
@@ -387,5 +359,16 @@ int __util_awk_main(
 	 * because it may run again in the same process's loop; awk's
 	 * program is parsed exactly once per process. */
 	awk_fatal_armed = 0;
+	goto cleanup;
+
+failed:
+	awk_fatal_armed = 0;
+	status = 2;
+cleanup:
+	/* Each value points into the same allocation as its name.
+	 * Program file names are borrowed from argv. */
+	for (vi = 0; vi < nvassigns; vi++) free(vassigns[vi].name);
+	free(vassigns);
+	free(progfiles);
 	return status;
 }

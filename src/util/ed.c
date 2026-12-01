@@ -143,7 +143,7 @@ static void ed_sighup_handler(int sig)
 /* ==== core state ========================================================= */
 
 struct ed {
-	char **never_null lines;		/* owned strings, lines[i] is 1-based line i+1 */
+	char **lines;		/* owned strings, lines[i] is 1-based line i+1 */
 	size_t nlines, cap;
 	long cur;		/* 0 only when the buffer is empty */
 
@@ -197,28 +197,25 @@ static void strbuf_free(struct strbuf *s)
 	s->data = 0; s->len = 0; s->cap = 0;
 }
 
-static int strbuf_reserve(struct strbuf *s, size_t additional) __attribute__((nonnull(1)));
-static int strbuf_reserve(struct strbuf *s, size_t additional)
-{
-	size_t newcap, need;
-	char *g;
-	/* +1 for the NUL strbuf_append() always writes past s->len+n. */
-	if (!__util_size_add(additional, 1, &need)) return 0;
-	if (!__util_array_capacity(s->cap, s->len, need, 64, 1, &newcap)) return 0;
-	if (newcap == s->cap) return 1;
-	g = realloc(s->data, newcap);
-	if (!g) return 0;
-	s->data = g; s->cap = newcap;
-	return 1;
-}
-
 static int strbuf_append(struct strbuf *s, const char *p, size_t n) __attribute__((nonnull(1, 2)));
 static int strbuf_append(struct strbuf *s, const char *p, size_t n)
 {
-	if (!strbuf_reserve(s, n)) return 0;
-	for (size_t i = 0; i < n; i++) s->data[s->len + i] = p[i];
+	size_t newcap, need;
+	char *data = s->data;
+
+	if (!__util_size_add(n, 1, &need)) return 0;
+	if (!__util_array_capacity(s->cap, s->len, need, 64, 1, &newcap)) return 0;
+	if (!newcap) return 0;
+	if (newcap != s->cap || !data) {
+		char *grown = realloc(data, newcap);
+		if (!grown) return 0;
+		data = grown;
+		s->data = data;
+		s->cap = newcap;
+	}
+	for (size_t i = 0; i < n; i++) data[s->len + i] = p[i];
 	s->len += n;
-	s->data[s->len] = 0;
+	data[s->len] = 0;
 	return 1;
 }
 
@@ -381,7 +378,7 @@ static int buf_insert_after(struct ed *ed, long after_line, char **newlines, siz
 static void buf_remove_range_nofree(struct ed *ed, long from, long to) __attribute__((nonnull(1)));
 static void buf_remove_range_nofree(struct ed *ed, long from, long to)
 {
-	size_t at0 = (size_t)(from - 1), count = (size_t)(to - from + 1);
+	size_t at0 = (size_t)from - 1, count = (size_t)to - at0;
 	/* ed->lines is only ever non-NULL exactly when ed->nlines > 0 (every
 	 * assignment site sets them together -- buf_reserve()'s realloc,
 	 * do_undo()'s/save_undo_snapshot()'s swap, and cmd_e/cmd_r's own
@@ -1389,7 +1386,7 @@ static int ed_exec_one(struct ed *ed, const char *cmdline, struct linesrc *texts
 		if (addr3 < 0 || addr3 > ed_nlines(ed)) return ed_fail(ed, "address out of range");
 		if (is_move && addr3 >= from && addr3 <= to) return ed_fail(ed, "destination falls inside the source range");
 		{
-			size_t count = (size_t)(to - from + 1);
+			size_t count = (size_t)to - (size_t)from + 1;
 			char **tmp = __util_mallocarray(count, sizeof *tmp);
 			if (!tmp) return ed_fail(ed, "out of memory");
 			/* from >= 1 and to <= ed_nlines(ed) (checked above), so
@@ -1592,7 +1589,7 @@ static int ed_exec_one(struct ed *ed, const char *cmdline, struct linesrc *texts
 				if (!d) { free(matched); return ed_fail(ed, "out of memory"); }
 				list = __util_mallocarray(1, sizeof *list);
 				if (!list) { free(d); free(matched); return ed_fail(ed, "out of memory"); }
-				list[0] = d; listn = 1; listcap = 1;
+				list[0] = d; listn = 1;
 			} else {
 				char *cur = strdup(p);
 				int cont;

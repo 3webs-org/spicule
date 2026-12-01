@@ -19,7 +19,7 @@
  * ENOENT/EINVAL correctly on its own.
  *
  * `dirfd` here may be spicule's own AT_FDCWD sentinel or an spicule fd-table
- * index, never a raw Linux fd on its own. resolve_dirfd() below turns
+ * index, never a raw Linux fd on its own. linux_dirfd() turns
  * either into what the raw *at() syscalls need: AT_FDCWD passed straight
  * through (numerically identical to Linux's own), or the fd table's boxed
  * handle unboxed back into the real fd it names.
@@ -28,12 +28,6 @@
  * AT_SYMLINK_FOLLOW/O_CLOEXEC values are numerically identical to the
  * kernel ABI's own, so they are used directly below rather than
  * reintroduced under an _LX suffix.
- *
- * SCOPED OUT, deliberately: __plat_alarm_arm()'s SIGALRM/timer machinery.
- * alarm()'s real semantics need a raw signal handler wired through
- * src/signal/linux/plat_signal.c's signal-delivery machinery, not this
- * file. __plat_alarm_arm() below always returns -1 ("could not arm"),
- * the exact degraded mode sleep.c's own alarm() already tolerates.
  *
  * getpid()/gettid() are implemented here too, via __plat_getpid()/
  * __plat_gettid() below, giving pthread_mutex.c's own port a working
@@ -49,7 +43,10 @@
 #include <stdarg.h>
 #include <string.h>
 #include <unistd.h>   /* syscall()'s own public prototype (-Wmissing-prototypes) */
+#include <signal.h>
 #include "libc.h"
+#include "linux/dirfd.h"
+#include "plat_signal.h"
 #include "plat_unistd.h"
 #include "unsafe_pointer.h"
 
@@ -80,6 +77,7 @@
 #define SYS_getuid            174
 #define SYS_getgid            176
 #define SYS_clock_gettime     113
+#define SYS_setitimer          103
 #define SYS_sched_getaffinity 123
 #define SYS_sysinfo           179
 #define SYS_kill              129
@@ -108,6 +106,7 @@
 #define SYS_getuid             102
 #define SYS_getgid             104
 #define SYS_clock_gettime      228
+#define SYS_setitimer           38
 #define SYS_sched_getaffinity  204
 #define SYS_sysinfo             99
 #define SYS_kill                62
@@ -136,6 +135,7 @@
 #define SYS_getuid               24
 #define SYS_getgid               47
 #define SYS_clock_gettime      265
+#define SYS_setitimer          104
 #define SYS_sched_getaffinity  242
 #define SYS_sysinfo            116
 #define SYS_kill                 37
@@ -276,22 +276,8 @@ int acct(const char *filename)
 	return 0;
 }
 
-/* Turns spicule's own AT_FDCWD sentinel or fd-table index into what the
- * raw *at() syscalls need. Returns -1 with errno already set only on a
- * bad table index -- never a legitimate result otherwise, since AT_FDCWD
- * is -100 and every unboxed real fd is >= 0. */
-static int resolve_dirfd(int dirfd)
-{
-	struct __fd *f;
-	if (dirfd == AT_FDCWD) return AT_FDCWD;
-	f = __fd_get(dirfd);
-	if (!f) return -1;
-	return unbox(f->h);
-}
-
 /* ======================================================================
- * sleep.c: the realtime clock alarm()/__alertable_delay() share, and the
- * (deliberately unimplemented -- see this file's banner) alarm timer.
+ * sleep.c: the realtime clock used by __alertable_delay().
  * ====================================================================== */
 
 long long __plat_time_now(void)
@@ -311,21 +297,36 @@ long long __plat_time_now(void)
 	return nt;
 }
 
-int __plat_alarm_arm(long long due, unsigned long seq, __plat_alarm_fn deliver) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; due time and sequence have distinct roles
+static int set_alarm_timer(long long ticks)
 {
-	(void)due; (void)seq; (void)deliver;
-	return -1; /* see this file's banner: SIGALRM/timer machinery, deliberately out of scope */
+	struct { long seconds, microseconds; } timer[2] = {{0, 0}, {0, 0}};
+	long long us = (ticks + 9) / 10;
+	timer[1].seconds = (long)(us / 1000000);
+	timer[1].microseconds = (long)(us % 1000000);
+	return is_sys_error(raw_syscall(SYS_setitimer, 0L, (long)timer, 0L, 0L, 0L, 0L))
+		? -1 : 0;
+}
+
+int __plat_alarm_arm(long long due, unsigned long seq, __plat_alarm_fn deliver)
+{
+	struct sigaction action;
+	long long left = due - __plat_time_now();
+	(void)seq;
+	(void)deliver;
+	/* Route the kernel signal through spicule's logical signal mask. */
+	if (sigaction(SIGALRM, NULL, &action) == 0 && action.sa_handler == SIG_DFL)
+		__plat_sig_install_real_handler(SIGALRM);
+	return set_alarm_timer(left > 0 ? left : 1);
 }
 
 void __plat_alarm_cancel(void)
 {
-	/* Nothing was ever armed (see __plat_alarm_arm() above); alarm.html
-	 * gives this no error to report one with regardless. */
+	set_alarm_timer(0);
 }
 
 void __plat_alarm_reset_after_fork(void)
 {
-	/* Nothing to reset: __plat_alarm_arm() never creates a timer. */
+	/* The kernel does not inherit interval timers across fork. */
 }
 
 /* ======================================================================
@@ -447,9 +448,9 @@ long __plat_phys_pages(void)
 
 int __plat_unlink(int dirfd, const char *path, int isdir)
 {
-	int rd = resolve_dirfd(dirfd);
+	int rd = linux_dirfd(dirfd, path);
 	long ret;
-	if (rd == -1 && dirfd != AT_FDCWD) return -1; /* errno already set */
+	if (rd == -1) return -1; /* errno already set */
 	ret = raw_syscall(SYS_unlinkat, (long)rd, (long)path, (long)(isdir ? AT_REMOVEDIR : 0), 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
@@ -485,7 +486,7 @@ void __plat_hostname(char *buf, size_t bufsz)
 	/* Raw kernel struct new_utsname: six 65-byte NUL-terminated fields,
 	 * nodename second (see src/misc/linux/plat_misc.c's __plat_uname()). */
 	struct { char sysname[65]; char nodename[65]; char release[65];
-	         char version[65]; char machine[65]; char domainname[65]; } raw;
+	         char version[65]; char machine[65]; char domainname[65]; } raw = {0};
 	const char *h;
 	size_t n, i;
 	long ret = raw_syscall(SYS_uname, (long)&raw, 0L, 0L, 0L, 0L, 0L);
@@ -518,12 +519,12 @@ int __plat_chdir(const char *path, int *vfsout)
 
 int __plat_link(int olddirfd, const char *oldpath, int newdirfd, const char *newpath, int followsym)
 {
-	int rold = resolve_dirfd(olddirfd);
+	int rold = linux_dirfd(olddirfd, oldpath);
 	int rnew;
 	long ret;
-	if (rold == -1 && olddirfd != AT_FDCWD) return -1;
-	rnew = resolve_dirfd(newdirfd);
-	if (rnew == -1 && newdirfd != AT_FDCWD) return -1;
+	if (rold == -1) return -1;
+	rnew = linux_dirfd(newdirfd, newpath);
+	if (rnew == -1) return -1;
 	ret = raw_syscall(SYS_linkat, (long)rold, (long)oldpath, (long)rnew, (long)newpath,
 	                 (long)(followsym ? AT_SYMLINK_FOLLOW : 0), 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
@@ -532,9 +533,9 @@ int __plat_link(int olddirfd, const char *oldpath, int newdirfd, const char *new
 
 ssize_t __plat_readlink(int dirfd, const char *path, char *buf, size_t bufsz)
 {
-	int rd = resolve_dirfd(dirfd);
+	int rd = linux_dirfd(dirfd, path);
 	long ret;
-	if (rd == -1 && dirfd != AT_FDCWD) return -1;
+	if (rd == -1) return -1;
 	/* readlinkat(2)'s own truncate-silently behaviour already IS
 	 * readlink.html's contract verbatim, unlike the NT backend which has
 	 * to build it out of a reparse-point buffer by hand. */
@@ -545,9 +546,9 @@ ssize_t __plat_readlink(int dirfd, const char *path, char *buf, size_t bufsz)
 
 int __plat_symlink(const char *target, int newdirfd, const char *linkpath)
 {
-	int rd = resolve_dirfd(newdirfd);
+	int rd = linux_dirfd(newdirfd, linkpath);
 	long ret;
-	if (rd == -1 && newdirfd != AT_FDCWD) return -1;
+	if (rd == -1) return -1;
 	ret = raw_syscall(SYS_symlinkat, (long)target, (long)rd, (long)linkpath, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
@@ -614,9 +615,9 @@ int __plat_process_exists(pid_t pid)
  * is ever forwarded. */
 int __plat_chown(int dirfd, const char *path, uid_t uid, gid_t gid, int flags) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; uid/gid/flags have distinct roles
 {
-	int rd = resolve_dirfd(dirfd);
+	int rd = linux_dirfd(dirfd, path);
 	long ret;
-	if (rd == -1 && dirfd != AT_FDCWD) return -1;
+	if (rd == -1) return -1;
 	ret = raw_syscall(SYS_fchownat, (long)rd, (long)path, (long)uid, (long)gid,
 	                 (long)(flags & AT_SYMLINK_NOFOLLOW), 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
