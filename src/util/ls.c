@@ -54,7 +54,8 @@ struct ls_opts {
 };
 
 struct entry {
-	char *name;
+	const char *name;
+	char *owned_name withtok(heap_allocated);
 	struct stat st;
 	int stat_ok;
 };
@@ -345,19 +346,24 @@ static void print_entries(const struct ls_opts *o, struct entry *ent, size_t n)
 	}
 }
 
-static struct entry *grow_entries(struct entry *arr, size_t n, size_t *cap)
-    __attribute__((nonnull(3)));
-withtok(heap_allocated)
-static struct entry *grow_entries(struct entry *arr, size_t n, size_t *cap)
+struct entry_array {
+	struct entry *entries withtok(heap_allocated);
+	size_t n, cap;
+};
+
+static int grow_entries(struct entry_array *array)
+    __attribute__((nonnull(1)));
+static int grow_entries(struct entry_array *array)
 {
-	size_t ncap;
+	size_t cap;
 	struct entry *grown;
-	if (!__util_array_capacity(*cap, n, 1, 32, sizeof *arr, &ncap)) return NULL;
-	if (ncap == *cap) return arr;
-	grown = __util_reallocarray(arr, ncap, sizeof *arr);
-	if (!grown) return NULL;
-	*cap = ncap;
-	return grown;
+	if (!__util_array_capacity(array->cap, array->n, 1, 32, sizeof *grown, &cap)) return 0;
+	if (cap == array->cap) return 1;
+	grown = __util_reallocarray(array->entries, cap, sizeof *grown);
+	if (!grown) return 0;
+	array->entries = grown;
+	array->cap = cap;
+	return 1;
 }
 
 withtok(heap_allocated)
@@ -392,72 +398,83 @@ static char *join_path(const char *dir, const char *name)
 	return p;
 }
 
-/* Reads one directory's own entries (never recurses -- list_dir() below
- * drives -R itself). Returns 0 with *outp and *np set on success, -1
- * (diagnostic already written) on failure to open the directory. */
-static int read_directory(const struct ls_opts *o, const char *dir, struct entry **outp, size_t *np)
-    __attribute__((nonnull(1, 3, 4)));
-static int read_directory(const struct ls_opts *o, const char *dir, struct entry **outp, size_t *np)
+static void free_entry(struct entry *entry consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void free_entry(struct entry *entry consume(heap_allocated))
+{
+	free(entry->owned_name);
+	entry->owned_name = NULL;
+	entry->name = NULL;
+}
+
+static void free_entries(struct entry_array *array consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void free_entries(struct entry_array *array consume(heap_allocated))
+{
+	if (array->entries)
+		for (size_t i = 0; i < array->n; i++) free_entry(&array->entries[i]);
+	free(array->entries);
+	array->entries = NULL;
+	array->n = array->cap = 0;
+}
+
+/* Read one directory's entries. The caller handles recursion. */
+out_on_success
+static int read_directory(const struct ls_opts *o, const char *dir,
+                          struct entry_array *out out_only)
+    __attribute__((nonnull(1, 3)));
+out_on_success
+static int read_directory(const struct ls_opts *o, const char *dir,
+                          struct entry_array *out out_only)
 {
 	DIR *dp = opendir(dir);
-	struct entry *arr = NULL;
-	size_t n = 0, cap = 0;
-	struct dirent *de;
+	struct entry_array items = { 0 };
+	int error = 0;
 
+	out->entries = NULL;
+	out->n = out->cap = 0;
 	if (!dp) {
 		__util_diagf("ls: %s: %s\n", dir, strerror(errno));
 		return -1;
 	}
-	while ((de = readdir(dp)) != NULL) {
-		size_t namelen = strnlen(de->d_name, sizeof de->d_name);
-		int is_dot = namelen == 1 && de->d_name[0] == '.';
-		int is_dotdot = namelen == 2 && de->d_name[0] == '.' && de->d_name[1] == '.';
-		char *full;
-		struct entry *grown;
+	for (;;) {
+		struct dirent *de;
+		size_t namelen;
+		char *full, *name;
 
-		if (!o->a && !o->A && de->d_name[0] == '.') continue;
-		if (o->A && (is_dot || is_dotdot)) continue;
-
-		grown = grow_entries(arr, n, &cap);
-		if (!grown) { (void)closedir(dp); goto nomem; }
-		arr = grown;
-		{
-			size_t namebytes;
-			if (!__util_size_add(namelen, 1, &namebytes)) { (void)closedir(dp); goto nomem; }
-			arr[n].name = malloc(namebytes);
+		errno = 0;
+		de = readdir(dp);
+		if (!de) {
+			error = errno;
+			break;
 		}
-		if (!arr[n].name) { (void)closedir(dp); goto nomem; }
-		memcpy(arr[n].name, de->d_name, namelen);
-		arr[n].name[namelen] = 0;
+		namelen = strnlen(de->d_name, sizeof de->d_name);
+		if (namelen == sizeof de->d_name) { error = EIO; break; }
+		if (!o->a && !o->A && de->d_name[0] == '.') continue;
+		if (o->A && (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))) continue;
 
-		full = join_path(dir, de->d_name);
-		if (!full) { (void)closedir(dp); goto nomem; }
-		arr[n].stat_ok = lstat(full, &arr[n].st) == 0;
+		if (!grow_entries(&items)) { error = ENOMEM; break; }
+		name = strndup(de->d_name, namelen);
+		if (!name) { error = ENOMEM; break; }
+		items.entries[items.n].name = items.entries[items.n].owned_name = name;
+		items.entries[items.n].stat_ok = 0;
+		items.n++;
+
+		full = join_path(dir, name);
+		if (!full) { error = errno ? errno : ENOMEM; break; }
+		items.entries[items.n - 1].stat_ok = lstat(full, &items.entries[items.n - 1].st) == 0;
 		free(full);
-		n++;
 	}
-	(void)closedir(dp);
-	*outp = arr;
-	*np = n;
+	if (closedir(dp) != 0 && !error) error = errno ? errno : EIO;
+	if (error) {
+		free_entries(&items);
+		__util_diagf("ls: %s: %s\n", dir, strerror(error));
+		return -1;
+	}
+	out->entries = items.entries;
+	out->n = items.n;
+	out->cap = items.cap;
 	return 0;
-
-nomem:
-	{
-		size_t i;
-		for (i = 0; i < n; i++) free(arr[i].name);
-	}
-	free(arr);
-	__util_diagf("ls: out of memory\n");
-	return -1;
-}
-
-static void free_entries(struct entry *arr, size_t n)
-    __attribute__((nonnull(1)));
-static void free_entries(struct entry *arr, size_t n)
-{
-	size_t i;
-	for (i = 0; i < n; i++) free(arr[i].name);
-	free(arr);
 }
 
 // NOLINTNEXTLINE(misc-no-recursion) -- -R's own recursion mirrors the directory hierarchy and is path-depth bounded
@@ -465,11 +482,14 @@ static int list_dir(const struct ls_opts *o, const char *path, int print_header,
     __attribute__((nonnull(1, 4)));
 static int list_dir(const struct ls_opts *o, const char *path, int print_header, int *exit_status)
 {
+	struct entry_array items;
 	struct entry *ent;
 	size_t n, i;
 
-	if (read_directory(o, path, &ent, &n) < 0) { *exit_status = 1; return -1; }
+	if (read_directory(o, path, &items) < 0) { *exit_status = 1; return -1; }
 	if (print_header) printf("%s:\n", path);
+	ent = items.entries;
+	n = items.n;
 	if (!ent) return 0; /* no entries passed the directory filters */
 	if (!o->f) qsort(ent, n, sizeof *ent, cmp_entries);
 	print_entries(o, ent, n);
@@ -491,7 +511,7 @@ static int list_dir(const struct ls_opts *o, const char *path, int print_header,
 			}
 		}
 	}
-	free_entries(ent, n);
+	free_entries(&items);
 	return 0;
 }
 
@@ -565,7 +585,7 @@ int __util_ls_main(
 		int fi;
 		if (!ent) { __util_diagf("ls: out of memory\n"); return 1; }
 		for (fi = 0; fi < nfiles; fi++) {
-			ent[fi].name = (char *)files[fi];
+			ent[fi].name = files[fi];
 			ent[fi].stat_ok = lstat(files[fi], &ent[fi].st) == 0;
 			if (!ent[fi].stat_ok) { __util_diagf("ls: %s: %s\n", files[fi], strerror(errno)); exit_status = 1; }
 		}
@@ -579,30 +599,30 @@ int __util_ls_main(
 		 * operands are then listed in turn, each with a "name:" header
 		 * when there's more than one operand total (or -R is recursing) --
 		 * a lone directory operand gets no header, per ls.html. */
-		struct entry *plain = NULL;
-		size_t nplain = 0, cap = 0;
+		struct entry_array plain = { 0 };
 		int fi, multi = nfiles > 1;
 		int first_dir_header = 1;
 
 		for (fi = 0; fi < nfiles; fi++) {
 			struct stat st;
-			struct entry *grown;
 			if (lstat(files[fi], &st) < 0) {
 				__util_diagf("ls: %s: %s\n", files[fi], strerror(errno));
 				exit_status = 1;
 				continue;
 			}
 			if (S_ISDIR(st.st_mode)) continue;
-			grown = grow_entries(plain, nplain, &cap);
-			if (!grown) { __util_diagf("ls: out of memory\n"); exit_status = 1; continue; }
-			plain = grown;
-			plain[nplain].name = (char *)files[fi];
-			plain[nplain].st = st;
-			plain[nplain].stat_ok = 1;
-			nplain++;
+			if (!grow_entries(&plain)) { __util_diagf("ls: out of memory\n"); exit_status = 1; continue; }
+			plain.entries[plain.n].name = files[fi];
+			plain.entries[plain.n].owned_name = NULL;
+			plain.entries[plain.n].st = st;
+			plain.entries[plain.n].stat_ok = 1;
+			plain.n++;
 		}
-		if (nplain) { qsort(plain, nplain, sizeof *plain, cmp_entries); print_entries(&o, plain, nplain); }
-		free(plain);
+		if (plain.n) {
+			qsort(plain.entries, plain.n, sizeof *plain.entries, cmp_entries);
+			print_entries(&o, plain.entries, plain.n);
+		}
+		free_entries(&plain);
 
 		for (fi = 0; fi < nfiles; fi++) {
 			struct stat st;
