@@ -378,6 +378,31 @@
                      }
                      RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 2 );
               '')
+              (pkgs.writeText "wine-process-owned-file-locks.patch" ''
+                diff --git a/server/fd.c b/server/fd.c
+                --- a/server/fd.c
+                +++ b/server/fd.c
+                @@ -1476,7 +1476,9 @@
+                     LIST_FOR_EACH_ENTRY( lock, &fd->inode->locks, struct file_lock, inode_entry )
+                     {
+                         if (!lock_overlaps( lock, start, end )) continue;
+                -        if (shared && (lock->shared || lock->fd == fd)) continue;
+                +        /* A child can inherit the fd, but it does not inherit its parent's access. */
+                +        if (shared && (lock->shared ||
+                +                       (lock->fd == fd && lock->process == current->process))) continue;
+                         /* found one */
+                         if (!wait)
+                         {
+                @@ -1506,7 +1508,7 @@
+                     /* find an existing lock with the exact same parameters */
+                     LIST_FOR_EACH_ENTRY( lock, &fd->locks, struct file_lock, fd_entry )
+                     {
+                -        if ((lock->start == start) && (lock->end == end))
+                +        if (lock->process == current->process && lock->start == start && lock->end == end)
+                         {
+                             remove_lock( lock, 1 );
+                             return;
+              '')
             ];
 
             # `wineWow64Packages.minimal`'s own configureFlags picks
