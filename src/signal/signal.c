@@ -685,6 +685,11 @@ int raise(int sig)
 	__sig_lock();
 	r = __raise_thread_internal(sig);
 	__sig_unlock();
+#ifdef _WIN32
+	/* A loop raising signals may reach no other alertable wait. Let the
+	 * thread dispatch queued pthread_kill APCs outside the signal lock. */
+	if (r >= 0) __plat_thread_alertable_yield();
+#endif
 	return r < 0 ? -1 : 0;
 }
 
