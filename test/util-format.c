@@ -616,6 +616,12 @@ int main(int argc, char **argv)
 
 	test_csplit_line_number();
 	test_csplit_regex_split();
+	{
+		char *args[] = { "csplit", "-f", "scratch/read_", "scratch", "1", 0 };
+		CHECK(run(csplit_path, args) != 0);
+		CHECK(err_contains("scratch"));
+		CHECK(access("scratch/read_00", F_OK) != 0);
+	}
 	test_csplit_no_match_is_an_error_and_cleans_up();
 	test_csplit_dash_k_keeps_partial_output();
 	test_csplit_repeat_operand_refused();
