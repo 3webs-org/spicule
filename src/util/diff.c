@@ -102,14 +102,17 @@
 struct dline { const char *never_null s; size_t len; };
 
 /* 0, or the error number that stopped the read. */
-static int read_whole_stream(FILE *f, char **out withtok(heap_allocated),
+static int read_whole_stream(FILE *f, char **out withtok(heap_allocated) out_only,
                              size_t *outlen)
     __attribute__((nonnull(1, 2, 3)));
-static int read_whole_stream(FILE *f, char **out withtok(heap_allocated),
+static int read_whole_stream(FILE *f, char **out withtok(heap_allocated) out_only,
                              size_t *outlen)
 {
 	size_t cap = 65536, len = 0;
 	char *buf;
+
+	*out = 0;
+	*outlen = 0;
 	if (ferror(f)) return EIO;
 	buf = malloc(cap);
 	if (!buf) return ENOMEM;
@@ -138,18 +141,18 @@ static int read_whole_stream(FILE *f, char **out withtok(heap_allocated),
 	return 0;
 }
 
-static struct dline *dline_grow(struct dline *out, size_t *cap, size_t used)
-    __attribute__((nonnull(2)));
-withtok(heap_allocated)
-static struct dline *dline_grow(struct dline *out, size_t *cap, size_t used)
+static int dline_grow(struct dline **out withtok(heap_allocated), size_t *cap, size_t used)
+    __attribute__((nonnull(1, 2)));
+static int dline_grow(struct dline **out withtok(heap_allocated), size_t *cap, size_t used)
 {
 	size_t newcap;
 	struct dline *g;
-	if (!__util_array_capacity(*cap, used, 1, 256, sizeof *out, &newcap)) return 0;
-	g = __util_reallocarray(out, newcap, sizeof *out);
+	if (!__util_array_capacity(*cap, used, 1, 256, sizeof **out, &newcap)) return 0;
+	g = __util_reallocarray(*out, newcap, sizeof **out);
 	if (!g) return 0;
+	*out = g;
 	*cap = newcap;
-	return g;
+	return 1;
 }
 
 /* Splits `buf` (length `len`) into lines with the trailing '\n' of each
@@ -174,10 +177,8 @@ static struct dline *split_lines(const char *buf, size_t len, size_t *nout, int 
 	*noeol = 0;
 	for (i = 0; i < len; i++) {
 		if (buf[i] == '\n') {
-			if (n >= cap) {
-				struct dline *g = dline_grow(out, &cap, n);
-				if (!g) { free(out); *nout = 0; return 0; }
-				out = g;
+			if (n >= cap && !dline_grow(&out, &cap, n)) {
+				free(out); *nout = 0; return 0;
 			}
 			out[n].s = buf + start;
 			out[n].len = i - start;
@@ -186,10 +187,8 @@ static struct dline *split_lines(const char *buf, size_t len, size_t *nout, int 
 		}
 	}
 	if (start < len) {
-		if (n >= cap) {
-			struct dline *g = dline_grow(out, &cap, n);
-			if (!g) { free(out); *nout = 0; return 0; }
-			out = g;
+		if (n >= cap && !dline_grow(&out, &cap, n)) {
+			free(out); *nout = 0; return 0;
 		}
 		out[n].s = buf + start;
 		out[n].len = len - start;
@@ -304,11 +303,11 @@ static int editop_push(struct editop **ops withtok(heap_allocated), size_t *cap,
  * line consumed from whichever file it came from). */
 static int myers_build_ops(const struct dline *a, long n, int noeol_a,
 	const struct dline *b, long m, int noeol_b,
-	int bflag, struct editop **out_ops withtok(heap_allocated), size_t *out_nops)
+	int bflag, struct editop **out_ops withtok(heap_allocated) out_only, size_t *out_nops)
     __attribute__((nonnull(8, 9)));
 static int myers_build_ops(const struct dline *a, long n, int noeol_a,
 	const struct dline *b, long m, int noeol_b,
-	int bflag, struct editop **out_ops withtok(heap_allocated), size_t *out_nops)
+	int bflag, struct editop **out_ops withtok(heap_allocated) out_only, size_t *out_nops)
 {
 	long max;
 	long vsize, off, d, found_d = -1;
@@ -477,6 +476,7 @@ static int hunk_push(struct hunk **hunks withtok(heap_allocated), size_t *cap, s
  * not be mistaken for hunk_push() having failed to allocate. */
 static struct hunk *build_hunks(const struct editop *ops, size_t nops, size_t *out_n, int *ok)
     __attribute__((nonnull(3, 4)));
+withtok(heap_allocated)
 static struct hunk *build_hunks(const struct editop *ops, size_t nops, size_t *out_n, int *ok)
 {
 	struct hunk *hunks = 0;
@@ -726,6 +726,7 @@ static int group_push(struct group **groups withtok(heap_allocated), size_t *cap
 static struct group *build_groups(const struct hunk *hunks, size_t nh, size_t context,
 	size_t na, size_t nb, size_t *out_ng)
     __attribute__((nonnull(1, 6)));
+withtok(heap_allocated)
 static struct group *build_groups(const struct hunk *hunks, size_t nh, size_t context,
 	size_t na, size_t nb, size_t *out_ng)
 {
@@ -913,6 +914,7 @@ static int diff_files(const char *path1 withtok(null_terminated), const char *pa
 	err = read_whole_stream(f1, &buf1, &len1);
 	if (err) {
 		__util_diagf("diff: %s: %s\n", path1, strerror(err));
+		free(buf1);
 		if (!is_stdin1) (void)fclose(f1);
 		if (!is_stdin2) (void)fclose(f2);
 		return 2;
@@ -922,6 +924,7 @@ static int diff_files(const char *path1 withtok(null_terminated), const char *pa
 	if (err) {
 		__util_diagf("diff: %s: %s\n", path2, strerror(err));
 		free(buf1);
+		free(buf2);
 		if (!is_stdin2) (void)fclose(f2);
 		return 2;
 	}
@@ -934,6 +937,7 @@ static int diff_files(const char *path1 withtok(null_terminated), const char *pa
 
 	if (!myers_build_ops(a, (long)na, noeol_a, b, (long)nb, noeol_b, opts->bflag, &ops, &nops)) {
 		__util_diagf("diff: out of memory\n");
+		free(ops);
 		free(a); free(b); free(buf1); free(buf2);
 		return 2;
 	}
@@ -1064,37 +1068,54 @@ static void free_namelist(struct namelist *l)
 	size_t i;
 	for (i = 0; i < l->n; i++) free(l->names[i]);
 	free(l->names);
+	l->names = 0;
+	l->n = 0;
 }
 
-static int list_dir_sorted(const char *path, struct namelist *out)
+static int list_dir_sorted(const char *path, struct namelist *out out_only)
     __attribute__((nonnull(2)));
-static int list_dir_sorted(const char *path, struct namelist *out)
+static int list_dir_sorted(const char *path, struct namelist *out out_only)
 {
 	DIR *dp;
 	struct dirent *d;
 	char **names = 0;
 	size_t cap = 0, n = 0;
+	int saved_errno;
 
 	out->names = 0; out->n = 0;
 	dp = opendir(path);
 	if (!dp) return 0;
-	while ((d = readdir(dp)) != 0) {
-		size_t namelen = strnlen(d->d_name, sizeof d->d_name);
+	for (;;) {
+		size_t namelen;
 		char *dup;
+
+		errno = 0;
+		d = readdir(dp);
+		if (!d) {
+			if (errno) goto fail;
+			break;
+		}
+		namelen = strnlen(d->d_name, sizeof d->d_name);
 		if (namelen == sizeof d->d_name) continue;
 		if ((namelen == 1 && d->d_name[0] == '.') ||
 		    (namelen == 2 && d->d_name[0] == '.' && d->d_name[1] == '.')) continue;
 		if (n >= cap) {
 			size_t newcap;
 			char **g;
-			if (!__util_array_capacity(cap, n, 1, 32, sizeof *names, &newcap)) goto fail;
+			if (!__util_array_capacity(cap, n, 1, 32, sizeof *names, &newcap)) {
+				errno = ENOMEM;
+				goto fail;
+			}
 			g = __util_reallocarray(names, newcap, sizeof *names);
 			if (!g) goto fail;
 			names = g; cap = newcap;
 		}
 		{
 			size_t bytes;
-			if (!__util_size_add(namelen, 1, &bytes)) goto fail;
+			if (!__util_size_add(namelen, 1, &bytes)) {
+				errno = ENOMEM;
+				goto fail;
+			}
 			dup = malloc(bytes);
 			if (!dup) goto fail;
 			memcpy(dup, d->d_name, bytes);
@@ -1111,17 +1132,19 @@ static int list_dir_sorted(const char *path, struct namelist *out)
 		 * class as awk_parse.c's mknode() comment). */
 	}
 	(void)closedir(dp);
-	qsort(names, n, sizeof *names, namecmp);
+	if (n > 1) qsort(names, n, sizeof *names, namecmp);
 	out->names = names; out->n = n;
 	return 1;
 
 fail:
+	saved_errno = errno;
 	{
 		size_t i;
 		for (i = 0; i < n; i++) free(names[i]);
 	}
 	free(names);
 	(void)closedir(dp);
+	errno = saved_errno;
 	return 0;
 }
 
@@ -1131,8 +1154,17 @@ static int diff_dirs(const char *d1, const char *d2, const struct diff_opts *opt
 	size_t i1 = 0, i2 = 0;
 	int any_diff = 0, had_error = 0;
 
-	if (!list_dir_sorted(d1, &l1)) { __util_diagf("diff: %s: %s\n", d1, strerror(errno)); return 2; }
-	if (!list_dir_sorted(d2, &l2)) { __util_diagf("diff: %s: %s\n", d2, strerror(errno)); free_namelist(&l1); return 2; }
+	if (!list_dir_sorted(d1, &l1)) {
+		__util_diagf("diff: %s: %s\n", d1, strerror(errno));
+		free_namelist(&l1);
+		return 2;
+	}
+	if (!list_dir_sorted(d2, &l2)) {
+		__util_diagf("diff: %s: %s\n", d2, strerror(errno));
+		free_namelist(&l1);
+		free_namelist(&l2);
+		return 2;
+	}
 
 	while (i1 < l1.n || i2 < l2.n) {
 		int cmp;
