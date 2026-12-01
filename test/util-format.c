@@ -600,6 +600,11 @@ int main(int argc, char **argv)
 	test_od_j_skip_and_N_count();
 	test_od_j_skip_offset_reflects_skip();
 	test_od_invalid_type_is_an_error();
+	{
+		char *args[] = { "od", "scratch", 0 };
+		CHECK(run(od_path, args) != 0);
+		CHECK(err_contains("scratch"));
+	}
 
 	test_pr_dash_t_pads_short_page();
 	test_pr_header_contains_name_and_page();
