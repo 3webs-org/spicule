@@ -549,11 +549,11 @@ static int strip_pe(const unsigned char *buf, size_t size,
 /* ==== driver =============================================================== */
 
 static int read_whole_file(const char *path,
-                           unsigned char **out withtok(heap_allocated),
+                           unsigned char **out withtok(heap_allocated) out_only,
                            size_t *outsize)
     __attribute__((nonnull(2, 3)));
 static int read_whole_file(const char *path,
-                           unsigned char **out withtok(heap_allocated),
+                           unsigned char **out withtok(heap_allocated) out_only,
                            size_t *outsize)
 {
 	FILE *f;
