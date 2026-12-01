@@ -38,18 +38,21 @@
 #include "util.h"
 #include "uucode.h"
 
-static size_t chomp(char *s, size_t n)
+static size_t chomp(char *s withtok(readable_span(n)) withtok(writable_span(n)), size_t n)
     __attribute__((nonnull(1)));
-static size_t chomp(char *s, size_t n)
+static size_t chomp(char *s withtok(readable_span(n)) withtok(writable_span(n)), size_t n)
 {
-	while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0;
-	return n;
+	size_t len = n;
+	while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r')) s[--len] = 0;
+	return len;
 }
 
 /* Decodes one data line (`have` bytes, already chomped) into `out`, up to
  * `n` real bytes (uuencode.c's own length prefix, parsed by the caller).
  * Returns 0 on success, -1 (diagnostic already written) on a malformed
  * or truncated line. */
+static int decode_line(const char *prog, const char *line, size_t have,
+                       unsigned n, FILE *out) __attribute__((nonnull(1, 2, 5)));
 static int decode_line(const char *prog, const char *line, size_t have,
                        unsigned n, FILE *out) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
@@ -98,11 +101,11 @@ int __util_uudecode_main(
 	int i = 1, has_input;
 	const char *out_override = 0, *in_path = 0;
 	FILE *in, *out = NULL;
-	char header[1024], line[1024];
+	char pathname[1024], line[1024];
 	int found_begin = 0, terminated = 0, status = 0;
 	unsigned long mode_val;
 	char *p, *end;
-	const char *filename, *outname;
+	const char *outname;
 
 	for (; i < argc; i++) {
 		if (argv[i][0] != '-' || !argv[i][1]) break;
@@ -126,28 +129,30 @@ int __util_uudecode_main(
 		return 1;
 	}
 
-	while (fgets(header, sizeof header, in)) {
-		(void)chomp(header, strnlen(header, sizeof header));
-		if (!strncmp(header, "begin ", 6)) { found_begin = 1; break; }
+	while (fgets(line, sizeof line, in)) {
+		(void)chomp(line, strnlen(line, sizeof line));
+		if (!strncmp(line, "begin ", 6)) { found_begin = 1; break; }
 	}
 	if (!found_begin) {
 		__util_diagf("uudecode: %s: no valid \"begin\" line found\n", in_path ? in_path : "stdin");
 		goto fail;
 	}
 
-	p = header + 6;
+	p = line + 6;
 	mode_val = strtoul(p, &end, 8);
 	if (end == p || *end != ' ') {
 		__util_diagf("uudecode: %s: malformed begin line\n", in_path ? in_path : "stdin");
 		goto fail;
 	}
 	while (*end == ' ') end++;
-	filename = end;
-	if (!*filename) {
+	if (!*end) {
 		__util_diagf("uudecode: %s: begin line has no filename\n", in_path ? in_path : "stdin");
 		goto fail;
 	}
-	outname = out_override ? out_override : filename;
+	/* Keep the header pathname after reusing line for the data records. */
+	strcpy(pathname, "");
+	strncat(pathname, end, sizeof pathname - strlen(pathname) - 1);
+	outname = out_override ? out_override : pathname;
 
 	out = fopen(outname, "wb");
 	if (!out) {
