@@ -165,7 +165,16 @@ static const char *const m4_builtin_names[BI_COUNT] = {
  * cap existed (verified with N=200000). Each ev_*() frame is small
  * (unlike the dispatch chain's wbuf[256]), so this can afford to be
  * generous while still being a hard, finite bound. */
+/* Leave room in a PE executable's 1 MiB stack reserve for the calling
+ * macro expansion. The ARM64 TinyCC precedence chain uses about 3 KiB
+ * per level of parentheses. */
+#if defined(_WIN32) && defined(__aarch64__)
+#define M4_EVAL_MAX_DEPTH 192
+#elif defined(_WIN32)
+#define M4_EVAL_MAX_DEPTH 512
+#else
 #define M4_EVAL_MAX_DEPTH 2500
+#endif
 
 /* ==== growable byte buffer ================================================== */
 
