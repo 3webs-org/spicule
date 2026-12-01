@@ -313,15 +313,11 @@ int __util_csplit_main(
 		}
 		if (!strcmp(a, "-n")) {
 			char *end;
-			long v;
+			long long v;
 			if (i + 1 >= argc) { __util_diagf("csplit: -n: option requires an argument\n"); return 1; }
-			v = strtol(argv[++i], &end, 10);
-			/* Same cast-before-validate hazard as the line_no operand
-			 * below: check the un-narrowed `long` against INT_MAX before
-			 * ever casting to `int`, so a digit count too large to be a
-			 * real `int` is rejected outright rather than silently
-			 * wrapping into some small (or negative) value that then
-			 * slips past the `ndigits <= 0` check. */
+			v = strtoll(argv[++i], &end, 10);
+			/* Parse wider than int even on ILP32 and LLP64, where a
+			 * saturated strtol result equals a valid INT_MAX. */
 			if (*end || v <= 0 || v > INT_MAX) { __util_diagf("csplit: -n: invalid digit count\n"); return 1; }
 			ndigits = (int)v;
 			continue;
