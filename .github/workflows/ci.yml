@@ -632,7 +632,9 @@ jobs:
           CLANG_TIDY: clang-tidy-18
           LINT_TIDY_EXACT: "1"
           LINT_ARCHS: ${{ matrix.archs }}
-        run: nix develop --command bash -c 'tools/lint.sh ${{ matrix.stage }}'
+        # The cache can throttle concurrent matrix downloads. Build any
+        # affected dependency locally so the lint stage can still run.
+        run: nix develop --fallback --command bash -c 'tools/lint.sh ${{ matrix.stage }}'
       - name: Upload lint logs
         if: always()
         uses: actions/upload-artifact@v7
