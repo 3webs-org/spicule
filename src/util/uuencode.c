@@ -82,12 +82,6 @@ int __util_uuencode_main(
 		decode_name = argv[i];
 		in = stdin;
 	} else if (noperands == 2) {
-		/* Checker gap (spicule.ResourceLeak): the fclose()s below are
-		 * already gated on this same `src_path` (set right here, never
-		 * reassigned) rather than on `in != stdin` -- but the checker
-		 * can't prove argv[i], i < argc, is non-null, so it still
-		 * explores a (real-world impossible) path where src_path reads
-		 * back null and reports the fopen() below as never released. */
 		src_path = argv[i];
 		decode_name = argv[i + 1];
 		in = fopen(src_path, "rb");
@@ -100,7 +94,7 @@ int __util_uuencode_main(
 		return 1;
 	}
 
-	if (src_path) {
+	if (noperands == 2) {
 		struct stat st;
 		if (fstat(fileno(in), &st) == 0) mode = st.st_mode & 0777;
 	}
@@ -111,12 +105,12 @@ int __util_uuencode_main(
 	if (ferror(in)) {
 		__util_diagf("uuencode: %s: %s\n", src_path ? src_path : "stdin", strerror(errno));
 		/* The input error is primary; close is cleanup only. */
-		if (src_path) (void)fclose(in);
+		if (noperands == 2) (void)fclose(in);
 		return 1;
 	}
 
 	printf("`\nend\n");
-	if (src_path && fclose(in) != 0) status = 1;
+	if (noperands == 2 && fclose(in) != 0) status = 1;
 	if (fflush(stdout) != 0) status = 1;
 	return status;
 }

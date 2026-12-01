@@ -46,17 +46,6 @@ static size_t chomp(char *s, size_t n)
 	return n;
 }
 
-/* Shared cleanup for early-exit failure paths below: closes `in` if it
- * came from a real path (not stdin), and always returns 1. Caller has
- * already written the diagnostic. */
-static int uudecode_fail_in(const char *in_path, FILE *in)
-    __attribute__((nonnull(2)));
-static int uudecode_fail_in(const char *in_path, FILE *in)
-{
-	if (in_path) (void)fclose(in);
-	return 1;
-}
-
 /* Decodes one data line (`have` bytes, already chomped) into `out`, up to
  * `n` real bytes (uuencode.c's own length prefix, parsed by the caller).
  * Returns 0 on success, -1 (diagnostic already written) on a malformed
@@ -106,10 +95,10 @@ static int decode_line(const char *prog, const char *line, size_t have,
 int __util_uudecode_main(
 	int argc, char **argv elements_withtok(null_terminated, argc))
 {
-	int i = 1;
+	int i = 1, has_input;
 	const char *out_override = 0, *in_path = 0;
-	FILE *in, *out;
-	char line[1024];
+	FILE *in, *out = NULL;
+	char header[1024], line[1024];
 	int found_begin = 0, terminated = 0, status = 0;
 	unsigned long mode_val;
 	char *p, *end;
@@ -126,43 +115,44 @@ int __util_uudecode_main(
 		__util_diagf("uudecode: %s: invalid option\n", argv[i]);
 		return 1;
 	}
-	if (i < argc) in_path = argv[i++];
+	has_input = i < argc;
+	if (has_input) in_path = argv[i++];
 	if (i < argc) { __util_diagf("uudecode: too many operands\n"); return 1; }
 
-	in = in_path ? fopen(in_path, "rb") : stdin;
+	in = has_input ? fopen(in_path, "rb") : stdin;
 	if (!in) {
 		int saved = errno;
 		__util_diagf("uudecode: %s: %s\n", in_path, strerror(saved));
 		return 1;
 	}
 
-	while (fgets(line, sizeof line, in)) {
-		(void)chomp(line, strnlen(line, sizeof line));
-		if (!strncmp(line, "begin ", 6)) { found_begin = 1; break; }
+	while (fgets(header, sizeof header, in)) {
+		(void)chomp(header, strnlen(header, sizeof header));
+		if (!strncmp(header, "begin ", 6)) { found_begin = 1; break; }
 	}
 	if (!found_begin) {
 		__util_diagf("uudecode: %s: no valid \"begin\" line found\n", in_path ? in_path : "stdin");
-		return uudecode_fail_in(in_path, in);
+		goto fail;
 	}
 
-	p = line + 6;
+	p = header + 6;
 	mode_val = strtoul(p, &end, 8);
 	if (end == p || *end != ' ') {
 		__util_diagf("uudecode: %s: malformed begin line\n", in_path ? in_path : "stdin");
-		return uudecode_fail_in(in_path, in);
+		goto fail;
 	}
 	while (*end == ' ') end++;
 	filename = end;
 	if (!*filename) {
 		__util_diagf("uudecode: %s: begin line has no filename\n", in_path ? in_path : "stdin");
-		return uudecode_fail_in(in_path, in);
+		goto fail;
 	}
 	outname = out_override ? out_override : filename;
 
 	out = fopen(outname, "wb");
 	if (!out) {
 		__util_diagf("uudecode: %s: %s\n", outname, strerror(errno));
-		return uudecode_fail_in(in_path, in);
+		goto fail;
 	}
 
 	while (fgets(line, sizeof line, in)) {
@@ -199,10 +189,11 @@ int __util_uudecode_main(
 	}
 
 	if (fclose(out) < 0) {
+		out = NULL;
 		__util_diagf("uudecode: %s: %s\n", outname, strerror(errno));
-		return uudecode_fail_in(in_path, in);
+		goto fail;
 	}
-	if (in_path && fclose(in) < 0) {
+	if (has_input && fclose(in) < 0) {
 		__util_diagf("uudecode: %s: %s\n", in_path, strerror(errno));
 		status = 1;
 	}
@@ -216,7 +207,7 @@ int __util_uudecode_main(
 fail:
 	/* Diagnostic already written by the failing step; these closes are
 	 * cleanup only. */
-	(void)fclose(out);
-	if (in_path) (void)fclose(in);
+	if (out) (void)fclose(out);
+	if (has_input) (void)fclose(in);
 	return 1;
 }
