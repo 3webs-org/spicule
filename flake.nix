@@ -82,6 +82,77 @@
                  }
                  #endif
               '')
+              (pkgs.writeText "tcc-pe-tls-alignment.patch" ''
+                diff --git a/tccpe.c b/tccpe.c
+                --- a/tccpe.c
+                +++ b/tccpe.c
+                @@ -448,6 +448,7 @@
+                     DWORD tls_dir;
+                     DWORD tls_data;
+                     DWORD tls_size;
+                +    DWORD tls_align;
+                     int subsystem;
+                     DWORD section_align;
+                     DWORD file_align;
+                @@ -1522,7 +1523,10 @@
+                     d->AddressOfIndex = pe->tls_data;
+                     d->AddressOfCallBacks = pe->tls_data + PTR_SIZE;
+                     d->SizeOfZeroFill = 0;
+                -    d->Characteristics = 0;
+                +    /* IMAGE_SCN_ALIGN_1BYTES is 1 << 20; each doubling adds one. */
+                +    for (n = 1, c = pe->tls_align; c > 1; c >>= 1)
+                +        ++n;
+                +    d->Characteristics = (DWORD)n << 20;
+                     /* to reuse logic from linux in xxx-link.c */
+                     s1->tls_end = s1->tls_start;
+                 }
+                @@ -1589,8 +1593,14 @@
+                         for (n = i; n > 1 && k < (c = sec_cls[n - 1]); --n)
+                             sec_cls[n] = c, sec_order[n] = sec_order[n - 1];
+                         sec_cls[n] = k, sec_order[n] = i;
+                -        if (k == sec_tls)
+                +        if (k == sec_tls) {
+                             pe->tls_size = sizeof (IMAGE_TLS_DIRECTORY);
+                +            pe->tls_align = umax(pe->tls_align, s->sh_addralign);
+                +        }
+                +    }
+                +    if (pe->tls_align > 8192) {
+                +        tcc_free(sec_order);
+                +        return tcc_error_noabort("TLS alignment exceeds the PE limit of 8192 bytes");
+                     }
+                     si = NULL;
+                     addr = pe->imagebase + 1;
+                @@ -1602,12 +1612,16 @@
+                             c = sec_data;
+
+                         if (si && c == si->cls && c != sec_debug) {
+                -            /* merge with previous section */
+                -            s->sh_addr = addr = ((addr - 1) | (16 - 1)) + 1;
+                +            /* Every TLS subsection must stay aligned relative to its template. */
+                +            DWORD align = c == sec_tls ? umax(16, s->sh_addralign) : 16;
+                +            addr = ((addr - 1) | (align - 1)) + 1;
+                         } else {
+                             si = NULL;
+                -            s->sh_addr = addr = pe_virtual_align(pe, addr);
+                +            addr = pe_virtual_align(pe, addr);
+                +            if (c == sec_tls && pe->tls_align > pe->section_align)
+                +                addr = ((addr - 1) | (pe->tls_align - 1)) + 1;
+                         }
+                +        s->sh_addr = addr;
+
+                         if (NULL == pe->thunk
+                             && c == (data_section == rodata_section ? sec_data : sec_rdata))
+                @@ -2599,7 +2613,8 @@
+                     if (s1->nb_errors)
+                         goto done;
+                     if (filename) {
+                -        pe_assign_addresses(&pe);
+                +        if (pe_assign_addresses(&pe) < 0)
+                +            goto done;
+                         relocate_syms(s1, s1->symtab, 0);
+                         if (s1->nb_errors)
+                             goto done;
+              '')
             ];
 
             # perl (texi2pod.pl) and texinfo (makeinfo) build tcc.1/
@@ -208,7 +279,106 @@
               rev = "52fef96f65a73013ee922e8143f22575ec727e21";
               hash = "sha256-0WApht2wtfugN0lby3wbZPcqov1BTodGQMCDIlJ+D2E=";
             };
-            patches = [ ];
+            patches = [
+              (pkgs.writeText "wine-pe-tls-alignment.patch" ''
+                diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+                --- a/dlls/ntdll/loader.c
+                +++ b/dlls/ntdll/loader.c
+                @@ -1322,6 +1322,42 @@
+                     return TRUE;
+                 }
+
+                +/* TLS alignment is encoded as log2(bytes) + 1 in Characteristics.
+                + * Keep the original heap allocation immediately before the aligned block,
+                + * so the replacement and thread-exit paths can free it without metadata
+                + * from the module directory (which may already have been unloaded). */
+                +static void *alloc_tls_data( const IMAGE_TLS_DIRECTORY *dir )
+                +{
+                +    SIZE_T raw_size, zero_size = dir->SizeOfZeroFill;
+                +    SIZE_T alignment = 2 * sizeof(void *), overhead;
+                +    UINT encoded = (dir->Characteristics >> 20) & 15;
+                +    void *heap_ptr, *data;
+                +
+                +    if (encoded && encoded < 15)
+                +    {
+                +        SIZE_T requested = (SIZE_T)1 << (encoded - 1);
+                +        if (requested > alignment) alignment = requested;
+                +    }
+                +    if (dir->EndAddressOfRawData < dir->StartAddressOfRawData) return NULL;
+                +    raw_size = dir->EndAddressOfRawData - dir->StartAddressOfRawData;
+                +    overhead = sizeof(void *) + alignment - 1;
+                +    if (zero_size > ~(SIZE_T)0 - overhead ||
+                +        raw_size > ~(SIZE_T)0 - overhead - zero_size) return NULL;
+                +    if (!(heap_ptr = RtlAllocateHeap( GetProcessHeap(), 0, raw_size + zero_size + overhead )))
+                +        return NULL;
+                +
+                +    data = (void *)(((ULONG_PTR)heap_ptr + overhead) & ~(ULONG_PTR)(alignment - 1));
+                +    ((void **)data)[-1] = heap_ptr;
+                +    if (raw_size) memcpy( data, (const void *)dir->StartAddressOfRawData, raw_size );
+                +    if (zero_size) memset( (char *)data + raw_size, 0, zero_size );
+                +    return data;
+                +}
+                +
+                +static void free_tls_data( void *data )
+                +{
+                +    if (data) RtlFreeHeap( GetProcessHeap(), 0, ((void **)data)[-1] );
+                +}
+                +
+                 /*************************************************************************
+                  *		alloc_tls_slot
+                  *
+                @@ -1397,15 +1433,16 @@
+                             /* FIXME: can't free old block here, should be freed at thread exit */
+                         }
+
+                -        if (!(new_ptr = RtlAllocateHeap( GetProcessHeap(), 0, size + dir->SizeOfZeroFill ))) return -1;
+                -        memcpy( new_ptr, (void *)dir->StartAddressOfRawData, size );
+                -        memset( (char *)new_ptr + size, 0, dir->SizeOfZeroFill );
+                +        if (!(new_ptr = alloc_tls_data( dir )))
+                +        {
+                +            NtClose( thread );
+                +            return FALSE;
+                +        }
+
+                         TRACE( "thread %04lx slot %lu: %lu/%lu bytes at %p\n",
+                                HandleToULong(teb->ClientId.UniqueThread), i, size, dir->SizeOfZeroFill, new_ptr );
+
+                -        RtlFreeHeap( GetProcessHeap(), 0,
+                -                     InterlockedExchangePointer( (void **)teb->ThreadLocalStoragePointer + i, new_ptr ));
+                +        free_tls_data( InterlockedExchangePointer( (void **)teb->ThreadLocalStoragePointer + i, new_ptr ));
+                     }
+                     if (thread) NtClose( thread );
+
+                @@ -1626,15 +1663,12 @@
+                         size = dir->EndAddressOfRawData - dir->StartAddressOfRawData;
+                         if (!size && !dir->SizeOfZeroFill) continue;
+
+                -        if (!(pointers[i] = RtlAllocateHeap( GetProcessHeap(), 0, size + dir->SizeOfZeroFill )))
+                -        {
+                -            while (i) RtlFreeHeap( GetProcessHeap(), 0, pointers[--i] );
+                +        if (!(pointers[i] = alloc_tls_data( dir )))
+                +        {
+                +            while (i) free_tls_data( pointers[--i] );
+                             RtlFreeHeap( GetProcessHeap(), 0, pointers );
+                             return STATUS_NO_MEMORY;
+                         }
+                -        memcpy( pointers[i], (void *)dir->StartAddressOfRawData, size );
+                -        memset( (char *)pointers[i] + size, 0, dir->SizeOfZeroFill );
+                -
+                         TRACE( "slot %u: %u/%lu bytes at %p\n", i, size, dir->SizeOfZeroFill, pointers[i] );
+                     }
+                     NtCurrentTeb()->ThreadLocalStoragePointer = pointers;
+                @@ -3997,7 +4031,7 @@
+                     if ((pointers = NtCurrentTeb()->ThreadLocalStoragePointer))
+                     {
+                         NtCurrentTeb()->ThreadLocalStoragePointer = NULL;
+                -        for (i = 0; i < tls_module_count; i++) RtlFreeHeap( GetProcessHeap(), 0, pointers[i] );
+                +        for (i = 0; i < tls_module_count; i++) free_tls_data( pointers[i] );
+                         RtlFreeHeap( GetProcessHeap(), 0, pointers );
+                     }
+                     RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 2 );
+              '')
+            ];
 
             # `wineWow64Packages.minimal`'s own configureFlags picks
             # --enable-archs by *build host* arch (pkgs/applications/
