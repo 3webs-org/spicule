@@ -125,21 +125,6 @@ static void skip_filler(struct awk_lexer *lx)
 	}
 }
 
-static char *dupn(const char *s, size_t n)
-    __attribute__((nonnull(1)));
-static char *dupn(const char *s, size_t n)
-{
-	char *r;
-	size_t bytes;
-	if (!__util_size_add(n, 1, &bytes)) return NULL;
-	r = malloc(bytes);
-	if (!r) return NULL;
-	unsafe_assume_readable_span(s, n);
-	memcpy(r, s, n);
-	r[n] = 0;
-	return r;
-}
-
 /* Grows *buf and *cap by at least one byte for *n to write into; returns 0
  * on allocation failure (buffer left usable, just not grown). */
 static int growbuf(char **buf, size_t *cap, size_t n)
@@ -369,7 +354,7 @@ int awk_lex_next(struct awk_lexer *lx, struct awk_token *out)
 		size_t i;
 		while (isalnum((unsigned char)peekc(lx)) || peekc(lx) == '_') lx->pos++;
 		{
-			char *name = dupn(lx->src + start, lx->pos - start);
+			char *name = strndup(lx->src + start, lx->pos - start);
 			if (!name) { lex_err(lx, "awk: out of memory"); return -1; }
 			for (i = 0; i < sizeof keywords / sizeof keywords[0]; i++) {
 				if (!strcmp(keywords[i].name, name)) {
