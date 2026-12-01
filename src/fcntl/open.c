@@ -38,10 +38,18 @@ int __open_handle(int dirfd, const char *path, int flags, unsigned mode,
 	 * overlay/path-resolution/$LXMOD machinery below it. */
 	if (!strncmp(path, "/dev/", 5)) {
 		int fd = -1;
-		if (!strcmp(path, "/dev/stdin")) fd = 0;
-		else if (!strcmp(path, "/dev/stdout")) fd = 1;
-		else if (!strcmp(path, "/dev/stderr")) fd = 2;
-		else if (!strncmp(path, "/dev/fd/", 8)) { fd = 0; { const char *q = path + 8; while (*q >= '0' && *q <= '9') fd = fd * 10 + *q++ - '0'; if (*q) fd = -1; } }
+		if (!strncmp(path, "/dev/stdin", sizeof "/dev/stdin")) fd = 0;
+		else if (!strncmp(path, "/dev/stdout", sizeof "/dev/stdout")) fd = 1;
+		else if (!strncmp(path, "/dev/stderr", sizeof "/dev/stderr")) fd = 2;
+		else if (!strncmp(path, "/dev/fd/", 8)) {
+			const char *digit = path + 8;
+			int value = 0;
+
+			for (; *digit >= '0' && *digit <= '9'; digit++) {
+				if (value < FD_MAX) value = value * 10 + (*digit - '0');
+			}
+			if (digit != path + 8 && !*digit) fd = value;
+		}
 		if (fd >= 0) {
 			struct __fd *f = __fd_get(fd);
 			if (!f) return -1;

@@ -25,7 +25,7 @@
 
 static int append_missing(struct __fd *restrict f,
 	struct dirent *out, size_t size)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 static int append_missing(struct __fd *restrict f,
 	struct dirent *out, size_t size)
 {
