@@ -166,11 +166,13 @@ static uint64_t align_up(uint64_t v, uint64_t align)
  * failure return is a genuine allocation failure. `*changed` reports
  * whether anything was actually removed, for the caller's own
  * diagnostic, not for correctness. */
+out_on_success
 static int strip_elf(const unsigned char *buf, size_t size,
-                      unsigned char **out, size_t *outsize, int *changed)
+                      unsigned char **out withtok(heap_allocated) out_only, size_t *outsize, int *changed)
     __attribute__((nonnull(1, 3, 4, 5)));
+out_on_success
 static int strip_elf(const unsigned char *buf, size_t size,
-                      unsigned char **out, size_t *outsize, int *changed)
+                      unsigned char **out withtok(heap_allocated) out_only, size_t *outsize, int *changed)
 {
 	Elf64_Ehdr eh;
 	Elf64_Phdr *phdrs = NULL;
@@ -184,6 +186,8 @@ static int strip_elf(const unsigned char *buf, size_t size,
 	int ok_to_strip = 1;
 
 	*changed = 0;
+	*out = NULL;
+	*outsize = 0;
 
 	/* Unconditional fallback: an exact copy, used whenever this function
 	 * decides (for any reason) not to touch the input. */
@@ -346,6 +350,9 @@ static int strip_elf(const unsigned char *buf, size_t size,
 
 		if (!ob) {
 			free(phdrs); free(shdrs); free(removed); free(map); free(new_off);
+			free(*out);
+			*out = NULL;
+			*outsize = 0;
 			return -1;
 		}
 		memcpy(ob, buf, (size_t)load_limit);
@@ -452,11 +459,13 @@ static void put_le32(unsigned char *p, uint32_t v)
 	p[2] = (unsigned char)(v >> 16); p[3] = (unsigned char)(v >> 24);
 }
 
+out_on_success
 static int strip_pe(const unsigned char *buf, size_t size,
-                     unsigned char **out, size_t *outsize, int *changed)
+                     unsigned char **out withtok(heap_allocated) out_only, size_t *outsize, int *changed)
     __attribute__((nonnull(1, 3, 4, 5)));
+out_on_success
 static int strip_pe(const unsigned char *buf, size_t size,
-                     unsigned char **out, size_t *outsize, int *changed)
+                     unsigned char **out withtok(heap_allocated) out_only, size_t *outsize, int *changed)
 {
 	unsigned char *ob;
 	uint32_t lfanew, file_hdr_off, opt_off;
@@ -465,6 +474,8 @@ static int strip_pe(const unsigned char *buf, size_t size,
 	uint32_t debug_dir_off;
 
 	*changed = 0;
+	*out = NULL;
+	*outsize = 0;
 	ob = malloc(size ? size : 1);
 	if (!ob) return -1;
 	memcpy(ob, buf, size);
@@ -548,10 +559,12 @@ static int strip_pe(const unsigned char *buf, size_t size,
 
 /* ==== driver =============================================================== */
 
+out_on_success
 static int read_whole_file(const char *path,
                            unsigned char **out withtok(heap_allocated) out_only,
                            size_t *outsize)
     __attribute__((nonnull(2, 3)));
+out_on_success
 static int read_whole_file(const char *path,
                            unsigned char **out withtok(heap_allocated) out_only,
                            size_t *outsize)
@@ -560,6 +573,8 @@ static int read_whole_file(const char *path,
 	long sz;
 	unsigned char *buf;
 
+	*out = NULL;
+	*outsize = 0;
 	f = fopen(path, "rb");
 	if (!f) return -1;
 	if (fseek(f, 0, SEEK_END) != 0 || (sz = ftell(f)) < 0 || fseek(f, 0, SEEK_SET) != 0) {
@@ -572,7 +587,12 @@ static int read_whole_file(const char *path,
 	if (sz && fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
 		free(buf); (void)fclose(f); errno = EIO; return -1;
 	}
-	(void)fclose(f);
+	if (fclose(f) != 0) {
+		int saved = errno;
+		free(buf);
+		errno = saved;
+		return -1;
+	}
 	unsafe_assume_readable_span(buf, (size_t)sz);
 	*out = buf;
 	*outsize = (size_t)sz;
