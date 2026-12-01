@@ -660,6 +660,8 @@ int main(int argc, char **argv)
 	test_xargs_dash_I();
 	test_xargs_nonzero_utility_exit();
 	test_xargs_empty_input_is_a_no_op();
+	CHECK(run_sh_c("xargs echo < scratch") != 0);
+	CHECK(out_equals(""));
 	test_xargs_matches_between_builtin_and_standalone();
 
 	test_ls_default();
