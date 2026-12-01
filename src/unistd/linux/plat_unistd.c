@@ -83,6 +83,8 @@
 #define SYS_kill              129
 #define SYS_setpgid           154
 #define SYS_getpgid           155
+#define SYS_getsid            156
+#define SYS_setsid            157
 #define SYS_syncfs            267
 #define SYS_acct               89
 #define SYS_getrandom         278
@@ -112,6 +114,8 @@
 #define SYS_kill                62
 #define SYS_setpgid            109
 #define SYS_getpgid            121
+#define SYS_getsid             124
+#define SYS_setsid             112
 #define SYS_syncfs             306
 #define SYS_acct               163
 #define SYS_getrandom          318
@@ -141,6 +145,8 @@
 #define SYS_kill                 37
 #define SYS_setpgid              57
 #define SYS_getpgid            132
+#define SYS_getsid             147
+#define SYS_setsid              66
 #define SYS_syncfs             344
 #define SYS_acct                 51
 #define SYS_getrandom          355
@@ -591,6 +597,20 @@ int __plat_pgrp_is_leader(pid_t pid)
 	long ret = raw_syscall(SYS_getpgid, (long)pid, 0L, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) return 0;
 	return ret == (long)pid;
+}
+
+pid_t __plat_getsid(pid_t pid)
+{
+	long ret = raw_syscall(SYS_getsid, (long)pid, 0L, 0L, 0L, 0L, 0L);
+	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
+	return (pid_t)ret;
+}
+
+pid_t __plat_setsid(void)
+{
+	long ret = raw_syscall(SYS_setsid, 0L, 0L, 0L, 0L, 0L, 0L);
+	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
+	return (pid_t)ret;
 }
 
 int __plat_process_exists(pid_t pid)

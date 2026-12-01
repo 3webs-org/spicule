@@ -274,6 +274,11 @@ void __plat_pgrp_publish_self(pid_t self);
  * __plat_pgrp_publish_self()? */
 int __plat_pgrp_is_leader(pid_t pid);
 
+#ifdef __linux__
+pid_t __plat_getsid(pid_t pid);
+pid_t __plat_setsid(void);
+#endif
+
 /* Does a process with this pid exist, as far as this process can tell
  * (STATUS_ACCESS_DENIED counts as existing -- the process is there and
  * merely not ours to open)?  Callers handle pid 0/self/known-child

@@ -447,7 +447,7 @@ static void test_failed_exec_leaves_image_unchanged(void)
 
 int main(void)
 {
-#if !defined(_WIN32) && (!defined(__APPLE__) || defined(_SPICULE_NATIVE_BUILD))
+#if defined(_SPICULE_NATIVE_BUILD)
 	/* tools/asan-build.sh compiles this suite natively, against
 	 * fuzz/ntstubs.c rather than against ntdll: its
 	 * RtlCreateUserProcess is a real host execve(2), not NT process
