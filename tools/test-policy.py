@@ -681,7 +681,7 @@ def main() -> int:
                 f"override names unknown spicule case {rule.case}"
             )
     missing = unset_capabilities(rules, profile)
-    if missing:
+    if missing and args.command != "validate":
         print("test-policy: capability term(s) used by test/test-profiles.tsv "
               "but not set in this profile: " + ", ".join(missing),
               file=sys.stderr)

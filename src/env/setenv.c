@@ -11,22 +11,17 @@
  * ones crt1 built are too, since all of them were malloc'd.  Strings
  * given to putenv belong to the caller and are tracked so that they are
  * never freed. */
-static char **putenv_strings;
+static char **putenv_strings withtok(heap_allocated);
 static size_t nputenv;
 
 /* s is required: both call sites below pass *e straight from
  * __env_find's return, which is only ever a slot this file's own
  * name_eq-driven search already found truthy (`*e`, i.e. non-null). */
 static int is_putenv(char *s) __attribute__((nonnull(1)));
-/* putenv_strings[i] is a disclosed, deliberately unmarked residual:
- * putenv_strings is a file-static global, not a parameter of this
- * function at all (is_putenv() takes only s, already required above)
- * -- the same "global-array residual, not expressible via nonnull"
- * class d24fe86's own commit already established for this exact
- * array (and src/thread/{children,fork,wait}.c's __children[i]). */
 static int is_putenv(char *s)
 {
 	size_t i;
+	if (!putenv_strings) return 0;
 	for (i = 0; i < nputenv; i++) if (putenv_strings[i] == s) return 1;
 	return 0;
 }
@@ -42,7 +37,8 @@ int __putenv(char *s, size_t l, char *owned)
 {
 	char **e = __env_find(s, l);
 	if (e) {
-		if (!is_putenv(*e)) free(*e);
+		char *old = *e;
+		if (old && !is_putenv(old)) free(old);
 		*e = s;
 	} else {
 		size_t n = env_count(), total;
@@ -88,8 +84,9 @@ int putenv(char *s)
 	if (!__size_add_checked(nputenv, 1, &total)) return -1;
 	np = (char **)reallocarray((void *)putenv_strings, total, sizeof(char *));
 	if (!np) return -1;
+	np[total - 1] = s;
 	putenv_strings = np;
-	putenv_strings[nputenv++] = s;
+	nputenv = total;
 	return __putenv(s, l, 0);
 }
 
@@ -120,10 +117,10 @@ int unsetenv(const char *name)
  * none at the time). */
 int clearenv(void)
 {
-	char **e;
-	if (__environ) {
-		for (e = __environ; *e; e++) if (!is_putenv(*e)) free(*e);
-		__environ[0] = 0;
+	char **env = __environ;
+	if (env) {
+		for (char **e = env; *e; e++) if (!is_putenv(*e)) free(*e);
+		env[0] = 0;
 	}
 	return 0;
 }
