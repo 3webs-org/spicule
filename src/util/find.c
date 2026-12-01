@@ -142,7 +142,7 @@ struct find_global {
 	int exit_status;
 	int fatal;
 	time_t now;
-	char **pruned withtok(heap_allocated);
+	char **pruned withtok(heap_allocated) elements_withtok(heap_allocated, pruned_n);
 	size_t pruned_n, pruned_cap;
 };
 
@@ -550,19 +550,11 @@ static void add_pruned(const char *path withtok(null_terminated))
 		g_find.pruned_cap = cap;
 	}
 	{
-		size_t len = strlen(path) + 1;
-		char *copy = malloc(len);
-		char **pr = g_find.pruned;
+		char *copy = strdup(path);
 		if (!copy) { g_find.fatal = 1; return; }
-		memcpy(copy, path, len);
-		/* g_find.pruned_cap is > 0 at this point (just grown above, or
-		 * already grown by a prior call and never reset except together
-		 * with g_find.pruned itself in free_find_global()), and
-		 * g_find.pruned is only ever non-NULL exactly when
-		 * g_find.pruned_cap > 0 -- a whole-program invariant this
-		 * per-function analysis cannot see across earlier calls. */
-		unsafe_assume_pointer_nonnull(pr);
-		pr[g_find.pruned_n++] = copy;
+		if (!g_find.pruned) { free(copy); g_find.fatal = 1; return; }
+		g_find.pruned[g_find.pruned_n] = copy;
+		g_find.pruned_n++;
 	}
 }
 
@@ -570,7 +562,7 @@ static int under_pruned(const char *path) __attribute__((nonnull(1)));
 static int under_pruned(const char *path)
 {
 	size_t i;
-	/* add_pruned() above stores each entry via malloc()+memcpy(), always
+	/* add_pruned() above stores each entry via strdup(), always
 	 * NUL-terminated, and g_find.pruned_n > 0 here implies
 	 * g_find.pruned_cap > 0 implies g_find.pruned != NULL -- see
 	 * add_pruned()'s own comment above. Read into a local once: the
