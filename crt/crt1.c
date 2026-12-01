@@ -42,6 +42,24 @@
  * callable, not that the declaration match exactly. */
 int main(int, char **, char **);
 
+#ifdef __TINYC__
+/* The PE linker supplies these bounds even when the array is empty.
+ * On i386, the C names lose one underscore to ABI symbol decoration. */
+#ifdef __leading_underscore
+#define __init_array_start _init_array_start
+#define __init_array_end _init_array_end
+#endif
+typedef void (*init_fn)(int, char **, char **);
+extern init_fn __init_array_start[];
+extern init_fn __init_array_end[];
+
+static void run_constructors(void)
+{
+	for (init_fn *fn = __init_array_start; fn != __init_array_end; fn++)
+		(*fn)(__argc, __argv, __environ);
+}
+#endif
+
 PPEB __peb;
 char **environ;
 char **__argv;
@@ -253,6 +271,9 @@ void __libc_start_main(void)
 	__signal_init();
 	__fenv_init();
 
+#ifdef __TINYC__
+	run_constructors();
+#endif
 	rc = main(__argc, __argv, __environ);
 	exit(rc);
 }
