@@ -134,8 +134,9 @@ static int count_stream(int fd, int want_chars, struct wc_counts *out, const cha
 
 				if (r == (size_t)-2) {
 					/* Incomplete sequence with no more input
-					 * yet this read() -- carry the rest to
-					 * the next block. */
+					 * this read. The next block replays these
+					 * bytes, so discard the decoder's copy. */
+					memset(&mbs, 0, sizeof mbs);
 					break;
 				}
 				if (r == (size_t)-3) {
