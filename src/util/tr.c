@@ -71,6 +71,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdint.h>
 #include "util.h"
 
 /* ==== string1/string2 grammar ============================================ */
@@ -131,9 +132,9 @@ static const struct char_class classes[] = {
 	{ 0, 0 }
 };
 
-static int push_byte(unsigned char **buf, size_t *n, size_t *cap, unsigned char b)
+static int push_byte(unsigned char **buf withtok(heap_allocated), size_t *n, size_t *cap, unsigned char b)
     __attribute__((nonnull(1, 2, 3)));
-static int push_byte(unsigned char **buf, size_t *n, size_t *cap, unsigned char b)
+static int push_byte(unsigned char **buf withtok(heap_allocated), size_t *n, size_t *cap, unsigned char b)
 {
 	if (*n == *cap) {
 		size_t newcap;
@@ -154,14 +155,18 @@ static int push_byte(unsigned char **buf, size_t *n, size_t *cap, unsigned char 
  * meaningless and ignored when there is no wildcard).  Returns 0 and
  * fills *out and *out_n on success, -1 (diagnostic already written) on
  * any grammar violation. */
+out_on_success
 static int expand_spec(const char *spec, const char *diagname, int allow_repeat, size_t pad_hint,
-                        unsigned char **out, size_t *out_n)
+                        unsigned char **out withtok(heap_allocated) out_only, size_t *out_n)
 {
 	unsigned char *buf = NULL;
 	size_t n = 0, cap = 0;
-	long wildcard_pos = -1;
+	size_t wildcard_pos = SIZE_MAX;
 	unsigned char wildcard_byte = 0;
 	const char *p = spec;
+
+	*out = NULL;
+	*out_n = 0;
 
 #define PUSH(b) do { if (push_byte(&buf, &n, &cap, (b)) < 0) goto oom; } while (0)
 
@@ -215,8 +220,8 @@ static int expand_spec(const char *spec, const char *diagname, int allow_repeat,
 					if (nend != close || count < 0) goto bad;
 				}
 				if (count == 0) {
-					if (wildcard_pos >= 0) goto bad; /* only one wildcard supported */
-					wildcard_pos = (long)n;
+					if (wildcard_pos != SIZE_MAX) goto bad; /* only one wildcard supported */
+					wildcard_pos = n;
 					wildcard_byte = xchar;
 				} else {
 					/* Nothing downstream reads past pad_hint bytes of
@@ -272,7 +277,7 @@ static int expand_spec(const char *spec, const char *diagname, int allow_repeat,
 		PUSH(c);
 	}
 
-	if (wildcard_pos >= 0) {
+	if (wildcard_pos != SIZE_MAX) {
 		size_t fill = (pad_hint > n) ? (pad_hint - n) : 0;
 		if (fill > 0) {
 			size_t need = n + fill;
@@ -282,7 +287,7 @@ static int expand_spec(const char *spec, const char *diagname, int allow_repeat,
 				buf = tmp;
 				cap = need;
 			}
-			memmove(buf + wildcard_pos + fill, buf + wildcard_pos, n - (size_t)wildcard_pos);
+			memmove(buf + wildcard_pos + fill, buf + wildcard_pos, n - wildcard_pos);
 			memset(buf + wildcard_pos, wildcard_byte, fill);
 			n += fill;
 		}
