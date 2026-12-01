@@ -2398,8 +2398,8 @@ static int man_flush_paragraph(struct man_ctx *c)
 
 	if (c->acc.len == 0) {
 		/* Deferred tag, never followed by a body: emit it alone. */
-		char *p withtok(null_terminated) = c->pending_prefix;
-		size_t l = strlen(p);
+		size_t l = strlen(c->pending_prefix);
+		const char *p = c->pending_prefix;
 		while (l > 0 && p[l - 1] == ' ') l--;
 		if (!mbuf_append(&c->doc, p, l)) return 0;
 		if (!mbuf_appendc(&c->doc, '\n')) return 0;
@@ -2672,10 +2672,11 @@ static int man_do_rn(struct man_ctx *c, struct man_argv *a)
 		/* Overwrite any existing NEW first, then re-find OLD by name --
 		 * man_reg_remove() can shift the table, invalidating any
 		 * pointer taken before it ran. */
-		man_reg_remove(&c->regs, a->v[1]);
-		old = man_reg_find(&c->regs, a->v[0]);
 		newname = strdup(a->v[1]);
 		if (!newname) return 0;
+		man_reg_remove(&c->regs, a->v[1]);
+		old = man_reg_find(&c->regs, a->v[0]);
+		if (!old) { free(newname); return 1; }
 		free(old->name);
 		old->name = newname;
 		return 1;
@@ -2683,10 +2684,11 @@ static int man_do_rn(struct man_ctx *c, struct man_argv *a)
 
 	oldm = man_mac_find(&c->macros, a->v[0]);
 	if (oldm) {
-		man_mac_remove(&c->macros, a->v[1]);
-		oldm = man_mac_find(&c->macros, a->v[0]);
 		newname = strdup(a->v[1]);
 		if (!newname) return 0;
+		man_mac_remove(&c->macros, a->v[1]);
+		oldm = man_mac_find(&c->macros, a->v[0]);
+		if (!oldm) { free(newname); return 1; }
 		free(oldm->name);
 		oldm->name = newname;
 		return 1;
@@ -2949,8 +2951,8 @@ static int man_tbl_split(const char *s withtok(readable_span(n)), size_t n,
  * with CRLF line endings) from `s`, returning the trimmed span as a
  * start offset + length rather than a copy -- every caller already
  * holds `s` alive for at least as long as it needs the span. */
-static void man_tbl_trim_span(const char *s, size_t *start, size_t *len) __attribute__((nonnull(1, 2, 3)));
-static void man_tbl_trim_span(const char *s, size_t *start, size_t *len)
+static void man_tbl_trim_span(const char *s withtok(null_terminated), size_t *start, size_t *len) __attribute__((nonnull(1, 2, 3)));
+static void man_tbl_trim_span(const char *s withtok(null_terminated), size_t *start, size_t *len)
 {
 	size_t n = strlen(s), a = 0, b = n;
 	while (a < b && (s[a] == ' ' || s[a] == '\t')) a++;
@@ -2963,9 +2965,9 @@ static void man_tbl_trim_span(const char *s, size_t *start, size_t *len)
  * exactly which modifier letters are recognised-and-applied (b/i) vs
  * recognised-and-consumed-only (everything else, including `(...)`
  * groups like `w(N)`). */
-static void man_tbl_parse_colspec(const char *tok, struct man_tbl_colspec *out)
+static void man_tbl_parse_colspec(const char *tok withtok(null_terminated), struct man_tbl_colspec *out)
     __attribute__((nonnull(1, 2)));
-static void man_tbl_parse_colspec(const char *tok, struct man_tbl_colspec *out)
+static void man_tbl_parse_colspec(const char *tok withtok(null_terminated), struct man_tbl_colspec *out)
 {
 	size_t i, n = strlen(tok);
 	memset(out, 0, sizeof *out);
@@ -3763,9 +3765,11 @@ static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out 
  * own header comment ("EQN") for the grammar this implements and every
  * construct it does NOT. */
 out_on_success
-static int man_eqn_render_line(const char *s, char **out withtok(heap_allocated) out_only) __attribute__((nonnull(1, 2)));
+static int man_eqn_render_line(const char *s withtok(null_terminated),
+    char **out withtok(heap_allocated) withtok(null_terminated) out_only) __attribute__((nonnull(1, 2)));
 out_on_success
-static int man_eqn_render_line(const char *s, char **out withtok(heap_allocated) out_only)
+static int man_eqn_render_line(const char *s withtok(null_terminated),
+    char **out withtok(heap_allocated) withtok(null_terminated) out_only)
 {
 	struct man_eqn_parser parser;
 	struct man_eqn_val result;
@@ -3806,7 +3810,7 @@ static int man_render_eqn(struct man_ctx *c, const struct man_lines *body)
 
 	for (li = 0; li < body->n; li++) {
 		size_t start, len;
-		char *rendered;
+		char *rendered withtok(heap_allocated) withtok(null_terminated);
 
 		if (!ok) break;
 		man_tbl_trim_span(body->v[li], &start, &len); /* generic trim helper, not table-specific despite the name */
@@ -4120,7 +4124,8 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line 
 			}
 
 			if (result && pos < rn) {
-				char *action = strdup(rest + pos);
+				char *action withtok(heap_allocated) withtok(null_terminated) =
+				    strndup(rest + pos, rn - pos);
 				if (!action) return 0;
 				ok = man_process_line(c, r, action);
 				free(action);
@@ -4547,7 +4552,11 @@ static int man_format(const char *text, size_t len, int width, struct man_buf *o
 	}
 	if (ok) ok = man_emit_footer(&c, &r);
 
-	if (ok) { out->data = c.doc.data; out->len = c.doc.len; out->cap = c.doc.cap; c.doc.data = 0; }
+	if (ok && c.doc.data) {
+		out->len = c.doc.len;
+		out->cap = c.doc.cap;
+		out->data = mbuf_take(&c.doc);
+	}
 
 	free(copy);
 	mbuf_free(&r.title); mbuf_free(&r.section); mbuf_free(&r.date);
@@ -4665,9 +4674,9 @@ static const char *man_tmpdir(void)
 	return d;
 }
 
-static int man_run_external_pager(const char *pager, const char *styled, size_t len)
+static int man_run_external_pager(const char *pager withtok(null_terminated), const char *styled, size_t len)
     __attribute__((nonnull(2)));
-static int man_run_external_pager(const char *pager, const char *styled, size_t len)
+static int man_run_external_pager(const char *pager withtok(null_terminated), const char *styled, size_t len)
 {
 	const char *dir withtok(null_terminated) = man_tmpdir();
 	char *tmpl;
@@ -4726,7 +4735,7 @@ static void man_display(const struct man_buf *formatted)
 static void man_display(const struct man_buf *formatted)
 {
 	int tty = isatty(STDOUT_FILENO);
-	const char *pager = tty ? getenv("PAGER") : 0;
+	const char *pager withtok(null_terminated) = tty ? getenv("PAGER") : 0;
 
 	if (!tty) {
 		(void)man_render_write(stdout, mbuf_cstr(formatted), formatted->len, MAN_RENDER_OVERSTRIKE);
