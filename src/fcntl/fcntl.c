@@ -31,6 +31,9 @@ struct record_lock_state {
 static struct record_lock_state record_locks[FD_MAX];
 
 static int record_lock_range(struct __fd *f, const struct flock *l,
+			     long long *off, long long *len)
+    __attribute__((nonnull(1, 2, 3, 4)));
+static int record_lock_range(struct __fd *f, const struct flock *l,
 			     long long *off, long long *len) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	long long base, start, length;
@@ -98,8 +101,9 @@ static int record_lock(int fd, struct __fd *f, int cmd, struct flock *l)
 	if (cmd == F_GETLK) {
 		int conflicting;
 		if (l->l_type == F_UNLCK) { errno = EINVAL; return -1; }
-		if (held->held && off < held->off + held->len &&
-		    held->off < off + len) {
+		/* Compare distances to avoid overflowing an endpoint at OFF_MAX. */
+		if (held->held && (off < held->off ? held->off - off < len :
+		                                    off - held->off < held->len)) {
 			l->l_type = F_UNLCK;
 			return 0;
 		}
