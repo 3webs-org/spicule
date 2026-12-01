@@ -249,13 +249,17 @@ static void test_at_dash_t_and_atd_runs_it(void)
 
 	snprintf(marker, sizeof marker, "%s/at-marker.txt", home_dir);
 	unlink(marker);
-	snprintf(job_body, sizeof job_body, "echo atran > '%s'\n", marker);
+	snprintf(job_body, sizeof job_body, "echo \"$SPICULE_TEST_AT_VALUE\" > '%s'\n", marker);
 	CHECK(write_file("at-job-body.txt", job_body) == 0);
 
+	CHECK(setenv("SPICULE_TEST_AT_VALUE", "atran", 1) == 0);
+	CHECK(setenv("SPICULE_TEST_AT(x86)", "not a shell assignment", 1) == 0);
 	{
 		char *argv[] = { (char *)"at", (char *)"-t", tspec, 0 };
 		CHECK(run3(at_path, argv, "at-job-body.txt") == 0);
 	}
+	CHECK(unsetenv("SPICULE_TEST_AT_VALUE") == 0);
+	CHECK(unsetenv("SPICULE_TEST_AT(x86)") == 0);
 	CHECK(err_contains("job "));
 
 	setenv("SPICULE_ATD_POLL_MS", "200", 1);

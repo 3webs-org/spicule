@@ -73,8 +73,14 @@ int __atbatch_submit(const char *queue, time_t run_at, const char *srcfile,
 	if (fprintf(f, " || exit 1\numask %04o\n", (unsigned)(um & 07777)) < 0) goto fail;
 
 	for (e = environ; e && *e; e++) {
+		static const char name_chars[] =
+		    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789";
 		size_t namelen = strcspn(*e, "=");
-		if (!(*e)[namelen]) continue; /* malformed entry, no '=' -- nothing to export */
+		/* An inherited environment can contain names that cannot appear
+		 * in a shell assignment, such as ProgramFiles(x86) on Windows. */
+		if (!namelen || !(*e)[namelen] ||
+		    ((*e)[0] >= '0' && (*e)[0] <= '9') ||
+		    strspn(*e, name_chars) != namelen) continue;
 		if (fputs("export ", f) == EOF) goto fail;
 		unsafe_assume_readable_span(*e, namelen);
 		if (fwrite(*e, 1, namelen, f) != namelen) goto fail;
