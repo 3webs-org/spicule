@@ -427,11 +427,11 @@ struct rewrite_member { struct ar_member m; long data_off; };
  * a valid archive, or -4 when reading it failed part way; for -1 and -4,
  * *err is the error number. */
 static int read_all_headers(const char *path,
-                            struct rewrite_member **out withtok(heap_allocated),
+                            struct rewrite_member **out withtok(heap_allocated) out_only,
                             int *nout, int *err)
     __attribute__((nonnull(2, 3, 4)));
 static int read_all_headers(const char *path,
-                            struct rewrite_member **out withtok(heap_allocated),
+                            struct rewrite_member **out withtok(heap_allocated) out_only,
                             int *nout, int *err)
 {
 	FILE *ar;
@@ -479,6 +479,12 @@ static int read_all_headers(const char *path,
 			return -4;
 		}
 		if (rm.m.name[0] != 0) {
+			if (n == INT_MAX) {
+				*err = EOVERFLOW;
+				(void)fclose(ar);
+				free(arr);
+				return -4;
+			}
 			if (n == cap) {
 				size_t newcap;
 				struct rewrite_member *na;
@@ -660,6 +666,7 @@ static int do_append_or_replace(const char *archive, char **files, int nfiles,
 			__util_diagf("ar: creating %s\n", archive);
 	} else if (rc == -4) {
 		__util_diagf("ar: %s: %s\n", archive, strerror(err));
+		free(arr);
 		return 1;
 	} else if (rc < 0) {
 		__util_diagf("ar: %s: not a valid archive\n", archive);
