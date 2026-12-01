@@ -3764,25 +3764,21 @@ static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out 
  * linear-approximation text (malloc'd, caller frees). See this file's
  * own header comment ("EQN") for the grammar this implements and every
  * construct it does NOT. */
-out_on_success
-static int man_eqn_render_line(const char *s withtok(null_terminated),
-    char **out withtok(heap_allocated) withtok(null_terminated) out_only) __attribute__((nonnull(1, 2)));
-out_on_success
-static int man_eqn_render_line(const char *s withtok(null_terminated),
-    char **out withtok(heap_allocated) withtok(null_terminated) out_only)
+withtok(heap_allocated)
+withtok(null_terminated)
+static char *man_eqn_render_line(const char *s withtok(null_terminated)) __attribute__((nonnull(1)));
+static char *man_eqn_render_line(const char *s withtok(null_terminated))
 {
 	struct man_eqn_parser parser;
 	struct man_eqn_val result;
 	int ok;
 
-	*out = 0;
 	memset(&parser, 0, sizeof parser);
-	if (!man_eqn_tokenize(s, &parser.toks)) { man_eqn_toks_free(&parser.toks); return -1; }
+	if (!man_eqn_tokenize(s, &parser.toks)) { man_eqn_toks_free(&parser.toks); return NULL; }
 	ok = man_eqn_parse_expr(&parser, &result);
 	man_eqn_toks_free(&parser.toks);
-	if (!ok) { man_eqn_val_free(&result); return -1; }
-	*out = result.text;
-	return 0;
+	if (!ok) { man_eqn_val_free(&result); return NULL; }
+	return result.text;
 }
 
 /* Parses and renders one already-collected `.EQ`...`.EN` block (`body`
@@ -3838,9 +3834,9 @@ static int man_render_eqn(struct man_ctx *c, const struct man_lines *body)
 			memset(&decoded, 0, sizeof decoded);
 			if (!decode_text(&c->regs, &decoded, decoded_src, len, 0)) { mbuf_free(&decoded); free(decoded_src); ok = 0; break; }
 			free(decoded_src);
-			ok = man_eqn_render_line(mbuf_cstr(&decoded), &rendered) == 0;
+			rendered = man_eqn_render_line(mbuf_cstr(&decoded));
 			mbuf_free(&decoded);
-			if (!ok) break;
+			if (!rendered) { ok = 0; break; }
 		}
 
 		if (rendered[0] == 0) { free(rendered); continue; }
