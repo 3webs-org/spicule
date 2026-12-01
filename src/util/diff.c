@@ -947,6 +947,7 @@ static int diff_files(const char *path1 withtok(null_terminated), const char *pa
 		free(ops);
 		if (!hunks_ok) {
 			__util_diagf("diff: out of memory\n");
+			free(hunks);
 			free(a); free(b); free(buf1); free(buf2);
 			return 2;
 		}
@@ -1044,7 +1045,10 @@ static int diff_files(const char *path1 withtok(null_terminated), const char *pa
  * transferring the obligation into the struct rather than reporting it
  * leaked at list_dir_sorted()'s return (same idiom as struct jline in
  * join.c / struct node in tsort.c). */
-struct namelist { char **names withtok(heap_allocated); size_t n; };
+struct namelist {
+	char **names withtok(heap_allocated) elements_withtok(heap_allocated, n);
+	size_t n;
+};
 
 static int namecmp(const void *pa, const void *pb) __attribute__((nonnull(1, 2)));
 static int namecmp(const void *pa, const void *pb)
@@ -1078,7 +1082,7 @@ static int list_dir_sorted(const char *path, struct namelist *out out_only)
 {
 	DIR *dp;
 	struct dirent *d;
-	char **names = 0;
+	char **names elements_withtok(heap_allocated, n) = 0;
 	size_t cap = 0, n = 0;
 	int saved_errno;
 
@@ -1120,16 +1124,8 @@ static int list_dir_sorted(const char *path, struct namelist *out out_only)
 			if (!dup) goto fail;
 			memcpy(dup, d->d_name, bytes);
 		}
-		names[n++] = dup;
-		/* dup: "dynamic allocation is not freed before function exit" --
-		 * a known checker-vocabulary gap, not a real leak. withtok(
-		 * heap_allocated) on struct namelist's `names` field lets the
-		 * checker see the ARRAY's obligation move via `out->names =
-		 * names;`, but an element store through a subscript (`names[n++]
-		 * = dup`) isn't recognized the same way, so each dup is still
-		 * reported "leaked" even though every element is freed, by the
-		 * fail: loop below or by free_namelist() at every caller (same
-		 * class as awk_parse.c's mknode() comment). */
+		names[n] = dup;
+		n++;
 	}
 	(void)closedir(dp);
 	if (n > 1) qsort(names, n, sizeof *names, namecmp);
@@ -1148,6 +1144,8 @@ fail:
 	return 0;
 }
 
+static int diff_dirs(const char *d1, const char *d2, const struct diff_opts *opts, FILE *out)
+    __attribute__((nonnull(3, 4)));
 static int diff_dirs(const char *d1, const char *d2, const struct diff_opts *opts, FILE *out)
 {
 	struct namelist l1, l2;
