@@ -371,10 +371,12 @@ static int line_compare(const struct sort_opts *o, const struct line *a, const s
 withtok(heap_allocated)
 static size_t *sort_order(const struct line *lines, size_t n, const struct sort_opts *o)
 {
-	size_t *order = __util_mallocarray(n, sizeof *order);
+	size_t *order;
 	size_t *tmp;
 	size_t width;
 
+	if (!lines) return 0;
+	order = __util_mallocarray(n, sizeof *order);
 	if (!order) return 0;
 	for (size_t i = 0; i < n; i++) order[i] = i;
 	if (n < 2) return order;
@@ -490,8 +492,14 @@ static int parse_keydef(const char *spec, struct sort_key *k)
 
 /* ==== input reading ======================================================= */
 
-static int read_all_lines(FILE *f, struct line **out withtok(heap_allocated),
-                          size_t *nout, size_t *cap)
+struct line_array {
+	struct line *entries withtok(heap_allocated);
+	size_t n, cap;
+};
+
+static int read_all_lines(FILE *f, struct line_array *out)
+	__attribute__((nonnull(1, 2)));
+static int read_all_lines(FILE *f, struct line_array *out)
 {
 	char *buf = 0;
 	size_t bufcap = 0;
@@ -513,24 +521,24 @@ static int read_all_lines(FILE *f, struct line **out withtok(heap_allocated),
 		if (!text) { free(buf); return -1; }
 		for (size_t i = 0; i < len; i++) text[i] = buf[i];
 		text[len] = 0;
-		if (*nout >= *cap) {
+		if (out->n >= out->cap) {
 			size_t newcap;
 			struct line *g;
-			if (!__util_array_capacity(*cap, *nout, 1, 64, sizeof **out, &newcap)) {
+			if (!__util_array_capacity(out->cap, out->n, 1, 64, sizeof *out->entries, &newcap)) {
 				free(text); free(buf);
 				errno = EOVERFLOW;
 				return -1;
 			}
-			g = __util_reallocarray(*out, newcap, sizeof **out);
+			g = __util_reallocarray(out->entries, newcap, sizeof *out->entries);
 			if (!g) { free(text); free(buf); return -1; }
-			*out = g;
-			*cap = newcap;
+			out->entries = g;
+			out->cap = newcap;
 		}
-		(*out)[*nout].text = text;
-		(*out)[*nout].len = len;
-		(*out)[*nout].fields = 0;
-		(*out)[*nout].nfields = 0;
-		(*nout)++;
+		out->entries[out->n].text = text;
+		out->entries[out->n].len = len;
+		out->entries[out->n].fields = 0;
+		out->entries[out->n].nfields = 0;
+		out->n++;
 	}
 	if (ferror(f) || !feof(f)) {
 		int saved = errno ? errno : EIO;
@@ -542,15 +550,25 @@ static int read_all_lines(FILE *f, struct line **out withtok(heap_allocated),
 	return 0;
 }
 
-static void free_lines(struct line *lines, size_t n)
+static void free_line(struct line *line consume(heap_allocated))
+	__attribute__((nonnull(1)));
+static void free_line(struct line *line consume(heap_allocated))
 {
-	size_t i;
-	for (i = 0; i < n; i++) {
-		unsafe_assume_pointer_nonnull(lines);
-		free(lines[i].text);
-		free(lines[i].fields);
-	}
-	free(lines);
+	free(line->text);
+	free(line->fields);
+	line->text = 0;
+	line->fields = 0;
+}
+
+static void free_lines(struct line_array *array consume(heap_allocated))
+	__attribute__((nonnull(1)));
+static void free_lines(struct line_array *array consume(heap_allocated))
+{
+	if (array->entries)
+		for (size_t i = 0; i < array->n; i++) free_line(&array->entries[i]);
+	free(array->entries);
+	array->entries = 0;
+	array->n = array->cap = 0;
 }
 
 int __util_sort_main(
@@ -563,8 +581,7 @@ int __util_sort_main(
 	const char *files[256];
 	int nfiles = 0;
 	const char *outfile = 0;
-	struct line *lines = 0;
-	size_t nlines = 0, cap = 0;
+	struct line_array lines = { 0 };
 	size_t *order = 0;
 	size_t li;
 
@@ -663,9 +680,9 @@ int __util_sort_main(
 	/* Read every operand (or stdin) fully into memory before anything
 	 * is written -- see this file's header comment on -o. */
 	if (nfiles == 0) {
-		if (read_all_lines(stdin, &lines, &nlines, &cap) < 0) {
+		if (read_all_lines(stdin, &lines) < 0) {
 			__util_diagf("sort: standard input: %s\n", strerror(errno));
-			free_lines(lines, nlines);
+			free_lines(&lines);
 			return 2;
 		}
 	} else {
@@ -677,29 +694,29 @@ int __util_sort_main(
 			if (!f) {
 				int saved = errno;
 				__util_diagf("sort: %s: %s\n", files[fi], strerror(saved));
-				free_lines(lines, nlines);
+				free_lines(&lines);
 				return 2;
 			}
-			if (read_all_lines(f, &lines, &nlines, &cap) < 0) {
+			if (read_all_lines(f, &lines) < 0) {
 				__util_diagf("sort: %s: %s\n", files[fi], strerror(errno));
 				if (!is_stdin) (void)fclose(f);
-				free_lines(lines, nlines);
+				free_lines(&lines);
 				return 2;
 			}
 			if (!is_stdin && fclose(f) != 0) {
-				free_lines(lines, nlines);
+				free_lines(&lines);
 				return 2;
 			}
 		}
 	}
 
 	if (o.nkeys) {
-		for (li = 0; li < nlines; li++) {
-			unsafe_assume_pointer_nonnull(lines);
-			lines[li].fields = split_fields(lines[li].text, lines[li].len, &o, &lines[li].nfields);
-			if (!lines[li].fields) {
+		for (li = 0; li < lines.n; li++) {
+			unsafe_assume_pointer_nonnull(lines.entries);
+			lines.entries[li].fields = split_fields(lines.entries[li].text, lines.entries[li].len, &o, &lines.entries[li].nfields);
+			if (!lines.entries[li].fields) {
 				__util_diagf("sort: cannot allocate key fields\n");
-				free_lines(lines, nlines);
+				free_lines(&lines);
 				return 2;
 			}
 		}
@@ -708,31 +725,31 @@ int __util_sort_main(
 	if (opt_c) {
 		const char *srcname = nfiles ? files[0] : "-";
 		int result = 0;
-		for (li = 1; li < nlines; li++) {
-			unsafe_assume_pointer_nonnull(lines);
-			int cmp = line_compare(&o, &lines[li - 1], &lines[li]);
+		for (li = 1; li < lines.n; li++) {
+			unsafe_assume_pointer_nonnull(lines.entries);
+			int cmp = line_compare(&o, &lines.entries[li - 1], &lines.entries[li]);
 			if (cmp > 0) {
 				if (!opt_C)
-					__util_diagf("sort: %s: disorder: %s\n", srcname, lines[li].text);
+					__util_diagf("sort: %s: disorder: %s\n", srcname, lines.entries[li].text);
 				result = 1;
 				break;
 			}
 			if (cmp == 0 && o.u) {
 				if (!opt_C)
-					__util_diagf("sort: %s: duplicate key: %s\n", srcname, lines[li].text);
+					__util_diagf("sort: %s: duplicate key: %s\n", srcname, lines.entries[li].text);
 				result = 1;
 				break;
 			}
 		}
-		free_lines(lines, nlines);
+		free_lines(&lines);
 		return result;
 	}
 
-	if (nlines) {
-		order = sort_order(lines, nlines, &o);
+	if (lines.n) {
+		order = sort_order(lines.entries, lines.n, &o);
 		if (!order) {
 			__util_diagf("sort: out of memory\n");
-			free_lines(lines, nlines);
+			free_lines(&lines);
 			return 2;
 		}
 	}
@@ -747,16 +764,16 @@ int __util_sort_main(
 			if (!outf) {
 				__util_diagf("sort: %s: %s\n", outfile, strerror(errno));
 				free(order);
-				free_lines(lines, nlines);
+				free_lines(&lines);
 				return 2;
 			}
 		}
 
-		for (size_t i = 0; i < nlines; i++) {
+		for (size_t i = 0; i < lines.n; i++) {
 			size_t current = order[i];
-			if (o.u && i > 0 && line_compare(&o, &lines[last], &lines[current]) == 0)
+			if (o.u && i > 0 && line_compare(&o, &lines.entries[last], &lines.entries[current]) == 0)
 				continue;
-			if (fprintf(outf, "%s\n", lines[current].text) < 0) {
+			if (fprintf(outf, "%s\n", lines.entries[current].text) < 0) {
 				status = 2;
 				break;
 			}
@@ -764,7 +781,7 @@ int __util_sort_main(
 		}
 		if (outfile ? fclose(outf) != 0 : fflush(outf) != 0) status = 2;
 		free(order);
-		free_lines(lines, nlines);
+		free_lines(&lines);
 		return status;
 	}
 }

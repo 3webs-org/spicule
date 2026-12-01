@@ -65,10 +65,20 @@ struct lines {
 	int n;
 };
 
-static void free_lines(struct lines *L) __attribute__((nonnull(1)));
-static void free_lines(struct lines *L)
+static void free_line(struct line *line consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void free_line(struct line *line consume(heap_allocated))
 {
-	for (int i = 0; i < L->n; i++) free(L->entries[i].text);
+	free(line->text);
+	line->text = 0;
+}
+
+static void free_lines(struct lines *L consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void free_lines(struct lines *L consume(heap_allocated))
+{
+	if (L->entries)
+		for (int i = 0; i < L->n; i++) free_line(&L->entries[i]);
 	free(L->entries);
 	L->entries = 0;
 	L->n = 0;

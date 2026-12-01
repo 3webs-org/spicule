@@ -138,14 +138,30 @@ static struct field *split_fields(const char *line, size_t len, int have_delim, 
 	return out;
 }
 
-static void free_jlines(struct jline *l consume(heap_allocated), size_t n)
+struct jline_array {
+	struct jline *entries withtok(heap_allocated);
+	size_t n;
+};
+
+static void free_jline(struct jline *line consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void free_jline(struct jline *line consume(heap_allocated))
 {
-	size_t i;
-	for (i = 0; l && i < n; i++) {
-		free(l[i].text);
-		free(l[i].fields);
-	}
-	free(l);
+	free(line->text);
+	free(line->fields);
+	line->text = 0;
+	line->fields = 0;
+}
+
+static void free_jlines(struct jline_array *array consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void free_jlines(struct jline_array *array consume(heap_allocated))
+{
+	if (array->entries)
+		for (size_t i = 0; i < array->n; i++) free_jline(&array->entries[i]);
+	free(array->entries);
+	array->entries = 0;
+	array->n = 0;
 }
 
 static int join_output_failed;
@@ -162,15 +178,12 @@ static void join_write(const char *p, size_t len)
 		join_output_failed = 1;
 }
 
-/* On failure *out can still hold lines parsed before the failing
- * getline()/malloc()/realloc() call (*nout reflects how many) -- every
- * caller below frees that partial result via free_jlines() rather than
- * treating a negative return as "*out is untouched". */
-static int read_all(const char *path, struct jline **out withtok(heap_allocated) out_only,
-                    size_t *nout, int have_delim, char delim)
-    __attribute__((nonnull(1, 2, 3)));
-static int read_all(const char *path, struct jline **out withtok(heap_allocated) out_only,
-                    size_t *nout, int have_delim, char delim)
+/* Returns any lines read before an error so the caller can release them. */
+static int read_all(const char *path, struct jline_array *out out_only,
+                    int have_delim, char delim)
+    __attribute__((nonnull(1, 2)));
+static int read_all(const char *path, struct jline_array *out out_only,
+                    int have_delim, char delim)
 {
 	FILE *f;
 	int use_stdin = !strcmp(path, "-");
@@ -180,7 +193,7 @@ static int read_all(const char *path, struct jline **out withtok(heap_allocated)
 	size_t bufcap = 0, cap = 0;
 	ssize_t got;
 
-	*out = 0; *nout = 0;
+	out->entries = 0; out->n = 0;
 	f = use_stdin ? stdin : fopen(path, "r");
 	if (!f) return -1;
 
@@ -201,29 +214,29 @@ static int read_all(const char *path, struct jline **out withtok(heap_allocated)
 		}
 		for (size_t i = 0; i < len; i++) text[i] = buf[i];
 		text[len] = 0;
-		if (*nout >= cap) {
+		if (out->n >= cap) {
 			size_t newcap;
 			struct jline *g;
-			if (!__util_array_capacity(cap, *nout, 1, 64, sizeof **out, &newcap)) {
+			if (!__util_array_capacity(cap, out->n, 1, 64, sizeof *out->entries, &newcap)) {
 				error = EOVERFLOW;
 				break;
 			}
-			g = __util_reallocarray(*out, newcap, sizeof **out);
+			g = __util_reallocarray(out->entries, newcap, sizeof *out->entries);
 			if (!g) {
 				error = errno ? errno : ENOMEM;
 				break;
 			}
-			*out = g;
+			out->entries = g;
 			cap = newcap;
 		}
-		(*out)[*nout].fields = split_fields(text, len, have_delim, delim, &(*out)[*nout].nfields);
-		if (!(*out)[*nout].fields) {
+		out->entries[out->n].fields = split_fields(text, len, have_delim, delim, &out->entries[out->n].nfields);
+		if (!out->entries[out->n].fields) {
 			error = errno ? errno : ENOMEM;
 			break;
 		}
-		(*out)[*nout].text = text;
-		(*out)[*nout].len = len;
-		(*nout)++;
+		out->entries[out->n].text = text;
+		out->entries[out->n].len = len;
+		out->n++;
 		text = 0;
 	}
 	if (!error && (ferror(f) || !feof(f))) error = errno ? errno : EIO;
@@ -431,8 +444,7 @@ int __util_join_main(
 	size_t nspecs = 0, speccap = 0;
 	const char *paths[2];
 	int npaths = 0;
-	struct jline *L1 = 0, *L2 = 0;
-	size_t n1 = 0, n2 = 0;
+	struct jline_array left = { 0 }, right = { 0 };
 	int i;
 	join_output_failed = 0;
 
@@ -519,18 +531,20 @@ int __util_join_main(
 		goto bad;
 	}
 
-	if (read_all(paths[0], &L1, &n1, have_delim, delim) < 0) {
+	if (read_all(paths[0], &left, have_delim, delim) < 0) {
 		int saved = errno;
 		__util_diagf("join: %s: %s\n", paths[0], strerror(saved));
 		goto bad;
 	}
-	if (read_all(paths[1], &L2, &n2, have_delim, delim) < 0) {
+	if (read_all(paths[1], &right, have_delim, delim) < 0) {
 		int saved = errno;
 		__util_diagf("join: %s: %s\n", paths[1], strerror(saved));
 		goto bad;
 	}
 
 	{
+		const struct jline *L1 = left.entries, *L2 = right.entries;
+		size_t n1 = left.n, n2 = right.n;
 		size_t i1 = 0, i2 = 0;
 		/* L1/L2 are read_all()'s non-NULL output whenever n1/n2 are
 		 * nonzero (an empty input file leaves a heap array NULL, always
@@ -581,18 +595,14 @@ int __util_join_main(
 	}
 
 	free(specs);
-	free_jlines(L1, n1);
-	free_jlines(L2, n2);
+	free_jlines(&left);
+	free_jlines(&right);
 	if (fflush(stdout) != 0) join_output_failed = 1;
 	return join_output_failed ? 1 : 0;
 
-	/* Shared error-exit for every `goto bad;` above: L1/L2/n1/n2 are
-	 * either still their initial 0 (free_jlines() is then a no-op) or
-	 * hold a partial read_all() result, and free_jlines() takes exactly
-	 * the count read_all() reported before failing. */
 bad:
 	free(specs);
-	free_jlines(L1, n1);
-	free_jlines(L2, n2);
+	free_jlines(&left);
+	free_jlines(&right);
 	return 1;
 }
