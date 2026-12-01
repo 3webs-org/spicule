@@ -497,9 +497,10 @@ struct line_array {
 	size_t n, cap;
 };
 
-static int read_all_lines(FILE *f, struct line_array *out)
-	__attribute__((nonnull(1, 2)));
-static int read_all_lines(FILE *f, struct line_array *out)
+/* Returns -1 and sets *error on failure. */
+static int read_all_lines(FILE *f, struct line_array *out, int *error)
+	__attribute__((nonnull(1, 2, 3)));
+static int read_all_lines(FILE *f, struct line_array *out, int *error)
 {
 	char *buf = 0;
 	size_t bufcap = 0;
@@ -513,12 +514,12 @@ static int read_all_lines(FILE *f, struct line_array *out)
 			size_t bytes;
 			if (!__util_size_add(len, 1, &bytes)) {
 				free(buf);
-				errno = EOVERFLOW;
+				*error = EOVERFLOW;
 				return -1;
 			}
 			text = malloc(bytes);
 		}
-		if (!text) { free(buf); return -1; }
+		if (!text) { free(buf); *error = ENOMEM; return -1; }
 		for (size_t i = 0; i < len; i++) text[i] = buf[i];
 		text[len] = 0;
 		if (out->n >= out->cap) {
@@ -526,11 +527,11 @@ static int read_all_lines(FILE *f, struct line_array *out)
 			struct line *g;
 			if (!__util_array_capacity(out->cap, out->n, 1, 64, sizeof *out->entries, &newcap)) {
 				free(text); free(buf);
-				errno = EOVERFLOW;
+				*error = EOVERFLOW;
 				return -1;
 			}
 			g = __util_reallocarray(out->entries, newcap, sizeof *out->entries);
-			if (!g) { free(text); free(buf); return -1; }
+			if (!g) { free(text); free(buf); *error = ENOMEM; return -1; }
 			out->entries = g;
 			out->cap = newcap;
 		}
@@ -543,7 +544,7 @@ static int read_all_lines(FILE *f, struct line_array *out)
 	if (ferror(f) || !feof(f)) {
 		int saved = errno ? errno : EIO;
 		free(buf);
-		errno = saved;
+		*error = saved;
 		return -1;
 	}
 	free(buf);
@@ -680,8 +681,9 @@ int __util_sort_main(
 	/* Read every operand (or stdin) fully into memory before anything
 	 * is written -- see this file's header comment on -o. */
 	if (nfiles == 0) {
-		if (read_all_lines(stdin, &lines) < 0) {
-			__util_diagf("sort: standard input: %s\n", strerror(errno));
+		int error;
+		if (read_all_lines(stdin, &lines, &error) < 0) {
+			__util_diagf("sort: standard input: %s\n", strerror(error));
 			free_lines(&lines);
 			return 2;
 		}
@@ -689,6 +691,7 @@ int __util_sort_main(
 		int fi;
 		for (fi = 0; fi < nfiles; fi++) {
 			FILE *f;
+			int error;
 			int is_stdin = !strcmp(files[fi], "-");
 			f = is_stdin ? stdin : fopen(files[fi], "r");
 			if (!f) {
@@ -697,8 +700,8 @@ int __util_sort_main(
 				free_lines(&lines);
 				return 2;
 			}
-			if (read_all_lines(f, &lines) < 0) {
-				__util_diagf("sort: %s: %s\n", files[fi], strerror(errno));
+			if (read_all_lines(f, &lines, &error) < 0) {
+				__util_diagf("sort: %s: %s\n", files[fi], strerror(error));
 				if (!is_stdin) (void)fclose(f);
 				free_lines(&lines);
 				return 2;
