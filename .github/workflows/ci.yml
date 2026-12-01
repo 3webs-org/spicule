@@ -419,6 +419,10 @@ jobs:
           Write-Host "harness: leg=${{ matrix.name }} build=$($cv.CurrentBuild) UBR=$($cv.UBR) display=$($cv.DisplayVersion)"
       - name: Run test binaries on real Windows
         shell: pwsh
+        # The hard-link tests use the executable in the downloaded
+        # artifact. Keep the working directory on the runner's drive.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: >-
           python tools/run-tests.py --artifact-root test-exes
           --profile runtime=windows --profile target_arch=${{ matrix.arch }}
