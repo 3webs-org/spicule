@@ -26,8 +26,8 @@
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
 #include <stdlib.h>
-#include <string.h>
 #include "libc.h"
+#include "plat_exit.h"
 #include "rtlib.h"
 
 /* main is always called below with the full three arguments, whichever
@@ -59,22 +59,22 @@ char *__progname_full;
  * non-NULL whenever Length > 0), not derivable from the `i < n` guards
  * alone. */
 static int split_cmdline(const WCHAR *p, size_t n,
-                         char ***argvp withtok(internal_heap_allocated))
+                         char ***argvp withtok(internal_heap_allocated) out_only)
     __attribute__((nonnull(1, 3)));
 static int split_cmdline(const WCHAR *p, size_t n,
-                         char ***argvp withtok(internal_heap_allocated))
+                         char ***argvp withtok(internal_heap_allocated) out_only)
 {
 	WCHAR *buf;
-	char **argv;
+	char **argv elements_withtok(internal_heap_allocated, argc);
 	int argc = 0;
 	size_t i = 0, cap = 2, units, bytes;
 
 	if (!__size_add_checked(n, 1, &units) ||
 	    !__size_mul_checked(units, sizeof(WCHAR), &bytes)) return -1;
 	buf = __malloc(bytes);
+	if (!buf) return -1;
 	argv = (char **)__malloc(sizeof(char *[2]));
-
-	if (!buf || !argv) return -1;
+	if (!argv) goto fail;
 
 	/* program name */
 	{
@@ -86,7 +86,9 @@ static int split_cmdline(const WCHAR *p, size_t n,
 			if (!inq && (p[i] == ' ' || p[i] == '\t')) break;
 			buf[o++] = p[i++];
 		}
-		argv[argc++] = __utf16_to_utf8(buf, o);
+		argv[argc] = __utf16_to_utf8(buf, o);
+		if (!argv[argc]) goto fail;
+		argc++;
 	}
 
 	for (;;) {
@@ -123,26 +125,36 @@ static int split_cmdline(const WCHAR *p, size_t n,
 			char **nv;
 			if (!__array_next_capacity(cap, (size_t)argc, 2, 2,
 			    sizeof *argv, &next) ||
-			    !__size_mul_checked(next, sizeof *argv, &bytes)) return -1;
-				nv = (char **)__malloc(bytes);
-				if (!nv) return -1;
-				memcpy((void *)nv, (const void *)argv, sizeof *argv * (size_t)argc);
-				__free((void *)argv);
+			    !__size_mul_checked(next, sizeof *argv, &bytes)) goto fail;
+			nv = (char **)__malloc(bytes);
+			if (!nv) goto fail;
+			for (int j = 0; j < argc; j++) nv[j] = argv[j];
+			__free((void *)argv);
 			argv = nv;
 			cap = next;
 		}
-		argv[argc++] = __utf16_to_utf8(buf, o);
+		argv[argc] = __utf16_to_utf8(buf, o);
+		if (!argv[argc]) goto fail;
+		argc++;
 	}
 	argv[argc] = 0;
 	__free(buf);
 	*argvp = argv;
 	return argc;
+
+fail:
+	while (argc > 0) __free(argv[--argc]);
+	__free((void *)argv);
+	__free(buf);
+	return -1;
 }
 
 /* The environment block is a sequence of NUL-terminated UTF-16 strings
  * ended by an empty one.  Windows keeps some "=C:=C:\dir" entries for
  * per-drive current directories; those are kept too, the way msvcrt and
  * Cygwin keep them, since a child may need them. */
+withtok(internal_heap_allocated)
+static char **build_environ(const WCHAR *env);
 static char **build_environ(const WCHAR *env)
 {
 	size_t count = 0, i, slots, bytes;
@@ -159,19 +171,25 @@ static char **build_environ(const WCHAR *env)
 	    !__size_mul_checked(slots, sizeof *ev, &bytes)) return 0;
 	ev = (char **)__malloc(bytes);
 	if (!ev) return 0;
-	for (p = env, i = 0; *p; p += wcslen_(p) + 1)
-		ev[i++] = __utf16_to_utf8(p, wcslen_(p));
+	for (p = env, i = 0; *p; p += wcslen_(p) + 1) {
+		ev[i] = __utf16_to_utf8(p, wcslen_(p));
+		if (!ev[i]) {
+			while (i > 0) __free(ev[--i]);
+			__free((void *)ev);
+			return 0;
+		}
+		i++;
+	}
 	ev[i] = 0;
 	return ev;
 }
 
-/* pp->StandardError/pp->CommandLine are dereferenced unchecked below:
- * RTL_USER_PROCESS_PARAMETERS is allocated and populated by the NT
- * loader before any user-mode instruction runs, so pp is exactly as
- * OS-guaranteed non-NULL as __peb itself. */
 void __libc_start_main(void)
 {
+	static const WCHAR empty[] = { 0 };
 	PRTL_USER_PROCESS_PARAMETERS pp;
+	const WCHAR *command, *image;
+	char **argv = 0;
 	int rc;
 
 	/* The PEB comes out of the TEB, not out of an entry-point argument:
@@ -198,7 +216,8 @@ void __libc_start_main(void)
 	 * TEB.ProcessEnvironmentBlock is at +0x30 on i386 and +0x60 on
 	 * x86_64; nt.h asserts this against ReactOS's own layout tests. */
 	__peb = __teb()->ProcessEnvironmentBlock;
-	pp = __peb->ProcessParameters;
+	if (!__peb || !(pp = __peb->ProcessParameters))
+		__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
 
 	/* Checked as early as possible while still able to report why: a
 	 * diagnostic needs pp->StandardError, unavailable before the two
@@ -214,15 +233,21 @@ void __libc_start_main(void)
 		if (pp->StandardError)
 			NtWriteFile(pp->StandardError, 0, 0, 0, &io, msg,
 				sizeof msg - 1, 0, 0);
-		NtTerminateProcess(NtCurrentProcess(), STATUS_INVALID_IMAGE_FORMAT);
+		__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
 	}
 
-	__argc = split_cmdline(pp->CommandLine.Buffer, pp->CommandLine.Length / sizeof(WCHAR), &__argv);
-	if (__argc < 0) NtTerminateProcess(NtCurrentProcess(), STATUS_NO_MEMORY);
-	__progname = __argv[0];
-	__progname_full = __utf16_to_utf8(pp->ImagePathName.Buffer, pp->ImagePathName.Length / sizeof(WCHAR));
+	command = pp->CommandLine.Buffer;
+	image = pp->ImagePathName.Buffer;
+	if ((!command && pp->CommandLine.Length) || (!image && pp->ImagePathName.Length))
+		__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+	__argc = split_cmdline(command ? command : empty, pp->CommandLine.Length / sizeof(WCHAR), &argv);
+	if (__argc < 0 || !argv) __plat_terminate(STATUS_NO_MEMORY);
+	__argv = argv;
+	__progname = argv[0];
+	__progname_full = __utf16_to_utf8(image ? image : empty, pp->ImagePathName.Length / sizeof(WCHAR));
+	if (!__progname_full) __plat_terminate(STATUS_NO_MEMORY);
 	__environ = build_environ(pp->Environment);
-	if (!__environ) NtTerminateProcess(NtCurrentProcess(), STATUS_NO_MEMORY);
+	if (!__environ) __plat_terminate(STATUS_NO_MEMORY);
 
 	__fd_init();
 	__signal_init();
