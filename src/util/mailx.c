@@ -160,17 +160,20 @@ static int write_all(int fd, const char *buf withtok(readable_span(len)),
  * purely as a byte span). Returns 0 or the error number that stopped
  * the read. On success *outbuf and *outlen
  * are always valid (an empty stream yields a 0-length, non-NULL buffer). */
-static int slurp_fd(int fd, char **outbuf withtok(heap_allocated), size_t *outlen)
+out_on_success
+static int slurp_fd(int fd, char **outbuf withtok(heap_allocated) out_only, size_t *outlen)
     __attribute__((nonnull(2, 3)));
-static int slurp_fd(int fd, char **outbuf withtok(heap_allocated), size_t *outlen)
+out_on_success
+static int slurp_fd(int fd, char **outbuf withtok(heap_allocated) out_only, size_t *outlen)
 {
 	size_t cap = 65536, len = 0;
 	char *buf = malloc(cap);
 	*outbuf = NULL;
+	*outlen = 0;
 	if (!buf) return ENOMEM;
 	for (;;) {
 		ssize_t n;
-		if (len + 4096 > cap) {
+		if (cap - len < 4096) {
 			size_t ncap;
 			char *nb;
 			if (!__util_size_mul(cap, 2, &ncap)) { free(buf); return ENOMEM; }
@@ -515,7 +518,6 @@ static int do_send(const struct passwd *me, const char *subject, char **rcpts, i
 	rc = slurp_fd(STDIN_FILENO, &body, &bodylen);
 	if (rc) {
 		__util_diagf("mailx: standard input: %s\n", strerror(rc));
-		free(body);
 		return 1;
 	}
 
@@ -586,11 +588,13 @@ static void find_header(const char *buf, size_t from, size_t to,
  * rather than guessed at, per this file's own header comment. */
 /* buf is always do_receive()'s own slurp_fd()-filled buffer -- see
  * find_header()'s own comment above for why that is never NULL. */
+out_on_success
 static int parse_mbox(const char *buf, size_t len, const char *label,
-	struct mbox_msg **out withtok(heap_allocated), size_t *nmsg)
+	struct mbox_msg **out withtok(heap_allocated) out_only, size_t *nmsg)
 	__attribute__((nonnull(1, 4, 5)));
+out_on_success
 static int parse_mbox(const char *buf, size_t len, const char *label,
-	struct mbox_msg **out withtok(heap_allocated), size_t *nmsg)
+	struct mbox_msg **out withtok(heap_allocated) out_only, size_t *nmsg)
 {
 	size_t *bounds = 0, nb = 0, cap = 0;
 	size_t i = 0;
@@ -599,6 +603,7 @@ static int parse_mbox(const char *buf, size_t len, const char *label,
 	size_t k;
 
 	*out = NULL;
+	*nmsg = 0;
 	while (i < len) {
 		size_t linestart = i, j = i;
 		while (j < len && buf[j] != '\n') j++;
@@ -896,13 +901,11 @@ static int do_receive(const struct passwd *me, const char *path, int headers_onl
 	rc = slurp_fd(fd, &buf, &len);
 	if (rc) {
 		__util_diagf("mailx: %s: %s\n", path, strerror(rc));
-		free(buf);
 		flock(fd, LOCK_UN);
 		(void)close(fd);
 		return 1;
 	}
 	if (parse_mbox(buf, len, path, &msgs, &n) < 0) {
-		free(msgs);
 		free(buf);
 		flock(fd, LOCK_UN);
 		(void)close(fd);
