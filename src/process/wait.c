@@ -274,10 +274,7 @@ static pid_t do_waitpid(pid_t pid, int *status, int options, struct rusage *ru, 
 		c = job_report(stop_report_target(pid), options & (WUNTRACED | WCONTINUED));
 		if (c) {
 			if (status) *status = c->jobstat;
-			if (ru) {
-				unsafe_assume_writable_span(ru, sizeof *ru);
-				memset(ru, 0, sizeof *ru);
-			}
+			if (ru) memset(ru, 0, sizeof *ru);
 			if (!nowait) c->jobstat = 0;
 			return c->pid;
 		}

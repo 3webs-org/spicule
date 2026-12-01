@@ -393,7 +393,6 @@ int sem_unlink(const char *name)
 			if (!entry->refs) {
 				if (entry->sem.__handle) __plat_sync_close(entry->sem.__handle);
 				free(entry->path);
-				unsafe_assume_writable_span(entry, sizeof *entry);
 				memset(entry, 0, sizeof *entry);
 			}
 		}

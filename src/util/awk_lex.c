@@ -204,7 +204,6 @@ static int scan_number(struct awk_lexer *lx, struct awk_token *out)
 	}
 	n = lx->pos - start;
 	if (n >= sizeof small) n = sizeof small - 1;
-	unsafe_assume_writable_span(small, n);
 	unsafe_assume_readable_span(lx->src + start, n);
 	memcpy(small, lx->src + start, n);
 	small[n] = 0;

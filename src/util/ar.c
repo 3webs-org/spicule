@@ -350,7 +350,7 @@ static int p_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctx
 		size_t want = remain < (long)sizeof buf ? (size_t)remain : sizeof buf;
 		size_t got = fread(buf, 1, want, ar);
 		if (got == 0) break;
-		unsafe_assume_readable_span(buf, got);
+		if (got > sizeof buf) { errno = EIO; return -1; }
 		if (fwrite(buf, 1, got, stdout) != got) {
 			__util_diagf("ar: error writing to standard output: %s\n", strerror(errno));
 			return -1;
@@ -390,7 +390,7 @@ static int x_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctx
 		size_t want = remain < (long)sizeof buf ? (size_t)remain : sizeof buf;
 		size_t got = fread(buf, 1, want, ar);
 		if (got == 0) break;
-		unsafe_assume_readable_span(buf, got);
+		if (got > sizeof buf) { ctx->failed = 1; break; }
 		if (fwrite(buf, 1, got, out) != got) {
 			__util_diagf("ar: error writing '%s': %s\n", m->name, strerror(errno));
 			ctx->failed = 1;
@@ -513,8 +513,7 @@ static int copy_bytes(FILE *src, FILE *dst, long off, long len)
 	while (len > 0) {
 		size_t want = len < (long)sizeof buf ? (size_t)len : sizeof buf;
 		size_t got = fread(buf, 1, want, src);
-		if (got == 0) return -1;
-		unsafe_assume_readable_span(buf, got);
+		if (got == 0 || got > sizeof buf) return -1;
 		if (fwrite(buf, 1, got, dst) != got) return -1;
 		len -= (long)got;
 	}

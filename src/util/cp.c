@@ -113,7 +113,6 @@ int __util_copy_regular_file(const char *src, const char *dst, int force)
 
 	while ((n = read(in, buf, sizeof buf)) > 0) {
 		if ((size_t)n > sizeof buf) { errno = EIO; n = -1; break; }
-		unsafe_assume_readable_span(buf, (size_t)n);
 		size_t off = 0;
 		while (off < (size_t)n) {
 			ssize_t w = write(out, buf + off, (size_t)n - off);
