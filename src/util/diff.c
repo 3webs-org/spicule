@@ -1065,15 +1065,12 @@ static int namecmp(const void *pa, const void *pb)
 	return strcmp(*a, *b);
 }
 
-static void free_namelist(struct namelist *l)
-    __attribute__((nonnull(1)));
-static void free_namelist(struct namelist *l)
+static void free_namelist(char **names consume(heap_allocated)
+    elements_withtok(heap_allocated, n), size_t n)
 {
-	size_t i;
-	for (i = 0; i < l->n; i++) free(l->names[i]);
-	free(l->names);
-	l->names = 0;
-	l->n = 0;
+	if (!names) return;
+	for (size_t i = 0; i < n; i++) free(names[i]);
+	free(names);
 }
 
 static int list_dir_sorted(const char *path, struct namelist *out out_only)
@@ -1154,13 +1151,13 @@ static int diff_dirs(const char *d1, const char *d2, const struct diff_opts *opt
 
 	if (!list_dir_sorted(d1, &l1)) {
 		__util_diagf("diff: %s: %s\n", d1, strerror(errno));
-		free_namelist(&l1);
+		free_namelist(l1.names, l1.n);
 		return 2;
 	}
 	if (!list_dir_sorted(d2, &l2)) {
 		__util_diagf("diff: %s: %s\n", d2, strerror(errno));
-		free_namelist(&l1);
-		free_namelist(&l2);
+		free_namelist(l1.names, l1.n);
+		free_namelist(l2.names, l2.n);
 		return 2;
 	}
 
@@ -1222,8 +1219,8 @@ static int diff_dirs(const char *d1, const char *d2, const struct diff_opts *opt
 		}
 	}
 
-	free_namelist(&l1);
-	free_namelist(&l2);
+	free_namelist(l1.names, l1.n);
+	free_namelist(l2.names, l2.n);
 	if (had_error) return 2;
 	return any_diff ? 1 : 0;
 }
