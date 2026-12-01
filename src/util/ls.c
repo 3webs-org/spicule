@@ -357,8 +357,9 @@ static int grow_entries(struct entry_array *array)
 {
 	size_t cap;
 	struct entry *grown;
-	if (!__util_array_capacity(array->cap, array->n, 1, 32, sizeof *grown, &cap)) return 0;
-	if (cap == array->cap) return 1;
+	if (array->entries && array->n < array->cap) return 1;
+	if (!__util_array_capacity(array->cap, array->n, 1, 32, sizeof *grown, &cap) ||
+	    cap <= array->n) return 0;
 	grown = __util_reallocarray(array->entries, cap, sizeof *grown);
 	if (!grown) return 0;
 	array->entries = grown;
