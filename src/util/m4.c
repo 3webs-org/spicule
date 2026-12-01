@@ -239,7 +239,7 @@ struct m4_frame {
 struct m4_macro_def {
 	int is_builtin;
 	int builtin_id;
-	char *text withtok(heap_allocated);		/* NULL when is_builtin */
+	char *text withtok(heap_allocated) withtok(null_terminated);	/* NULL when is_builtin */
 	struct m4_macro_def *down withtok(heap_allocated);	/* the pushdef()'d definition beneath, if any */
 };
 
@@ -493,13 +493,12 @@ static void out_put(struct m4_state *st, struct m4_strbuf *buf, const char *data
 static const char *argn(char **args, int nargs, int i)
 	__attribute__((returns_nonnull));
 static const char *argn(char **args, int nargs, int i)
-    __attribute__((nonnull(1)));
-static const char *argn(char **args, int nargs, int i)
 {
-	return (i < nargs && args[i]) ? args[i] : "";
+	return (args && i >= 0 && i < nargs && args[i]) ? args[i] : "";
 }
 
-static void free_args(char **args, int nargs)
+static void free_args(char **args consume(heap_allocated)
+                      elements_withtok(heap_allocated, nargs), int nargs)
 {
 	int i;
 	if (!args) return;
@@ -997,7 +996,8 @@ static char *bi_defn(struct m4_state *st, char **args, int nargs)
 			snprintf(sbuf, sizeof sbuf, "%s%d\x01", M4_BUILTIN_MAGIC, m->top->builtin_id);
 			strbuf_append(&b, sbuf, strlen(sbuf));
 		} else {
-			strbuf_append(&b, m->top->text, strlen(m->top->text));
+			size_t len = strlen(m->top->text);
+			strbuf_append(&b, m->top->text, len);
 		}
 		strbuf_append(&b, st->rq, strlen(st->rq));
 	}
@@ -1051,13 +1051,15 @@ static char *bi_changequote(struct m4_state *st, char **args, int nargs)
 {
 	if (nargs == 0) { strcpy(st->lq, "`"); strcpy(st->rq, "'"); return strdup(""); }
 	if (nargs == 1) { __util_diagf("m4: changequote: single-argument form is unspecified; ignoring\n"); return strdup(""); }
-	if (!args[0][0] || !args[1][0]) { __util_diagf("m4: changequote: empty quote string is unspecified; ignoring\n"); return strdup(""); }
-	if (strlen(args[0]) > M4_MAXDELIM || strlen(args[1]) > M4_MAXDELIM) {
+	const char *left = argn(args, nargs, 0);
+	const char *right = argn(args, nargs, 1);
+	if (!*left || !*right) { __util_diagf("m4: changequote: empty quote string is unspecified; ignoring\n"); return strdup(""); }
+	if (strlen(left) > M4_MAXDELIM || strlen(right) > M4_MAXDELIM) {
 		__util_diagf("m4: changequote: quote string longer than %d bytes\n", M4_MAXDELIM);
 		st->had_error = 1;
 		return strdup("");
 	}
-	strcpy(st->lq, args[0]); strcpy(st->rq, args[1]);
+	strcpy(st->lq, left); strcpy(st->rq, right);
 	return strdup("");
 }
 
@@ -1066,23 +1068,17 @@ static char *bi_changecom(struct m4_state *st, char **args, int nargs)
 withtok(heap_allocated)
 static char *bi_changecom(struct m4_state *st, char **args, int nargs)
 {
-	if (nargs == 0 || !args[0][0]) { st->comment_on = 0; return strdup(""); }
-	if (strlen(args[0]) > M4_MAXDELIM) {
+	const char *begin = argn(args, nargs, 0);
+	const char *end = argn(args, nargs, 1);
+	if (!*begin) { st->comment_on = 0; return strdup(""); }
+	if (!*end) end = "\n";
+	if (strlen(begin) > M4_MAXDELIM || strlen(end) > M4_MAXDELIM) {
 		__util_diagf("m4: changecom: comment string longer than %d bytes\n", M4_MAXDELIM);
 		st->had_error = 1;
 		return strdup("");
 	}
-	strcpy(st->bc, args[0]);
-	if (nargs >= 2 && args[1][0]) {
-		if (strlen(args[1]) > M4_MAXDELIM) {
-			__util_diagf("m4: changecom: comment string longer than %d bytes\n", M4_MAXDELIM);
-			st->had_error = 1;
-			return strdup("");
-		}
-		strcpy(st->ec, args[1]);
-	} else {
-		strcpy(st->ec, "\n");
-	}
+	strcpy(st->bc, begin);
+	strcpy(st->ec, end);
 	st->comment_on = 1;
 	return strdup("");
 }
@@ -1113,9 +1109,10 @@ withtok(heap_allocated)
 static char *bi_divert(struct m4_state *st, char **args, int nargs)
 {
 	long n;
-	if (nargs == 0 || !args[0][0]) { st->cur_divert = 0; return strdup(""); }
-	if (!parse_long_strict(args[0], &n)) {
-		__util_diagf("m4: divert: %s: not a valid integer\n", args[0]);
+	const char *number = argn(args, nargs, 0);
+	if (!*number) { st->cur_divert = 0; return strdup(""); }
+	if (!parse_long_strict(number, &n)) {
+		__util_diagf("m4: divert: %s: not a valid integer\n", number);
 		st->had_error = 1;
 		return strdup("");
 	}
@@ -1150,8 +1147,9 @@ static char *bi_undivert(struct m4_state *st, char **args, int nargs)
 		int i;
 		for (i = 0; i < nargs; i++) {
 			long n;
-			if (parse_long_strict(args[i], &n)) undivert_one(st, (int)n);
-			else { __util_diagf("m4: undivert: %s: not a valid diversion number\n", args[i]); st->had_error = 1; }
+			const char *number = argn(args, nargs, i);
+			if (parse_long_strict(number, &n)) undivert_one(st, (int)n);
+			else { __util_diagf("m4: undivert: %s: not a valid diversion number\n", number); st->had_error = 1; }
 		}
 	}
 	return strdup("");
@@ -1252,7 +1250,7 @@ static char *bi_dumpdef(struct m4_state *st, char **args, int nargs)
 	} else {
 		int i;
 		for (i = 0; i < nargs; i++) {
-			struct m4_macro *m = lookup(st, args[i]);
+			struct m4_macro *m = lookup(st, argn(args, nargs, i));
 			if (m) dump_one(m);
 		}
 	}
@@ -1450,7 +1448,7 @@ withtok(heap_allocated)
 static char *bi_traceoff(struct m4_state *st, char **args, int nargs)
 {
 	if (nargs == 0) { st->trace_all = 0; trace_remove_all(st); }
-	else { int i; for (i = 0; i < nargs; i++) trace_remove(st, args[i]); }
+	else { int i; for (i = 0; i < nargs; i++) trace_remove(st, argn(args, nargs, i)); }
 	return strdup("");
 }
 
@@ -1571,6 +1569,7 @@ static int is_namechar(int c) { return isalnum((unsigned char)c) || c == '_'; }
 
 static int scan(struct m4_state *st, struct m4_strbuf *buf, int in_arg)
     __attribute__((nonnull(1)));
+withtok(heap_allocated)
 static char **collect_args(struct m4_state *st, int *out_nargs);
 static void dispatch_macro(struct m4_state *st, struct m4_macro *m, const char *name)
     __attribute__((nonnull(1, 2, 3)));
@@ -1678,37 +1677,46 @@ static char **collect_args(struct m4_state *st, int *out_nargs)
     __attribute__((nonnull(1, 2)));
 static char **collect_args(struct m4_state *st, int *out_nargs)
 {
-	char **args = NULL;
+	char **args elements_withtok(heap_allocated, n) = NULL;
 	size_t cap = 0, n = 0;
 
 	for (;;) {
 		struct m4_strbuf b;
 		int term;
+		char *value;
 		if (st->exit_pending) break;
 		skip_ws(st);
 		memset(&b, 0, sizeof b);
 		term = scan(st, &b, 1);
+		if (st->exit_pending) { free(b.data); break; }
+		if (n == INT_MAX) { free(b.data); goto fail; }
 		if (n >= cap) {
 			size_t newcap;
 			char **g;
-			if (!__util_array_capacity(cap, n, 1, 8, sizeof(char *), &newcap)) { free(b.data); st->had_error = 1; break; }
+			if (!__util_array_capacity(cap, n, 1, 8, sizeof(char *), &newcap)) {
+				free(b.data);
+				goto fail;
+			}
 			g = __util_reallocarray(args, newcap, sizeof(char *));
-			if (!g) { free(b.data); st->had_error = 1; break; }
+			if (!g) { free(b.data); goto fail; }
 			args = g; cap = newcap;
 		}
-		/* OPEN LINT FINDING (spicule.AllocationLifetime, "returned
-		 * allocation has no dynamic-storage token contract"): args[] is
-		 * a plain local char **, so storing strbuf_finalize()'s result
-		 * into an element isn't a recognized transfer the way a struct
-		 * field assignment is -- elements_withtok has no equivalent for
-		 * a local variable's elements. free_args() below does free
-		 * every element; left open rather than papered over. */
-		args[n++] = strbuf_finalize(&b);
+		value = strbuf_finalize(&b);
+		if (!value) goto fail;
+		args[n++] = value;
 		if (term == ')' || term == 0 || st->exit_pending) break;
 		/* term == ',': loop around to collect the next argument */
 	}
 	*out_nargs = (int)n;
 	return args;
+
+fail:
+	free_args(args, (int)n);
+	*out_nargs = 0;
+	st->had_error = 1;
+	st->exit_pending = 1;
+	st->exit_code = 1;
+	return NULL;
 }
 
 static void dispatch_macro(struct m4_state *st, struct m4_macro *m, const char *name)
@@ -1745,6 +1753,10 @@ static void dispatch_macro(struct m4_state *st, struct m4_macro *m, const char *
 		char **args = NULL;
 		int nargs = 0;
 		char *result;
+		int is_builtin = def->is_builtin;
+		int builtin_id = def->builtin_id;
+		const char *text = def->text ? def->text : "";
+		char *saved_text = NULL;
 
 		/* The other half of the header's expansion-bounding note:
 		 * unlike M4_MAX_EXPANSIONS (a long flat chain), this bounds
@@ -1762,12 +1774,24 @@ static void dispatch_macro(struct m4_state *st, struct m4_macro *m, const char *
 				st->depth--;
 				return;
 			}
+			/* Expanding arguments can replace or remove this definition. */
+			if (!is_builtin && def->text) {
+				saved_text = strdup(def->text);
+				if (!saved_text) {
+					st->had_error = 1;
+					st->exit_pending = 1;
+					st->exit_code = 1;
+					st->depth--;
+					return;
+				}
+				text = saved_text;
+			}
 			args = collect_args(st, &nargs);
 			st->depth--;
 		}
 		else if (c >= 0) ungetc_raw(st, c);
 
-		if (st->exit_pending) { free_args(args, nargs); return; }
+		if (st->exit_pending) { free(saved_text); free_args(args, nargs); return; }
 
 		if (is_traced(st, name)) trace_print(name, args, nargs);
 
@@ -1776,10 +1800,11 @@ static void dispatch_macro(struct m4_state *st, struct m4_macro *m, const char *
 			char **values = args ? args : empty_args;
 			int count = args ? nargs : 0;
 
-			if (def->is_builtin) result = call_builtin(st, def->builtin_id, values, count);
-			else result = build_user_expansion(name, def->text ? def->text : "", values, count, st);
+			if (is_builtin) result = call_builtin(st, builtin_id, values, count);
+			else result = build_user_expansion(name, text, values, count, st);
 		}
 
+		free(saved_text);
 		free_args(args, nargs);
 
 		if (result) {
