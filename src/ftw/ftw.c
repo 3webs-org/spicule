@@ -186,7 +186,7 @@ static void lru_push_tail(struct lru *lru, struct level *lv)
 }
 
 static int close_one(struct walkstate *ws, struct lru *lru, struct level *lv)
-    __attribute__((nonnull(1, 3)));
+    __attribute__((nonnull(1, 2, 3)));
 static int close_one(struct walkstate *ws, struct lru *lru, struct level *lv)
 {
 	if (!lv->dp) { errno = EBADF; return -1; }
@@ -206,7 +206,7 @@ static int close_one(struct walkstate *ws, struct lru *lru, struct level *lv)
  * if that would exceed nopenfd.  Returns 0 on success, -1 with errno
  * set (from opendir()) on failure. */
 static int level_open(struct walkstate *ws, struct lru *lru, struct level *lv)
-    __attribute__((nonnull(1, 3)));
+    __attribute__((nonnull(1, 2, 3)));
 static int level_open(struct walkstate *ws, struct lru *lru, struct level *lv)
 {
 	char *tmp;
@@ -238,11 +238,11 @@ static int base_offset(const char *path)
     __attribute__((nonnull(1)));
 static int base_offset(const char *path)
 {
-	const char *slash = strrchr(path, '/');
-	size_t offset;
-
-	if (!slash) return 0;
-	offset = strlen(path) - strlen(slash + 1);
+	size_t length = 0, offset = 0;
+	for (; *path; path++) {
+		length++;
+		if (*path == '/') offset = length;
+	}
 	if (offset > INT_MAX) {
 		errno = EOVERFLOW;
 		return -1;
@@ -250,6 +250,8 @@ static int base_offset(const char *path)
 	return (int)offset;
 }
 
+static int report(struct walkstate *ws, const char *path, const struct stat *st, int type, int level)
+    __attribute__((nonnull(1, 2)));
 static int report(struct walkstate *ws, const char *path, const struct stat *st, int type, int level) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	struct FTW f;
@@ -297,6 +299,8 @@ static int is_own_ancestor(const struct ancestor *anc, const struct stat *st)
 	return 0;
 }
 
+static int walk(struct walkstate *ws, struct lru *lru, const char *path, int level, int is_root,
+		const struct ancestor *anc) __attribute__((nonnull(1, 2, 3)));
 // NOLINTNEXTLINE(misc-no-recursion) -- the directory walk mirrors the filesystem hierarchy and is path-depth bounded
 static int walk(struct walkstate *ws, struct lru *lru, const char *path, int level, int is_root, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 		const struct ancestor *anc)
@@ -376,8 +380,13 @@ static int walk(struct walkstate *ws, struct lru *lru, const char *path, int lev
 		struct level lv;
 		struct ancestor here;
 		struct dirent *de;
-		size_t plen = strlen(path);
-		int had_trailing_slash = plen > 0 && path[plen - 1] == '/';
+		size_t plen = 0;
+		int had_trailing_slash = 0;
+
+		for (const char *p = path; *p; p++) {
+			plen++;
+			had_trailing_slash = *p == '/';
+		}
 
 		lv.lru_prev = lv.lru_next = NULL;
 		lv.dp = NULL;
