@@ -95,6 +95,8 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
 	if (vfs == __VFS_CONSOLE || vfs == __VFS_NULL || vfs == __VFS_TTY) {
 		if ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) { errno = EEXIST; return -1; }
 		if (flags & O_DIRECTORY) { errno = ENOTDIR; return -1; }
+		/* The device already exists and has no regular-file contents. */
+		flags &= ~(O_CREAT | O_TRUNC);
 		path = vfs == __VFS_NULL ? "NUL" : "CON";
 		dirfd = AT_FDCWD;
 		*vfsout = vfs;
