@@ -185,6 +185,8 @@ __wraps static void bn_sub(bn_t *a, const bn_t *b)
 
 /* a *= 10^e (e >= 0), as 5^e followed by an exact shift. */
 static void bn_mul_pow10(bn_t *a, int e)
+    __attribute__((nonnull(1)));
+static void bn_mul_pow10(bn_t *a, int e)
 {
 	int k = e;
 	while (k >= 13) {
@@ -206,6 +208,8 @@ static void bn_mul_pow10(bn_t *a, int e)
  * N must be nonzero and D must be nonzero.  The result is exact in
  * double even when p is float's 24, so a caller converting to float
  * afterwards does not round a second time. */
+static double bn_scale_round(bn_t *N, bn_t *D, int e2, int sticky, int p, int emin)
+    __attribute__((nonnull(1, 2)));
 static double bn_scale_round(bn_t *N, bn_t *D, int e2, int sticky, int p, int emin) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	bn_t A, B, T;
@@ -532,6 +536,8 @@ long double strtold(const char *__restrict s, char **__restrict e) { return strt
  * type threaded through the parser -- would duplicate the one thing
  * that has to stay in step between the two strides.
  */
+static long double wcstox(const wchar_t *nptr, wchar_t **endptr, int kind)
+    __attribute__((nonnull(1)));
 static long double wcstox(const wchar_t *nptr, wchar_t **endptr, int kind)
 {
 	char *end = 0;

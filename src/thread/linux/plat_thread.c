@@ -39,8 +39,8 @@
  *   handle domains rather than unifying every waitable kind the way NT's
  *   HANDLE does: a struct spicule_linux_sync* this file produced via
  *   __plat_semaphore_create()/__plat_event_create() (always mmap(2)-page-
- *   aligned), or a boxed pid+1 thread handle from __plat_thread_spawn()
- *   (essentially never page-aligned) -- pthread_join()'s own generic
+ *   aligned), or a tagged PID thread handle from __plat_thread_spawn()
+ *   (always low-bit tagged) -- pthread_join()'s own generic
  *   __plat_wait_one() call needs the latter to work, joining via a plain
  *   wait4(2) (see __plat_thread_spawn()'s own comment on why this backend's
  *   spawned "threads" are wait4()-joinable in the first place).
@@ -223,6 +223,17 @@ static long futex_wake(int *uaddr, int count)
 	                   FUTEX_WAKE, (long)count, 0, 0, 0);
 }
 
+void __plat_shared_word_wait(volatile int *word, int expected, long long ticks)
+{
+	struct linux_timespec timeout = {ticks / 10000000LL, ticks % 10000000LL * 100};
+	futex_wait((int *)word, expected, &timeout);
+}
+
+void __plat_shared_word_wake(volatile int *word, int all)
+{
+	futex_wake((int *)word, all ? 0x7fffffff : 1);
+}
+
 /* One mmap()'d page per synchronization object -- no allocator dependency,
  * at the cost of a whole page for a handful of bytes; fine at this port's
  * scale, a real port would suballocate. `kind` distinguishes a counting
@@ -230,6 +241,8 @@ static long futex_wake(int *uaddr, int count)
  * (__plat_wait_one only checks nonzero, never consumes). struct
  * spicule_linux_sync itself lives in src/internal/linux/sync.h, shared with
  * named semaphores and stop-events. */
+static int alloc_sync(struct spicule_linux_sync **out)
+    __attribute__((nonnull(1)));
 static int alloc_sync(struct spicule_linux_sync **out)
 {
 	long ret = raw_syscall(SYS_mmap, 0, (long)sizeof(struct spicule_linux_sync),
@@ -317,6 +330,18 @@ int __plat_semaphore_getvalue(__plat_handle_t h, int *value)
  * Single-handle only: __plat_wait_any() (NtWaitForMultipleObjects'
  * WaitAny mode) is out of this port's chosen scope -- no caller here
  * needs it -- and is left undefined rather than stubbed. */
+/* Sync objects are page aligned. A thread handle always has bit zero set,
+ * including when the kernel PID is one less than a multiple of the page size. */
+static __plat_handle_t thread_handle(long pid)
+{
+	return unsafe_assume_valid_pointer((__plat_handle_t)(((unsigned long)pid << 1) | 1UL));
+}
+
+static long thread_handle_pid(__plat_handle_t handle)
+{
+	return (long)((unsigned long)handle >> 1);
+}
+
 int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout, // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; alert and timeout flags have distinct roles
                     long long relative_ticks)
 {
@@ -325,22 +350,10 @@ int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout, // NOLINT
 	(void)alertable; /* Linux has no APC-alertable-wait concept; every wait
 	                  * here is non-alertable, so __PLAT_WAIT_INTR is never
 	                  * produced. */
-	/* A boxed pid+1 thread handle from __plat_thread_spawn(), not a
-	 * struct spicule_linux_sync* -- pthread_join() (src/thread/pthread.c)
-	 * calls this same generic front door on a THREAD handle exactly the
-	 * way it does for a mutex/cond/rwlock wait object, but this backend's
-	 * thread handle is a different domain (see this file's banner).
-	 * Distinguished the same structural way __plat_wait_any()'s
-	 * handle_is_boxed_fd() below tells a boxed fd apart from a real
-	 * sync object: every sync object this file hands out is mmap(2)-
-	 * page-aligned, while a boxed pid (pid+1) essentially never is.
-	 * wait4(2) is this backend's real join primitive -- this file's own
-	 * banner: spawned threads are "joined with plain wait4() rather than
-	 * a futex-on-ctid join". No caller anywhere in this tree asks for a
-	 * TIMED wait on a thread handle (no pthread_timedjoin_np() exists
-	 * here), so has_timeout is not honored on this path. */
-	if (((unsigned long)h & 4095UL) != 0) {
-		long pid = (long)h - 1;
+	/* pthread_join uses the same entry point as synchronization objects.
+	 * Thread handles are reaped by wait4 and do not support timed waits. */
+	if ((unsigned long)h & 1UL) {
+		long pid = thread_handle_pid(h);
 		long status = 0;
 		long r = raw_syscall(SYS_wait4, pid, (long)&status, 0L, 0L, 0L, 0L);
 		if (is_sys_error(r)) { errno = (int)-r; return __PLAT_WAIT_ERROR; }
@@ -407,7 +420,7 @@ int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout, // NOLINT
  * bookkeeping is done.
  *
  * `suspend_table` bridges __plat_thread_spawn()'s local `gate` object to
- * the LATER, separate __plat_thread_resume(handle) call: the boxed pid+1
+ * the LATER, separate __plat_thread_resume(handle) call: the tagged PID
  * handle this function returns carries no room for a second pointer, so
  * the association is kept in this small fixed table (same technique
  * src/process/linux/plat_process.c's own reap_cache uses for pid ->
@@ -580,15 +593,7 @@ int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
 		 * than losing the thread. */
 		__plat_event_set((__plat_handle_t)gate);
 	}
-	/* Boxed as pid+1, echoing plat_fd.c's fd+1 encoding, but this is a
-	 * DIFFERENT handle namespace and the two must never be crossed. The
-	 * mmap()'d stack (and, for a suspended create, the `gate` event, and
-	 * on aarch64, `tls`'s TCB/DTV blocks -- now genuinely owned by the
-	 * running thread, not a leak in the usual sense) is intentionally
-	 * left unreclaimed; no destroy path exists yet. __plat_handle_t is
-	 * an opaque one-word carrier shared with the NT backend; the real
-	 * payload is the bare pid, never dereferenced. */
-	*out = unsafe_assume_valid_pointer((__plat_handle_t)(pid + 1));
+	*out = thread_handle(pid);
 	return 0;
 }
 
@@ -601,8 +606,10 @@ void __plat_thread_tls_fixup(void)
 {
 }
 
-/* Boxed like __plat_thread_spawn() above (tid+1): gettid(2) never fails
- * and is stable for the thread's whole lifetime. */
+void __plat_thread_tls_release(void)
+{
+}
+
 #if defined(__aarch64__)
 #define SYS_gettid 178
 #elif defined(__x86_64__)
@@ -615,9 +622,7 @@ void __plat_thread_tls_fixup(void)
 __plat_handle_t __plat_thread_duplicate_self(void)
 {
 	long tid = raw_syscall(SYS_gettid, 0L, 0L, 0L, 0L, 0L, 0L);
-	/* Boxing, not dereference -- see __plat_thread_spawn()'s own
-	 * comment above on the identical pid+1 encoding. */
-	return unsafe_assume_valid_pointer((__plat_handle_t)(tid + 1));
+	return thread_handle(tid);
 }
 
 /* ---- src/thread/pthread_mutex.c's/pthread.c's process-wide fast lock -----
@@ -801,6 +806,8 @@ int __plat_wait_any(__plat_handle_t *handles, unsigned count, int alertable, // 
 #define MAP_SHARED_LX 0x01
 
 static void named_sem_path(const char *name, char *buf, size_t bufsz)
+    __attribute__((nonnull(1, 2)));
+static void named_sem_path(const char *name, char *buf, size_t bufsz)
 {
 	static const char prefix[] = "/tmp/.spicule-sem.";
 	size_t plen = sizeof(prefix) - 1, i, j = 0;
@@ -817,6 +824,9 @@ static void named_sem_path(const char *name, char *buf, size_t bufsz)
  * a plain open() that can, in principle, observe the file before the
  * first process's ftruncate() has run. Narrow in practice; a real fix
  * would retry the mmap on failure. */
+static int map_named_sem(const char *name, long flags, long mode,
+                         struct spicule_linux_sync **out)
+    __attribute__((nonnull(1, 4)));
 static int map_named_sem(const char *name, long flags, long mode,
                          struct spicule_linux_sync **out)
 {
@@ -894,6 +904,8 @@ int __plat_named_semaphore_open_or_create(const char *name, long initial, // NOL
  * collide with a semaphore name that happens to hash to the same
  * bytes. */
 static void named_mutant_path(const char *name, char *buf, size_t bufsz)
+    __attribute__((nonnull(1, 2)));
+static void named_mutant_path(const char *name, char *buf, size_t bufsz)
 {
 	static const char prefix[] = "/tmp/.spicule-mutant.";
 	size_t plen = sizeof(prefix) - 1, i, j = 0;
@@ -924,6 +936,7 @@ static void named_mutant_path(const char *name, char *buf, size_t bufsz)
  * or observes them half-written. */
 int __plat_named_mutant_acquire(const char *name, __plat_handle_t *out)
 {
+	__plat_handle_t handle;
 	char path[160];
 	struct spicule_linux_sync *obj;
 	long fd, r;
@@ -958,8 +971,12 @@ int __plat_named_mutant_acquire(const char *name, __plat_handle_t *out)
 			raw_syscall(SYS_sched_yield, 0L, 0L, 0L, 0L, 0L, 0L);
 	}
 
-	__plat_wait_one((__plat_handle_t)obj, 0, 0, 0);
-	*out = (__plat_handle_t)obj;
+	handle = (__plat_handle_t)obj;
+	/* A successful mmap() without MAP_FIXED never returns page 0
+	 * (vm.mmap_min_addr keeps it unmappable), so this never fails. */
+	if (!handle) { errno = ENOMEM; return -1; }
+	__plat_wait_one(handle, 0, 0, 0);
+	*out = handle;
 	return 0;
 }
 
@@ -1012,9 +1029,9 @@ int __plat_sync_close(__plat_handle_t h)
  * thread handle (join, detach, the error-unwind in pthread_create()) via
  * plat_fd.h's generic __plat_close(), which issues close(2) on
  * `(int)((long)h - 1)`. That is exactly right for an fd+1 handle, but a
- * THREAD handle here is a boxed pid+1 (see this file's own top banner) --
- * a different kernel namespace that merely shares the same small-integer
- * ENCODING. Confirmed via test/pthread-surface.c's
+ * THREAD handle here is a tagged PID (see this file's own top banner) --
+ * a different kernel namespace that merely shares the same opaque
+ * handle type. Confirmed via test/pthread-surface.c's
  * test_errno_thread_isolation(): closing a freshly wait4()-joined
  * thread's pid-as-if-it-were-an-fd returned a bogus EBADF, silently
  * clobbering the JOINING thread's own errno right after a successful
@@ -1047,7 +1064,7 @@ int __plat_thread_close(__plat_handle_t h)
  * suspend_table above. */
 int __plat_thread_resume(__plat_handle_t h)
 {
-	struct spicule_linux_sync *gate = suspend_table_take((int)((long)h - 1));
+	struct spicule_linux_sync *gate = h ? suspend_table_take((int)thread_handle_pid(h)) : 0;
 	if (gate) __plat_event_set((__plat_handle_t)gate);
 	return 0;
 }
@@ -1080,7 +1097,7 @@ int __plat_thread_resume(__plat_handle_t h)
  * its own separate pid, not a sibling in the caller's thread group. */
 int __plat_thread_suspend(__plat_handle_t h)
 {
-	long tid = (long)h - 1;
+	long tid = thread_handle_pid(h);
 	long r = raw_syscall(SYS_kill_lx, tid, (long)LINUX_SIGSTOP, 0, 0, 0, 0);
 	if (is_sys_error(r)) { errno = (int)-r; return -1; }
 	return 0;
@@ -1092,6 +1109,11 @@ int __plat_thread_suspend(__plat_handle_t h)
  * silently doing nothing; PTHREAD_CANCEL_ASYNCHRONOUS is simply
  * unavailable on this platform, while deferred cancellation never calls
  * these at all. */
+int __plat_thread_tls_ready(void)
+{
+	return 1;
+}
+
 int __plat_thread_queue_apc(__plat_handle_t h, __plat_apc_fn fn, void *arg1, void *arg2)
 {
 	(void)h; (void)fn; (void)arg1; (void)arg2;
@@ -1117,7 +1139,7 @@ int __plat_thread_stack_extent(__plat_handle_t h, void **base, size_t *size)
 }
 
 /* Linux has no separate pseudo-handle concept like NT's NtCurrentThread():
- * gettid(2) is already durable, so the same tid+1 encoding answers both
+ * gettid(2) is already durable, so the same tagged encoding answers both
  * roles. */
 __plat_handle_t __plat_thread_current_pseudo(void)
 {

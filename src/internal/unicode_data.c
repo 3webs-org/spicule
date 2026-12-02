@@ -19,6 +19,8 @@
 #include "unicode_tables.h"
 
 static int in_ranges(const struct unicode_range *r, size_t n, unsigned cp)
+    __attribute__((nonnull(1)));
+static int in_ranges(const struct unicode_range *r, size_t n, unsigned cp)
 {
 	size_t lo = 0, hi = n;
 
@@ -31,6 +33,9 @@ static int in_ranges(const struct unicode_range *r, size_t n, unsigned cp)
 	return 0;
 }
 
+static unsigned map_pair(const struct unicode_casepair *p, size_t n,
+                          unsigned cp)
+    __attribute__((nonnull(1)));
 static unsigned map_pair(const struct unicode_casepair *p, size_t n,
                           unsigned cp)
 {

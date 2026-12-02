@@ -42,6 +42,8 @@
 #endif
 
 static int fionread_pipe(struct __fd *f, int *out)
+    __attribute__((nonnull(1, 2)));
+static int fionread_pipe(struct __fd *f, int *out)
 {
 	return __plat_fionread_pipe(f->h, out);
 }
@@ -53,6 +55,8 @@ static int fionread_pipe(struct __fd *f, int *out)
  * for a host that does not speak that protocol. Both answer -1 without
  * setting errno; the caller decides that "no console answered" is
  * ENOTTY. */
+static int winsize_condrv(HANDLE h, struct winsize *ws)
+    __attribute__((nonnull(2)));
 static int winsize_condrv(HANDLE h, struct winsize *ws)
 {
 	CONSOLE_SCREENBUFFERINFO_MSG info;
@@ -66,6 +70,8 @@ static int winsize_condrv(HANDLE h, struct winsize *ws)
 	return 0;
 }
 
+static int winsize_kernel32(HANDLE h, struct winsize *ws)
+    __attribute__((nonnull(2)));
 static int winsize_kernel32(HANDLE h, struct winsize *ws)
 {
 #ifdef SPICULE_USE_KERNEL32
@@ -95,6 +101,8 @@ static int winsize_kernel32(HANDLE h, struct winsize *ws)
 #endif
 
 static int fionread_file(struct __fd *f, int *out)
+    __attribute__((nonnull(1, 2)));
+static int fionread_file(struct __fd *f, int *out)
 {
 	long long eof, pos;
 	if (__plat_file_eof_and_pos(f->h, &eof, &pos) < 0) return -1;
@@ -105,33 +113,36 @@ static int fionread_file(struct __fd *f, int *out)
 	return 0;
 }
 
-/* arg's unconditional dereferences below trust ioctl(2)'s own convention
- * that a caller issuing a pointer-taking request supplies a real pointer;
- * arg comes from va_arg() so there's no fixed parameter for `nonnull`
- * to attach to. */
 int ioctl(int fd, unsigned long req, ...) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	struct __fd *f = __fd_get(fd);
-	va_list ap;
-	void *arg;
 
 	if (!f) return -1;
-	va_start(ap, req);
-	arg = va_arg(ap, void *);
-	va_end(ap);
 
 	switch (req) {
 	case FIONREAD: {
+		va_list ap;
+		int *arg;
 		int n = 0;
+		va_start(ap, req);
+		arg = va_arg(ap, int *);
+		va_end(ap);
+		if (!arg) { errno = EFAULT; return -1; }
 		if (f->type == __FD_PIPE) { if (fionread_pipe(f, &n) < 0) return -1; }
 		else if (f->type == __FD_FILE) { if (fionread_file(f, &n) < 0) return -1; }
 		else { errno = EINVAL; return -1; }
-		*(int *)arg = n;
+		*arg = n;
 		return 0;
 	}
 	case TIOCGWINSZ: {
+		va_list ap;
+		struct winsize *arg;
+		va_start(ap, req);
+		arg = va_arg(ap, struct winsize *);
+		va_end(ap);
+		if (!arg) { errno = EFAULT; return -1; }
 #if defined(__linux__) || defined(__APPLE__)
-		return __plat_tiocgwinsz(f->h, (struct winsize *)arg);
+		return __plat_tiocgwinsz(f->h, arg);
 #else
 		if (f->type != __FD_CONSOLE) { errno = ENOTTY; return -1; }
 		if (winsize_condrv(f->h, arg) == 0) return 0;
@@ -141,8 +152,13 @@ int ioctl(int fd, unsigned long req, ...) // NOLINT(bugprone-easily-swappable-pa
 #endif
 	}
 	case FIONBIO: {
-		int on = *(int *)arg;
-		f->flags = on ? (f->flags | O_NONBLOCK) : (f->flags & ~(unsigned)O_NONBLOCK);
+		va_list ap;
+		const int *arg;
+		va_start(ap, req);
+		arg = va_arg(ap, int *);
+		va_end(ap);
+		if (!arg) { errno = EFAULT; return -1; }
+		f->flags = *arg ? (f->flags | O_NONBLOCK) : (f->flags & ~(unsigned)O_NONBLOCK);
 		return 0;
 	}
 	default:

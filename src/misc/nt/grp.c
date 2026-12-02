@@ -99,6 +99,7 @@ static int fill_current_r(struct group *gr, char *buf, size_t bufsz)
 	need = pad + sizeof(char *) * 2;
 	if (bufsz < need) return ERANGE;
 	mem = (char **)(buf + pad);
+	if (!mem) return ERANGE;
 	buf += need;
 	bufsz -= need;
 	return fill_current(gr, mem, buf, bufsz, 0);

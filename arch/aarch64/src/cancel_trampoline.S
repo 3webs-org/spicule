@@ -16,6 +16,9 @@
 #include "asm.h"
 
 .text
+#ifdef __APPLE__
+	.p2align 2
+#endif
 .globl SYM(__pthread_cancel_trampoline)
 SYM(__pthread_cancel_trampoline):
 	/* Context redirection does not enter with any particular SP

@@ -104,7 +104,8 @@ static void test_getmntent_r_parsing(void)
 		"\n"
 		"   # indented comment, also skipped\n"
 		"/dev/sdb1 /mnt ext3 ro\n"
-		"proc /proc proc defaults 0 0\n";
+		"proc /proc proc defaults +2 -1\n"
+		"tmpfs /tmp tmpfs rw 999999999999999999999 bad\n";
 	FILE *f;
 	struct mntent mnt, *r;
 	char buf[256];
@@ -130,8 +131,12 @@ static void test_getmntent_r_parsing(void)
 	CHECK(r == &mnt);
 	if (r) {
 		CHECK(strcmp(mnt.mnt_fsname, "proc") == 0);
-		CHECK(mnt.mnt_freq == 0 && mnt.mnt_passno == 0);
+		CHECK(mnt.mnt_freq == 2 && mnt.mnt_passno == -1);
 	}
+
+	r = getmntent_r(f, &mnt, buf, sizeof buf);
+	CHECK(r == &mnt);
+	if (r) CHECK(mnt.mnt_freq == 0 && mnt.mnt_passno == 0);
 
 	CHECK(getmntent_r(f, &mnt, buf, sizeof buf) == NULL);
 	fclose(f);

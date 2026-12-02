@@ -503,6 +503,15 @@ static void test_wc_dash_m_real_character_count(void)
 	CHECK(run(wc_path, argvm, 0) == 0);
 	snprintf(expect, sizeof expect, "3 %s\n", p1);
 	CHECK(out_is(expect));
+
+	/* Keep the leading byte at the end of wc's 65536-byte read. */
+	static char split_utf8[65538];
+	memset(split_utf8, 'a', 65535);
+	memcpy(split_utf8 + 65535, "\xC3\xA9", 3);
+	write_file(p1, split_utf8);
+	CHECK(run(wc_path, argvm, 0) == 0);
+	snprintf(expect, sizeof expect, "65536 %s\n", p1);
+	CHECK(out_is(expect));
 }
 
 static void test_wc_dash_c_and_dash_m_mutually_exclusive(void)

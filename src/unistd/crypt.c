@@ -42,7 +42,6 @@
 #include <stdint.h>
 #include <errno.h>
 #include "libc.h"
-#include "ownership_stubs.h"
 
 /* Every permutation/selection table below lists 1-indexed bit positions,
  * bit 1 being the most significant bit of its input -- the standard
@@ -102,6 +101,8 @@ static const unsigned char Sbox[8][64] = {
  * right-justified) for i in 0..outbits-1, and pack the results MSB-first
  * into an outbits-wide, right-justified result. */
 static uint64_t permute(uint64_t in, const unsigned char *table, int outbits, int inbits)
+    __attribute__((nonnull(2)));
+static uint64_t permute(uint64_t in, const unsigned char *table, int outbits, int inbits)
 {
 	uint64_t out = 0;
 	int i;
@@ -123,15 +124,13 @@ static uint32_t rotl28(uint32_t v, int n)
  * 8 are parity, never read), split into two 28-bit halves rotated by
  * SHIFTS[round] before each round's subkey is PC2's 48-bit selection. */
 static void key_schedule(uint64_t key, uint64_t subkeys[16])
+    __attribute__((nonnull(2)));
+static void key_schedule(uint64_t key, uint64_t subkeys[16])
 {
 	uint64_t cd = permute(key, PC1, 56, 64);
 	uint32_t c = (uint32_t)(cd >> 28) & 0x0FFFFFFFu;
 	uint32_t d = (uint32_t)cd & 0x0FFFFFFFu;
 	int i;
-	/* Both callers pass a real 16-element array (crypt()'s local subkeys
-	 * or setkey()'s despriv_subkeys), never NULL; the checker has no
-	 * caller-side facts when analyzing this static helper on its own. */
-	unsafe_assume_pointer_nonnull(subkeys);
 	for (i = 0; i < 16; i++) {
 		c = rotl28(c, SHIFTS[i]);
 		d = rotl28(d, SHIFTS[i]);
@@ -144,14 +143,13 @@ static void key_schedule(uint64_t key, uint64_t subkeys[16])
  * banner); 0 leaves E unmodified, which is what encrypt()/setkey() want
  * -- plain DES has no salt. */
 static uint64_t des_block(uint64_t block, const uint64_t subkeys[16], unsigned salt12, int decrypt)
+    __attribute__((nonnull(2)));
+static uint64_t des_block(uint64_t block, const uint64_t subkeys[16], unsigned salt12, int decrypt)
 {
 	uint64_t ip = permute(block, IP, 64, 64);
 	uint32_t L = (uint32_t)(ip >> 32);
 	uint32_t R = (uint32_t)ip;
 	int round;
-	/* Both callers pass a real 16-element array; see key_schedule()'s
-	 * matching note above. */
-	unsafe_assume_pointer_nonnull(subkeys);
 	for (round = 0; round < 16; round++) {
 		uint64_t E = permute(R, Etab, 48, 32);
 		uint64_t subkey = subkeys[decrypt ? 15 - round : round];

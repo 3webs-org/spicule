@@ -106,12 +106,12 @@ static const char *helper_path(void)
 	ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
 	const char *slash;
 	size_t dirlen;
-	if (n <= 0) return name;
+	if (n <= 0 || (size_t)n == sizeof self - 1) return NULL;
 	self[n] = 0;
 	slash = strrchr(self, '/');
-	if (!slash) return name;
+	if (!slash) return NULL;
 	dirlen = (size_t)(slash - self) + 1;
-	if (dirlen + sizeof name >= sizeof helper_path_buf) return name;
+	if (dirlen + sizeof name > sizeof helper_path_buf) return NULL;
 	memcpy(helper_path_buf, self, dirlen);
 	memcpy(helper_path_buf + dirlen, name, sizeof name);
 	return helper_path_buf;
@@ -191,8 +191,10 @@ static void test_no_leaked_worker_process_after_exit(const char *helper_exe)
 	leak = 0;
 	for (i = 0; i < 3; i++) {
 		int result = other_instance_running(helper_exe, self, child);
+		CHECK(result >= 0);
+		if (result < 0) return;
 		if (result == 0) { leak = 0; break; }
-		leak = result > 0;
+		leak = 1;
 		if (i + 1 < 3) sleep(1);
 	}
 	CHECK(!leak);
@@ -205,7 +207,8 @@ int main(int argc, char **argv)
 	(void)argv;
 
 	helper = helper_path();
-	test_no_leaked_worker_process_after_exit(helper);
+	CHECK(helper != NULL);
+	if (helper) test_no_leaked_worker_process_after_exit(helper);
 
 	if (fails) { printf("posix-realtime-linux: failures: %d\n", fails); return 1; }
 	printf("posix-realtime-linux: all ok\n");

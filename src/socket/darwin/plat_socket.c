@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <netinet/in.h>
 #include "libc.h"
 #include "plat_socket.h"
@@ -79,6 +80,48 @@ ssize_t __plat_sock_send(__plat_handle_t h, const void *buf, size_t len, int fla
 {
 	ssize_t n = __k_sendto(__darwin_unbox(h), buf, len, dw_msg_flags(flags), 0, 0);
 	return n < 0 ? __darwin_fail() : n;
+}
+
+ssize_t __plat_sock_recvfrom(__plat_handle_t h, void *buf, size_t len, int flags,
+	struct sockaddr *address, socklen_t *address_len)
+{
+	unsigned char native[DW_SOCKADDR_MAX];
+	unsigned size = sizeof(native);
+	ssize_t n;
+	if (!address) return __plat_sock_recv(h, buf, len, flags);
+	n = __k_recvfrom(__darwin_unbox(h), buf, len, dw_msg_flags(flags), native, &size);
+	if (n < 0) return __darwin_fail();
+	addr_from_darwin(native, size, address, address_len);
+	return n;
+}
+
+ssize_t __plat_sock_sendto(__plat_handle_t h, const void *buf, size_t len, int flags,
+	const struct sockaddr *address, socklen_t address_len)
+{
+	unsigned char native[DW_SOCKADDR_MAX];
+	ssize_t n;
+	if (addr_to_darwin(address, address_len, native) < 0) return -1;
+	n = __k_sendto(__darwin_unbox(h), buf, len, dw_msg_flags(flags), native, address_len);
+	return n < 0 ? __darwin_fail() : n;
+}
+
+int __plat_socket_set_rcvtimeo(__plat_handle_t h, const struct timeval *value)
+{
+	struct dw_timeval native = {value->tv_sec, (int)value->tv_usec};
+	if (__k_setsockopt(__darwin_unbox(h), SOL_SOCKET, SO_RCVTIMEO, &native, sizeof(native)) < 0)
+		return __darwin_fail();
+	return 0;
+}
+
+int __plat_socket_get_rcvtimeo(__plat_handle_t h, struct timeval *value)
+{
+	struct dw_timeval native;
+	unsigned size = sizeof(native);
+	if (__k_getsockopt(__darwin_unbox(h), SOL_SOCKET, SO_RCVTIMEO, &native, &size) < 0)
+		return __darwin_fail();
+	value->tv_sec = native.tv_sec;
+	value->tv_usec = native.tv_usec;
+	return 0;
 }
 
 int __plat_socket_open(__plat_handle_t *out, int type)

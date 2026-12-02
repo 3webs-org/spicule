@@ -687,24 +687,24 @@ static void test_posix_mman_shm_open_unlink(void)
 	CHECK(errno == ENOENT);
 
 	/* Creation mode is persistent metadata and must retain independent
-	 * owner/group/other bits after applying umask.  This is the exact
-	 * permission shape exercised by Open POSIX shm_open/18-1. */
+	 * owner/group/other bits after applying umask. Keep owner read
+	 * permission so the creator can reopen the object read-only. */
+	const mode_t expected_mode = S_IRUSR | S_IWUSR | S_IWGRP | S_IROTH;
 	shm_unlink("/spicule_mman_shm_mode");
 	oldmask = umask(S_IRGRP | S_IWOTH);
 	fd = shm_open("/spicule_mman_shm_mode", O_CREAT | O_EXCL | O_RDONLY,
-	              S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH);
+	              expected_mode | S_IRGRP | S_IWOTH);
 	umask(oldmask);
 	CHECK(fd >= 0);
 	if (fd >= 0) {
 		CHECK(fstat(fd, &st) == 0);
-		CHECK((st.st_mode & 0777) == (S_IWUSR | S_IWGRP | S_IROTH));
+		CHECK((st.st_mode & 0777) == expected_mode);
 		CHECK(close(fd) == 0);
 		fd = shm_open("/spicule_mman_shm_mode", O_RDONLY, 0);
 		CHECK(fd >= 0);
 		if (fd >= 0) {
 			CHECK(fstat(fd, &st) == 0);
-			CHECK((st.st_mode & 0777) ==
-			      (S_IWUSR | S_IWGRP | S_IROTH));
+			CHECK((st.st_mode & 0777) == expected_mode);
 			CHECK(close(fd) == 0);
 		}
 		CHECK(shm_unlink("/spicule_mman_shm_mode") == 0);

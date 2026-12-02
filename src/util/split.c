@@ -39,15 +39,7 @@ static int gen_suffix(char *buf, int suflen, long index) // NOLINT(bugprone-easi
 	return 0;
 }
 
-/* Deliberately NOT withtok(file_stream_open): split_by_lines() below
- * rotates through a sequence of these (close the current piece, then
- * call this again for the next one) inside one loop, and the analyzer's
- * loop-widening merges that rotation into a spurious "not freed before
- * function exit" on the very first piece, even though every piece this
- * function ever returns is closed before being replaced or at the
- * function's own final return. Not a real leak; annotating it produced
- * a false finding the checker's loop exploration cannot resolve on its
- * own here. */
+withtok(file_stream_open)
 static FILE *open_piece(const char *prefix, int suflen, long index, char *namebuf, size_t namebuf_sz)
 {
 	char suf[32];
@@ -73,6 +65,8 @@ static FILE *open_piece(const char *prefix, int suflen, long index, char *namebu
 }
 
 /* -b n[k|m] */
+static int parse_bytecount(const char *s, long *out)
+    __attribute__((nonnull(1, 2)));
 static int parse_bytecount(const char *s, long *out)
 {
 	size_t n = strlen(s);
@@ -107,7 +101,13 @@ static int split_by_lines(FILE *in, const char *prefix, int suflen, long lcount)
 	for (;;) {
 		ssize_t n = getline(&line, &linecap, in);
 		if (n < 0) {
-			if (ferror(in)) { free(line); return -1; }
+			if (ferror(in) || !feof(in)) {
+				int error = errno ? errno : EIO;
+				if (out) (void)fclose(out);
+				free(line);
+				errno = error;
+				return -1;
+			}
 			break;
 		}
 		if (!out || inpiece >= lcount) {

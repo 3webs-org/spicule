@@ -12,9 +12,20 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      crash_hunt:
+        description: Run the intermittently crashing Windows tests this many times under cdb (0 = only after a failure)
+        type: number
+        default: 0
 
 permissions:
   contents: read
+
+# A new push to a pull request supersedes the run still going for its
+# previous head; dispatched runs and pushes to main are never cancelled.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.head_ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Do not cancel superseded runs: each commit on main remains useful bisect
 # evidence, and the real-Windows jobs are the only oracle for native NT.
@@ -66,10 +77,8 @@ jobs:
       - name: Restore or build tinycc
         uses: ./.github/actions/setup-tinycc
 
-  # Build our patched Wine fork once and cache it via Magic Nix Cache,
-  # exactly like build-toolchain does for tinycc. A Wine build takes tens
-  # of minutes; every job that needs Wine below restores this cache
-  # instead of rebuilding it.
+  # Build our patched Wine fork once. Downstream jobs import its closure
+  # from this run's artifact so a binary-cache miss cannot rebuild Wine.
   build-wine:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
@@ -81,8 +90,10 @@ jobs:
       contents: "read"
     steps:
       - uses: actions/checkout@v7
-      - name: Restore or build patched Wine
+      - name: Build and publish patched Wine
         uses: ./.github/actions/setup-wine
+        with:
+          build: "true"
 
   # Linux is complete on aarch64; x86_64 and i386 currently have curated
   # CRT build/run coverage, plus the ELF-loader subset on x86_64.  Keep each
@@ -193,6 +204,12 @@ jobs:
             esac
             nix develop --command "$script"
           done
+      - name: Run Linux backend integration tests
+        if: matrix.arch == 'aarch64'
+        run: |
+          nix develop --command make -j"$(nproc)" obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe
+          nix develop --command python3 tools/run-tests.py --runner env --timeout 120 --profile runtime=linux --profile target_arch=aarch64 \
+            obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe
       - name: Build and run cross-architecture CRT
         if: matrix.arch != 'aarch64'
         run: nix develop --command tools/linux-build-crt-cross.sh ${{ matrix.arch }}
@@ -245,7 +262,7 @@ jobs:
             case " $archs " in *" arm64 "*) ;; *) exit 1 ;; esac
             case " $archs " in *" x86_64 "*) ;; *) exit 1 ;; esac
           done
-          "$RUNNER_TEMP/universal/bin/sh.exe" -c 'test $((6 * 7)) = 42'
+          "$RUNNER_TEMP/universal/bin/sh.exe" -c "test \$((6 * 7)) = 42"
 
   build-test-exes:
     needs: build-toolchain
@@ -279,11 +296,12 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-exes-${{ matrix.name }}
-          # Keep obj/{test,sh}; sh-main.exe walks this layout to its fixture.
+          # Preserve the directory layout that tests use to locate their binaries.
           path: |
             obj/test/*.exe
             obj/test/*.dll
             obj/sh/sh.exe
+            obj/bin/*.exe
           if-no-files-found: error
 
   spicule-suite:
@@ -314,7 +332,7 @@ jobs:
       - name: Build and check
         run: >-
           make -j"$(nproc)" ${{ matrix.name == 'x86_64' && 'check-pedantic' || 'check' }}
-          TEST_PROFILE="capability.symlink=no capability.console=no"
+          TEST_PROFILE="capability.symlink=yes capability.console=no"
       - name: Check generated files
         if: matrix.name == 'x86_64'
         run: |
@@ -378,7 +396,7 @@ jobs:
   windows-test:
     needs: build-test-exes
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.crash_hunt > 0 && 60 || 25 }}
     strategy:
       fail-fast: false
       matrix:
@@ -400,11 +418,49 @@ jobs:
           $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
           Write-Host "harness: leg=${{ matrix.name }} build=$($cv.CurrentBuild) UBR=$($cv.UBR) display=$($cv.DisplayVersion)"
       - name: Run test binaries on real Windows
+        id: native-tests
         shell: pwsh
-        run: >-
-          python tools/run-tests.py --artifact-root test-exes
-          --profile runtime=windows --profile target_arch=${{ matrix.arch }}
-          --profile kernel32=${{ matrix.kernel32 }}
+        # The hard-link tests use the executable in the downloaded
+        # artifact. Keep the working directory on the runner's drive.
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          python tools/run-tests.py --artifact-root test-exes --profile runtime=windows --profile target_arch=${{ matrix.arch }} --profile kernel32=${{ matrix.kernel32 }} |
+            Tee-Object -Variable results
+          $suiteStatus = $LASTEXITCODE
+          $debugTargets = foreach ($line in $results) {
+            if ($line -match '^(?:FAIL|TIMEOUT)\s+((?:posix-signal(?:-crossproc)?|pthread-surface|fork-fds|sh-main|util-timeutil|waitpid-overflow)\.exe)\s') {
+              $Matches[1]
+            }
+          }
+          if ($debugTargets) {
+            "debug-targets=$($debugTargets -join ',')" >> $env:GITHUB_OUTPUT
+          }
+          exit $suiteStatus
+      # The intermittent posix-signal / pthread-surface crashes exit with
+      # 0x80000001 (STATUS_GUARD_PAGE_VIOLATION) or 0xC0000005 and print
+      # nothing first. Rerun each under cdb until one crashes and record the
+      # exception, registers, stack and stack bounds, so the faulting code
+      # can be found from the uploaded binaries.
+      - name: Capture crash state
+        if: inputs.crash_hunt > 0 || (failure() && steps.native-tests.outputs.debug-targets != '')
+        shell: pwsh
+        env:
+          DEBUG_TARGETS: ${{ steps.native-tests.outputs.debug-targets }}
+        run: |
+          $targets = if (${{ inputs.crash_hunt > 0 && 1 || 0 }}) {
+            'posix-signal.exe', 'pthread-surface.exe', 'fork-fds.exe', 'sh-main.exe'
+          } else {
+            $env:DEBUG_TARGETS -split ','
+          }
+          tools/windows-crash-hunt.ps1 -Root test-exes -Arch ${{ matrix.arch }} -Attempts ${{ inputs.crash_hunt > 0 && inputs.crash_hunt || 20 }} -Tests $targets
+      - name: Keep test binaries for crash analysis
+        if: failure() || inputs.crash_hunt > 0
+        uses: actions/upload-artifact@v7
+        with:
+          name: crash-exes-${{ matrix.name }}
+          path: test-exes
+          retention-days: 7
 
   # linkcheck and hygiene were local-gate-only for their whole life, so a
   # push could go red on `tools/gate.sh` and green here.  Both need the
@@ -495,7 +551,7 @@ jobs:
     # minutes since this file's own history, so leaving their budget at 25
     # keeps a stage that genuinely hangs failing fast instead of masking it
     # here.
-    timeout-minutes: ${{ matrix.stage == 'ownership' && 45 || 25 }}
+    timeout-minutes: ${{ matrix.stage == 'ownership' && 60 || 25 }}
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's own
     # README example asks every job using it to set (see
     # https://github.com/DeterminateSystems/magic-nix-cache-action#usage);
@@ -545,12 +601,16 @@ jobs:
           - { stage: initproof, via: nix, packages: "" }
           - { stage: errno, via: nix, packages: "" }
           - { stage: purity, via: nix, packages: "" }
-          - { stage: ownership, via: nix, packages: "" }
+          # Every pass runs both inlined and per-function (ipa=none), so
+          # one job per architecture keeps each under its timeout.
+          - { stage: ownership, via: nix, packages: "", archs: aarch64 }
+          - { stage: ownership, via: nix, packages: "", archs: i386 }
+          - { stage: ownership, via: nix, packages: "", archs: x86_64 }
           - { stage: undefined, via: nix, packages: "" }
           - { stage: unreferenced, via: nix, packages: "" }
           - { stage: widthmod, via: apt, packages: "" }
           - { stage: loopcond, via: nix, packages: "" }
-    name: lint (${{ matrix.stage }})
+    name: lint (${{ matrix.stage }}${{ matrix.archs && format(', {0}', matrix.archs) || '' }})
     steps:
       - uses: actions/checkout@v7
       # via: nix rows get the same toolchain contributors already use
@@ -590,12 +650,15 @@ jobs:
         env:
           CLANG_TIDY: clang-tidy-18
           LINT_TIDY_EXACT: "1"
-        run: nix develop --command bash -c 'tools/lint.sh ${{ matrix.stage }}'
+          LINT_ARCHS: ${{ matrix.archs }}
+        # The cache can throttle concurrent matrix downloads. Build any
+        # affected dependency locally so the lint stage can still run.
+        run: nix develop --fallback --command bash -c 'tools/lint.sh ${{ matrix.stage }}'
       - name: Upload lint logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: lint-logs-${{ matrix.stage }}
+          name: lint-logs-${{ matrix.stage }}${{ matrix.archs && format('-{0}', matrix.archs) || '' }}
           path: obj/lint/
           if-no-files-found: warn
 

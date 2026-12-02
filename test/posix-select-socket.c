@@ -199,12 +199,8 @@ static int network_probe(void)
 
 /* ---- 1. the core negative: an idle socket is not ready ---------- *
  *
- * A listening socket with nothing connecting to it, and a brand new
- * socket that was never connected at all.  Neither has anything to
- * read, on any platform, under any interpretation -- so a zero timeout
- * ("to effect a poll", select.html DESCRIPTION) must return 0 with the
- * bit clear.  The old code returned 1 with the bit set for both, which
- * is the whole defect in one assertion.
+ * An idle listener has no readable event. An unconnected stream
+ * endpoint also has no data, but Linux reports POLLHUP for it.
  *
  * Readability only.  Whether an unconnected socket is *writable* is a
  * genuinely platform-dependent question (AFD sets AFD_EVENT_SEND on
@@ -225,19 +221,27 @@ static void test_idle_socket_not_readable(int listener)
 	CHECK(poll_one(listener, POLLIN, 0, &revents) == 0);
 	CHECK(revents == 0);
 
-	/* And a socket that has never been bound, connected or listened
-	 * on: nothing has ever been able to send it a byte. */
+	/* A fresh stream socket has no data. On Linux its hangup also
+	 * makes select report that a read would complete without blocking. */
 	fresh = socket(AF_INET, SOCK_STREAM, 0);
 	CHECK(fresh >= 0);
 	if (fresh < 0) return;
 
 	isset = -1;
+#ifdef __linux__
+	CHECK(sel_read(fresh, 0, &isset) == 1);
+	CHECK(isset == 1);
+	revents = -1;
+	CHECK(poll_one(fresh, POLLIN, 0, &revents) == 1);
+	CHECK((revents & POLLHUP) != 0);
+#else
 	CHECK(sel_read(fresh, 0, &isset) == 0);
 	CHECK(isset == 0);
 
 	revents = -1;
 	CHECK(poll_one(fresh, POLLIN, 0, &revents) == 0);
 	CHECK(revents == 0);
+#endif
 
 	close(fresh);
 }

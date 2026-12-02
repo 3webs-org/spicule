@@ -25,6 +25,9 @@
 #include "asm.h"
 
 .text
+#ifdef __APPLE__
+	.p2align 2
+#endif
 .globl SYM(__spicule_sigreturn_trampoline)
 SYM(__spicule_sigreturn_trampoline):
 #ifdef __TINYC__

@@ -87,10 +87,7 @@ static void test_open_umask_bug(void)
  * so chmod() on a 0444 file was permanently EACCES.  This is what
 	 * broke GNU tar extraction downstream: tar creates most files 0444,
 	 * then chmod()s/utimensat()s them. */
-#if SPICULE_TEST(PASS, posix_unistd_chmod_readonly_roundtrip) /* Wine's
- * read-only reopen fallback accepts NtSetInformationFile but reports that
- * the attribute flags are unsupported and leaves the file writable. Real
- * NT takes the primary FILE_WRITE_ATTRIBUTES handle instead. */
+#if SPICULE_TEST(PASS, posix_unistd_chmod_readonly_roundtrip)
 static void test_chmod_owner_can_always_chmod_readonly(void)
 {
 	struct stat st;
@@ -611,72 +608,8 @@ static void test_stat_dir_size_is_zero(void)
  * real Windows and not on Wine.
  * ------------------------------------------------------------------ */
 
-/* sys_stat.h.html: S_IRUSR/S_IRGRP/S_IROTH (0444) "read permission" for
- * owner/group/other. src/stat/chmod.c's chmod_handle() comment: "chmod
- * can only express one thing on NTFS: whether the file is read-only" --
- * it tests "mode & 0222" and flips FILE_ATTRIBUTE_READONLY, the only
- * readability-adjacent bit NTFS exposes without ACL surgery spicule does
- * not do.  There is no NTFS attribute for "unreadable but not
- * read-only", so the read bits src/stat/stat.c's mode_from_attrs()
- * synthesizes (0444, always set) cannot be cleared by chmod() at all --
- * confirmed live below rather than asserted from the source comment. */
-#if SPICULE_TEST(BUG, posix_unistd_chmod_cannot_clear_read_bits) /* BUG (compiles and links; formerly UNIMPL):: chmod.html DESCRIPTION "set the file permission bits
-       * ... to the value contained in mode" -- but chmod(path, 0) here
-       * leaves S_IRUSR|S_IRGRP|S_IROTH set anyway.  Was N/A on "there
-       * is no 'deny read' attribute a chmod-only implementation can
-       * flip".  True of the attribute word; but the DENY ACE the same
-       * sentence goes on to name is exactly what NT provides for this
-       * (RtlAddAccessDeniedAce), and the sentence's own conclusion --
-       * "which spicule's chmod() does not attempt" -- is a choice, not a
-       * platform limit.  See the banner above this group.
-       *
-       * Still a BUG, not closed by $LXMOD: src/stat/lxmod.c, wired into
-       * chmod()/stat(), DOES already persist and read back a full
-       * 07777 mode on a system where the EA write succeeds -- traced
-       * through __plat_chmod()/mode_from_attrs() -- which might suggest
-       * chmod(path, 0) -> lxmod=0 -> stat() reporting 0 already
-       * satisfies this fence with no code change. It does not, for two
-       * independent reasons, one fatal by itself:
-       *
-       * (1) src/stat/nt/plat_stat.c:165's own comment: "Wine through
-       *     10.x stubs NtSetEaFile as ACCESS_DENIED." The CI leg this
-       *     project's own fences elsewhere measure against is stock
-       *     apt Wine 9.0 -- squarely inside that range. So on the
-       *     actual grading Wine, __plat_lxmod_set() does not merely
-       *     "maybe" fail here, it is DOCUMENTED to fail every time,
-       *     which sends chmod(path, 0) down __plat_chmod()'s own
-       *     Wine-without-writable-EAs fallback -- attribute-only,
-       *     read bits synthesized back at their 0444 default -- the
-       *     exact under-delivery this fence names. $LXMOD is real
-       *     machinery and does work on a real NT or a modern Wine; it
-       *     is simply not reachable on the one Wine this fix would be
-       *     graded against.
-       * (2) Even setting (1) aside, this fence's own sibling two
-       *     fences below (posix_unistd_chmod_group_other_write_aliases_owner,
-       *     posix_stdlib_mkstemp_owner_only_permissions) sit on the
-       *     exact same chmod-permission-model question the task
-       *     grouped these three under, and the middle one's own
-       *     expected value -- fchmod(fd, 0020) [[group-write only]]
-       *     must read back as 0640, not 0020 -- is NOT what $LXMOD's
-       *     literal round-trip produces even when the EA write DOES
-       *     succeed (traced: it gives 0020). That 0640 only makes
-       *     sense under the ACL/DACL design this fence and its banner
-       *     actually describe -- read implied by write, owner always
-       *     rw -- an NT-security-descriptor mapping this tree has
-       *     never built any part of (no NtQuerySecurityObject/
-       *     NtSetSecurityObject/RtlCreateAcl/RtlAddAccessDeniedAce
-       *     declaration anywhere in src/internal/nt.h, confirmed by
-       *     grep), and unaffected by finding (1) above since it is a
-       *     wholly different ntdll entry point with its own,
-       *     unmeasured Wine support history.
-       *
-       * Writing real NT security-descriptor construction from scratch
-       * -- new ntdll declarations, SID/ACL buffer sizing, and a
-       * POSIX-mode -> DACL mapping design with no existing precedent
-       * in this tree to check against -- needs a working Wine (or real
-       * NT) to verify against, which was not available when this was
-       * last audited; left unimplemented rather than risk an unverified
-       * mapping. */
+/* Verify that chmod and stat round-trip a mode with no read bits. */
+#if SPICULE_TEST(PASS, posix_unistd_chmod_cannot_clear_read_bits)
 static void test_chmod_cannot_clear_read_bits(void)
 {
 	struct stat st;
@@ -684,56 +617,28 @@ static void test_chmod_cannot_clear_read_bits(void)
 	CHECK(fd >= 0 && close(fd) == 0);
 	CHECK(chmod("t-crb.txt", 0000) == 0);
 	CHECK(stat("t-crb.txt", &st) == 0);
-	CHECK((st.st_mode & 0444) == 0);	/* would fail: NTFS keeps the file readable */
+	CHECK((st.st_mode & 0444) == 0);
 	unlink("t-crb.txt");
 }
 #endif
 
-/* sys_stat.h.html: S_IWGRP (020) and S_IWOTH (002) are documented as
- * independent bits from S_IWUSR (0200).  Verified live (not from
- * memory): starting from a read-only file, fchmod(fd, 0020) -- group
- * write ONLY, no owner/other write bit -- clears FILE_ATTRIBUTE_READONLY
- * exactly as fchmod(fd, 0222) would, and the file comes back as mode
- * 0644 (owner-write shape), never 0640.  (fchmod on an already-open
- * O_RDONLY fd, not chmod-by-path, sidesteps the separate Wine quirk
- * documented in test_open_umask_bug where the server's
- * FileWriteAttributes-as-Unix-O_WRONLY mapping refuses a chmod back
- * from read-only by path -- see that comment for the citation.) */
-#if SPICULE_TEST(BUG, posix_unistd_chmod_group_other_write_aliases_owner) /* BUG (compiles and links; formerly UNIMPL):: chmod.html says the individual mode bits requested
-       * become the new mode; here S_IWGRP/S_IWOTH alone have the
-       * identical, all-or-nothing effect as S_IWUSR|S_IWGRP|S_IWOTH
-       * together.  The proximate mechanism is right -- chmod_handle()
-       * in src/stat/chmod.c tests "mode & 0222" as one aggregate
-       * boolean against a single FILE_ATTRIBUTE_READONLY bit -- but the
-       * conclusion drawn from it was not: "there is no NTFS concept of
-       * group- or other-write distinct from owner-write to store the
-       * difference in" is false.  A DACL holds one ACE per SID, which
-       * is per-identity granularity POSIX's three classes do not even
-       * need all of.  The aggregate is a property of the mapping spicule
-       * chose, not of NTFS.  See the banner above this group.
-       *
-       * This is the case that proves $LXMOD alone (src/stat/lxmod.c)
-       * cannot close this group: fchmod(fd, 0020) persists lxmod=0020
-       * exactly, so stat() would report 0020, not the 0640 this test
-       * requires. 0640 (owner rw, group r-only, other none) is not a
-       * literal bit round-trip of anything requested here; it is what a
-       * real DACL mapping would produce under a "write implies read,
-       * owner always keeps rw" rule this tree has never implemented.
-       * See test_chmod_cannot_clear_read_bits just above for why that
-       * ACL work is not done here. */
+/* Verify that fchmod and fstat preserve independent group and other write bits. */
+#if SPICULE_TEST(PASS, posix_unistd_chmod_group_other_write_aliases_owner)
 static void test_chmod_group_other_write_aliases_owner(void)
 {
 	struct stat st;
-	int fd = open("t-gow.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644);
-	CHECK(fd >= 0 && close(fd) == 0);
-	CHECK(chmod("t-gow.txt", 0000) == 0);
-	fd = open("t-gow.txt", O_RDONLY);
+	int fd = open("t-gow.txt", O_CREAT | O_RDWR | O_TRUNC, 0644);
 	CHECK(fd >= 0);
-	CHECK(fchmod(fd, 0020) == 0);		/* group-write only */
+	if (fd < 0) return;
+	CHECK(fchmod(fd, 0000) == 0);
+	CHECK(fchmod(fd, S_IWGRP) == 0);
+	CHECK(fstat(fd, &st) == 0);
+	CHECK((st.st_mode & 0777) == S_IWGRP);
+	CHECK(fchmod(fd, S_IWOTH) == 0);
+	CHECK(fstat(fd, &st) == 0);
+	CHECK((st.st_mode & 0777) == S_IWOTH);
 	CHECK(close(fd) == 0);
-	CHECK(stat("t-gow.txt", &st) == 0);
-	CHECK((st.st_mode & 0777) == 0640);	/* would fail: NTFS gives 0644, not 0640 */
-	unlink("t-gow.txt");
+	CHECK(unlink("t-gow.txt") == 0);
 }
 #endif
 
@@ -1934,15 +1839,14 @@ static void test_id_session_stubs(void)
 	int fd = open("idst.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644);
 	CHECK(fd >= 0);
 	if (fd < 0) return;
-	CHECK(stat("idst.txt", &before) == 0);
-
 	/* chown.html: 0 on success, for every spelling. */
 	CHECK(fchown(fd, getuid(), getgid()) == 0);
 	CHECK(lchown("idst.txt", getuid(), getgid()) == 0);
 	CHECK(fchownat(AT_FDCWD, "idst.txt", getuid(), getgid(), 0) == 0);
 	CHECK(fchownat(AT_FDCWD, "idst.txt", getuid(), getgid(), AT_SYMLINK_NOFOLLOW) == 0);
-	/* -1 for either id means "do not change it", and here nothing
-	 * changes for any value: the ids reported must be unmoved. */
+	/* A fresh file can inherit its parent directory's group. Take the
+	 * baseline after setting both IDs, then check that -1 preserves them. */
+	CHECK(stat("idst.txt", &before) == 0);
 	CHECK(fchown(fd, (uid_t)-1, (gid_t)-1) == 0);
 	CHECK(stat("idst.txt", &after) == 0);
 	CHECK(after.st_uid == before.st_uid && after.st_gid == before.st_gid);

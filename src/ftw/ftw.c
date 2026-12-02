@@ -66,7 +66,7 @@
 
 struct level {
 	struct level *lru_prev, *lru_next;	/* only meaningful while dp != NULL */
-	DIR *dp;
+	DIR *dp;			/* NULL before opening or after eviction */
 	long pos;		/* telldir() position, valid while dp == NULL and pos != 0 */
 	char *path;
 };
@@ -116,6 +116,10 @@ struct walkstate {
  * failure. *tmp gets the allocation the caller must free, or NULL when
  * the returned pointer is `path` itself. */
 static const char *resolve(struct walkstate *ws, const char *path, char **tmp)
+    __attribute__((nonnull(1)));
+static const char *resolve(struct walkstate *ws, const char *path, char **tmp)
+    __attribute__((nonnull(2, 3)));
+static const char *resolve(struct walkstate *ws, const char *path, char **tmp)
 {
 	const char *cwd = ws->cwd0;
 	int absolute = path[0] == '/' || path[0] == '\\' ||
@@ -141,6 +145,8 @@ static const char *resolve(struct walkstate *ws, const char *path, char **tmp)
 /* FTW_CHDIR: "change the current working directory to each directory as
  * it reports files in that directory" (nftw.html). */
 static int enter_dir(struct walkstate *ws, const char *path)
+    __attribute__((nonnull(1)));
+static int enter_dir(struct walkstate *ws, const char *path)
 {
 	char *tmp;
 	const char *p = resolve(ws, path, &tmp);
@@ -161,12 +167,16 @@ struct lru {
 };
 
 static void lru_unlink(struct lru *lru, struct level *lv)
+    __attribute__((nonnull(1, 2)));
+static void lru_unlink(struct lru *lru, struct level *lv)
 {
 	if (lv->lru_prev) lv->lru_prev->lru_next = lv->lru_next; else if (lru->head == lv) lru->head = lv->lru_next;
 	if (lv->lru_next) lv->lru_next->lru_prev = lv->lru_prev; else if (lru->tail == lv) lru->tail = lv->lru_prev;
 	lv->lru_prev = lv->lru_next = NULL;
 }
 
+static void lru_push_tail(struct lru *lru, struct level *lv)
+    __attribute__((nonnull(1, 2)));
 static void lru_push_tail(struct lru *lru, struct level *lv)
 {
 	lv->lru_prev = lru->tail;
@@ -176,7 +186,10 @@ static void lru_push_tail(struct lru *lru, struct level *lv)
 }
 
 static int close_one(struct walkstate *ws, struct lru *lru, struct level *lv)
+    __attribute__((nonnull(1, 2, 3)));
+static int close_one(struct walkstate *ws, struct lru *lru, struct level *lv)
 {
+	if (!lv->dp) { errno = EBADF; return -1; }
 	lv->pos = telldir(lv->dp);
 	(void)closedir(lv->dp);
 	lv->dp = NULL;
@@ -192,6 +205,8 @@ static int close_one(struct walkstate *ws, struct lru *lru, struct level *lv)
 /* Reopen lv if it is currently closed, evicting the LRU ancestor first
  * if that would exceed nopenfd.  Returns 0 on success, -1 with errno
  * set (from opendir()) on failure. */
+static int level_open(struct walkstate *ws, struct lru *lru, struct level *lv)
+    __attribute__((nonnull(1, 2, 3)));
 static int level_open(struct walkstate *ws, struct lru *lru, struct level *lv)
 {
 	char *tmp;
@@ -220,12 +235,14 @@ static int level_open(struct walkstate *ws, struct lru *lru, struct level *lv)
 }
 
 static int base_offset(const char *path)
+    __attribute__((nonnull(1)));
+static int base_offset(const char *path)
 {
-	const char *slash = strrchr(path, '/');
-	size_t offset;
-
-	if (!slash) return 0;
-	offset = strlen(path) - strlen(slash + 1);
+	size_t length = 0, offset = 0;
+	for (; *path; path++) {
+		length++;
+		if (*path == '/') offset = length;
+	}
 	if (offset > INT_MAX) {
 		errno = EOVERFLOW;
 		return -1;
@@ -233,6 +250,8 @@ static int base_offset(const char *path)
 	return (int)offset;
 }
 
+static int report(struct walkstate *ws, const char *path, const struct stat *st, int type, int level)
+    __attribute__((nonnull(1, 2)));
 static int report(struct walkstate *ws, const char *path, const struct stat *st, int type, int level) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	struct FTW f;
@@ -252,6 +271,8 @@ static int report(struct walkstate *ws, const char *path, const struct stat *st,
 }
 
 static int mount_skip(struct walkstate *ws, const struct stat *st)
+    __attribute__((nonnull(1, 2)));
+static int mount_skip(struct walkstate *ws, const struct stat *st)
 {
 	if (!(ws->flags & FTW_MOUNT)) return 0;
 	if (!ws->have_root_dev) { ws->root_dev = st->st_dev; ws->have_root_dev = 1; return 0; }
@@ -268,6 +289,8 @@ static int mount_skip(struct walkstate *ws, const struct stat *st)
  * given.  Leaving FTW_PHYS alone is also what keeps it usable as the
  * escape hatch a caller reaches for when it wants the links themselves. */
 static int is_own_ancestor(const struct ancestor *anc, const struct stat *st)
+    __attribute__((nonnull(2)));
+static int is_own_ancestor(const struct ancestor *anc, const struct stat *st)
 {
 	const struct ancestor *a;
 
@@ -276,6 +299,8 @@ static int is_own_ancestor(const struct ancestor *anc, const struct stat *st)
 	return 0;
 }
 
+static int walk(struct walkstate *ws, struct lru *lru, const char *path, int level, int is_root,
+		const struct ancestor *anc) __attribute__((nonnull(1, 2, 3)));
 // NOLINTNEXTLINE(misc-no-recursion) -- the directory walk mirrors the filesystem hierarchy and is path-depth bounded
 static int walk(struct walkstate *ws, struct lru *lru, const char *path, int level, int is_root, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 		const struct ancestor *anc)
@@ -355,8 +380,13 @@ static int walk(struct walkstate *ws, struct lru *lru, const char *path, int lev
 		struct level lv;
 		struct ancestor here;
 		struct dirent *de;
-		size_t plen = strlen(path);
-		int had_trailing_slash = plen > 0 && path[plen - 1] == '/';
+		size_t plen = 0;
+		int had_trailing_slash = 0;
+
+		for (const char *p = path; *p; p++) {
+			plen++;
+			had_trailing_slash = *p == '/';
+		}
 
 		lv.lru_prev = lv.lru_next = NULL;
 		lv.dp = NULL;

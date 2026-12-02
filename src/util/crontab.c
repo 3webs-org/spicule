@@ -50,6 +50,8 @@ static int looks_like_assignment(const char *line)
 }
 
 static int split_field(const char **pp, char *out, size_t outsz)
+    __attribute__((nonnull(1)));
+static int split_field(const char **pp, char *out, size_t outsz)
 {
 	const char *p = *pp;
 	size_t n;
@@ -68,6 +70,8 @@ static int split_field(const char **pp, char *out, size_t outsz)
  * crontab(5) entry. Returns 0 if the whole file is valid (rewinding
  * `f` back to the start when done), or -1 with *bad_line set to the
  * first offending 1-based line number. */
+static int validate_crontab(FILE *f, long *bad_line)
+    __attribute__((nonnull(1, 2)));
 static int validate_crontab(FILE *f, long *bad_line)
 {
 	char line[2048];
@@ -137,6 +141,8 @@ static int do_remove(void)
  * via spool.h's rename-over idiom and returns 0. On a validation
  * failure, returns -1 with *bad_line set and installs nothing. */
 static int install_crontab(FILE *src, long *bad_line)
+    __attribute__((nonnull(1, 2)));
+static int install_crontab(FILE *src, long *bad_line)
 {
 	char path[SPICULE_SPOOL_PATH_MAX], tmp[SPICULE_SPOOL_PATH_MAX];
 	FILE *out withtok(file_stream_open);
@@ -177,6 +183,8 @@ static int install_crontab(FILE *src, long *bad_line)
 	return 0;
 }
 
+static int do_install_from(FILE *src)
+    __attribute__((nonnull(1)));
 static int do_install_from(FILE *src)
 {
 	long bad_line = 0;

@@ -193,21 +193,18 @@ static int out_contains(const char *needle)
 	return strstr(buf, needle) != 0;
 }
 
-/* Bounded poll for a marker file a scheduled job is expected to
- * create -- real synchronization on the daemon's own observable
- * effect, never a fixed sleep racing it (this file's own header calls
- * this out explicitly). Polls every 100ms up to max_ms; returns 1 if
- * the file appeared, 0 on timeout. */
-static int wait_for_file(const char *path, long max_ms)
+/* Poll every 100ms for the scheduled job's complete marker. The shell
+ * creates the file for redirection before echo writes its contents. */
+static int wait_for_contents(const char *path, const char *want, long max_ms)
 {
 	long waited = 0;
-	struct stat st;
-	while (waited < max_ms) {
-		if (stat(path, &st) == 0) return 1;
+	char buf[256];
+	for (;;) {
+		if (slurp_into(path, buf, sizeof buf) == 0 && strcmp(buf, want) == 0) return 1;
+		if (waited >= max_ms) return 0;
 		usleep(100000);
 		waited += 100;
 	}
-	return stat(path, &st) == 0;
 }
 
 static int spawn_daemon(const char *path)
@@ -252,25 +249,24 @@ static void test_at_dash_t_and_atd_runs_it(void)
 
 	snprintf(marker, sizeof marker, "%s/at-marker.txt", home_dir);
 	unlink(marker);
-	snprintf(job_body, sizeof job_body, "echo atran > '%s'\n", marker);
+	snprintf(job_body, sizeof job_body, "echo \"$SPICULE_TEST_AT_VALUE\" > '%s'\n", marker);
 	CHECK(write_file("at-job-body.txt", job_body) == 0);
 
+	CHECK(setenv("SPICULE_TEST_AT_VALUE", "atran", 1) == 0);
+	CHECK(setenv("SPICULE_TEST_AT(x86)", "not a shell assignment", 1) == 0);
 	{
 		char *argv[] = { (char *)"at", (char *)"-t", tspec, 0 };
 		CHECK(run3(at_path, argv, "at-job-body.txt") == 0);
 	}
+	CHECK(unsetenv("SPICULE_TEST_AT_VALUE") == 0);
+	CHECK(unsetenv("SPICULE_TEST_AT(x86)") == 0);
 	CHECK(err_contains("job "));
 
 	setenv("SPICULE_ATD_POLL_MS", "200", 1);
 	pid = spawn_daemon(atd_path);
 	CHECK(pid >= 0);
 
-	CHECK(wait_for_file(marker, 9000));
-	{
-		char buf[256];
-		slurp_into(marker, buf, sizeof buf);
-		CHECK(strcmp(buf, "atran\n") == 0);
-	}
+	CHECK(wait_for_contents(marker, "atran\n", 9000));
 
 	/* batch(1p) shares the same atd instance and queue-b load gate --
 	 * exercised here while atd is already up, to avoid a second
@@ -297,15 +293,11 @@ static void test_at_dash_t_and_atd_runs_it(void)
 			 * With no load figure (NT) the gate is open and the job
 			 * must run. */
 			double load[1];
-			int ran = wait_for_file(marker2, 9000);
-			if (!ran && getloadavg(load, 1) == 1 && load[0] >= 1.5) {
+			int ran = wait_for_contents(marker2, "batchran\n", 9000);
+			if (!ran && access(marker2, F_OK) != 0 && getloadavg(load, 1) == 1 && load[0] >= 1.5)
 				printf("note: batch job deferred by atd's load gate (load %.2f)\n", load[0]);
-			} else {
-				char buf[256];
+			else
 				CHECK(ran);
-				slurp_into(marker2, buf, sizeof buf);
-				CHECK(strcmp(buf, "batchran\n") == 0);
-			}
 		}
 	}
 
@@ -435,12 +427,7 @@ static void test_crond_runs_a_due_entry(void)
 	pid = spawn_daemon(crond_path);
 	CHECK(pid >= 0);
 
-	CHECK(wait_for_file(marker, (lead_s + 15) * 1000));
-	{
-		char buf[256];
-		slurp_into(marker, buf, sizeof buf);
-		CHECK(strcmp(buf, "cronran\n") == 0);
-	}
+	CHECK(wait_for_contents(marker, "cronran\n", (lead_s + 15) * 1000));
 
 	stop_daemon(pid);
 	crontab1("-r");

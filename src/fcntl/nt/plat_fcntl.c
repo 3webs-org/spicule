@@ -18,12 +18,50 @@
 #include <limits.h>
 #include "libc.h"
 #include "plat_fcntl.h"
+#include "plat_stat.h"
+
+static NTSTATUS create_or_open_with_mode(HANDLE *handle, ACCESS_MASK access,
+	OBJECT_ATTRIBUTES *attributes, IO_STATUS_BLOCK *io, ULONG file_attributes,
+	ULONG disposition, ULONG options, void *ea, unsigned ea_length, int *created)
+    __attribute__((nonnull(1, 3, 4, 10)));
+static NTSTATUS create_or_open_with_mode(HANDLE *handle, ACCESS_MASK access,
+	OBJECT_ATTRIBUTES *attributes, IO_STATUS_BLOCK *io, ULONG file_attributes,
+	ULONG disposition, ULONG options, void *ea, unsigned ea_length, int *created)
+{
+	NTSTATUS status;
+	if ((disposition == FILE_OPEN_IF || disposition == FILE_OVERWRITE_IF) &&
+	    (access & FILE_WRITE_EA) && __nt_running_under_wine()) {
+		ULONG existing = disposition == FILE_OPEN_IF ? FILE_OPEN : FILE_OVERWRITE;
+		/* Wine discards the create-time EA, and determines FILE_CREATED
+		 * before the server opens the name. A successful exclusive create
+		 * is the evidence needed to write the EA on the returned handle. */
+		for (int attempt = 0; attempt < 2; attempt++) {
+			status = NtCreateFile(handle, access, attributes, io, 0, file_attributes,
+				FILE_SHARE_VALID_FLAGS, FILE_CREATE, options, ea, ea_length);
+			if (status != STATUS_OBJECT_NAME_COLLISION) {
+				*created = NT_SUCCESS(status) && io->Information == FILE_CREATED;
+				return status;
+			}
+			status = NtCreateFile(handle, access, attributes, io, 0, FILE_ATTRIBUTE_NORMAL,
+				FILE_SHARE_VALID_FLAGS, existing, options, 0, 0);
+			if (status != STATUS_OBJECT_NAME_NOT_FOUND && status != STATUS_NO_SUCH_FILE)
+				return status;
+		}
+		/* The name can be a dangling link. Preserve the native
+		 * disposition's link traversal without changing an existing EA. */
+	}
+	status = NtCreateFile(handle, access, attributes, io, 0, file_attributes,
+		FILE_SHARE_VALID_FLAGS, disposition, options, ea, ea_length);
+	*created = NT_SUCCESS(status) && disposition == FILE_CREATE &&
+		io->Information == FILE_CREATED;
+	return status;
+}
 
 int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
                 __plat_handle_t *out, int *typeout, int *vfsout, int *vfsnativeout) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	struct __ntpath np;
-	unsigned char mode_ea[32];
+	unsigned char mode_ea[32] __attribute__((aligned(4)));
 	void *ea = 0;
 	unsigned ea_len = 0;
 	int vfs, native;
@@ -32,6 +70,7 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
 	ULONG disposition, options, attrs;
 	NTSTATUS st;
 	HANDLE h;
+	int created = 0;
 
 	vfs = __vfs_resolve_at(dirfd, path);
 	if (vfs < 0) return -1;
@@ -116,8 +155,8 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
 		if (!(mode & 0222)) attrs = FILE_ATTRIBUTE_READONLY;
 	}
 
-	st = NtCreateFile(&h, access, &np.oa, &io, 0, attrs, FILE_SHARE_VALID_FLAGS,
-	                  disposition, options, ea, ea_len);
+	st = create_or_open_with_mode(&h, access, &np.oa, &io, attrs, disposition,
+	                              options, ea, ea_len, &created);
 
 	/* A directory opened without O_DIRECTORY for reading: allowed by
 	 * POSIX (reads then fail with EISDIR); NT refuses FILE_NON_DIRECTORY
@@ -138,19 +177,64 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
 		else __set_errno_status(st);
 		return -1;
 	}
+	/* Some NT backends accept a creation EA but discard it on regular
+	 * files. Restore it after exclusive creation when the handle already
+	 * grants EA writes. FILE_CREATE guarantees the file is new even when
+	 * a backend determines io.Information with a separate path lookup. */
+	if (created && (access & FILE_WRITE_EA)) {
+		unsigned stored;
+		int saved = errno;
+		if (!__plat_lxmod_get(h, &stored))
+			(void)__plat_lxmod_set(h, S_IFREG | mode);
+		errno = saved;
+	}
 
 	*typeout = (options & FILE_DIRECTORY_FILE) ? __FD_DIR : 0;
 	*out = h;
 	return 0;
 }
 
-int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclusive, int *conflicting) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+#define FSCTL_WINE_QUERY_FILE_LOCK 0x00092000
+
+int __plat_lock_probe(__plat_handle_t h, long long off, long long len,
+                      int exclusive, int own_overlap, struct flock *result) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
-	IO_STATUS_BLOCK io;
+	struct {
+		uint64_t start, length;
+		uint32_t exclusive, reserved;
+	} request = {(uint64_t)off, (uint64_t)len, (uint32_t)exclusive, 0};
+	struct {
+		uint64_t start, length;
+		uint32_t owner, exclusive;
+	} response = {0};
+	IO_STATUS_BLOCK io = {0};
 	LARGE_INTEGER o = off, l = len;
 	NTSTATUS st;
 
-	*conflicting = 0;
+	if (__nt_running_under_wine()) {
+		st = NtFsControlFile(h, 0, 0, 0, &io, FSCTL_WINE_QUERY_FILE_LOCK,
+		                     &request, sizeof(request), &response, sizeof(response));
+		if (st == STATUS_PENDING) {
+			NtWaitForSingleObject(h, 0, 0);
+			st = io.Status;
+		}
+		if (NT_SUCCESS(st) && io.Information == sizeof(response) && response.owner) {
+			if (response.start > LLONG_MAX || response.length > LLONG_MAX) {
+				errno = EOVERFLOW;
+				return -1;
+			}
+			result->l_type = response.exclusive ? F_WRLCK : F_RDLCK;
+			result->l_whence = SEEK_SET;
+			result->l_start = (off_t)response.start;
+			result->l_len = (off_t)response.length;
+			result->l_pid = (pid_t)response.owner;
+			return 0;
+		}
+	}
+	if (own_overlap) {
+		result->l_type = F_UNLCK;
+		return 0;
+	}
 	/* IoStatusBlock: try the real-NT-correct &io first, and retry with
 	 * NULL only if that specific call hard-fails STATUS_NOT_IMPLEMENTED
 	 * -- Wine's NtLockFile (dlls/ntdll/unix/file.c) does exactly that
@@ -171,11 +255,14 @@ int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclu
 	if (NT_SUCCESS(st)) {
 		st = NtUnlockFile(h, &io, &o, &l, 0);
 		if (!NT_SUCCESS(st)) return __set_errno_status(st);
+		result->l_type = F_UNLCK;
 		return 0;
 	}
 	/* NT does not expose the owning process for a byte-range lock. */
 	if (st == STATUS_FILE_LOCK_CONFLICT || st == STATUS_LOCK_NOT_GRANTED) {
-		*conflicting = 1;
+		/* An exclusive lock is the only one that can block a read lock. */
+		if (!exclusive) result->l_type = F_WRLCK;
+		result->l_pid = (pid_t)-1;
 		return 0;
 	}
 	return __set_errno_status(st);

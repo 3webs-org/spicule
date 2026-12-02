@@ -253,6 +253,8 @@ static struct elf_phdr *find_tls_phdr(long *auxv, unsigned long *load_bias_out)
  * builder to read -- including from a later pthread_create() call, long
  * after auxv has gone out of scope. */
 static void linux_setup_tls(long *auxv)
+    __attribute__((nonnull(1)));
+static void linux_setup_tls(long *auxv)
 {
 	unsigned long load_bias;
 	struct elf_phdr *tls = find_tls_phdr(auxv, &load_bias);
@@ -289,6 +291,8 @@ static void linux_setup_tls(long *auxv)
  * (src/dlfcn/linux/plat_dlfcn.c) is aarch64-only, and variant II's own
  * psABI doesn't reserve a dtv word the way variant I's TCB header
  * does. */
+static void linux_setup_tls(long *auxv)
+    __attribute__((nonnull(1)));
 static void linux_setup_tls(long *auxv)
 {
 	unsigned long load_bias;

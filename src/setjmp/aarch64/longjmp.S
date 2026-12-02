@@ -22,6 +22,9 @@
 #include "asm.h"
 
 	.text
+#ifdef __APPLE__
+	.p2align 2
+#endif
 	.globl SYM(longjmp)
 	.globl SYM(_longjmp)
 	.globl SYM(siglongjmp)

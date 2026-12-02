@@ -62,7 +62,10 @@ int __cxa_atexit(void (*f)(void *), void *arg, void *dso)
 
 static void run_handler(int i)
 {
-	struct exit_handler h = handlers[i];
+	struct exit_handler h;
+
+	if ((unsigned)i >= ATEXIT_CAP_) return;
+	h = handlers[i];
 	handlers[i].plain = 0;
 	handlers[i].with_arg = 0;
 	if (h.plain) h.plain();
@@ -81,8 +84,11 @@ void __cxa_finalize(void *dso)
 
 int at_quick_exit(void (*f)(void))
 {
-	if (nqhandlers >= 32) return -1;
-	qhandlers[nqhandlers++] = f;
+	int index = nqhandlers;
+
+	if (index < 0 || index >= (int)(sizeof qhandlers / sizeof *qhandlers)) return -1;
+	qhandlers[index] = f;
+	nqhandlers = index + 1;
 	return 0;
 }
 
@@ -129,7 +135,8 @@ _Noreturn void exit(int code)
 
 _Noreturn void quick_exit(int code)
 {
-	while (nqhandlers > 0) qhandlers[--nqhandlers]();
+	while (nqhandlers > 0 && (unsigned)nqhandlers <= sizeof qhandlers / sizeof *qhandlers)
+		qhandlers[--nqhandlers]();
 	__exit_internal(code);
 }
 

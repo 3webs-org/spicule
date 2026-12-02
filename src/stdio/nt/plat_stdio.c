@@ -208,6 +208,12 @@ int __plat_rename(int olddirfd, const char *old, int newdirfd, const char *new)
 
 	if (__ntpath_at(olddirfd, old, &op, OBJ_CASE_INSENSITIVE) < 0) return -1;
 	if (__ntpath_at(newdirfd, new, &np, OBJ_CASE_INSENSITIVE) < 0) { __ntpath_free(&op); return -1; }
+	if (__nt_parent_denies_write(&op) || __nt_parent_denies_write(&np)) {
+		__ntpath_free(&op);
+		__ntpath_free(&np);
+		errno = EACCES;
+		return -1;
+	}
 	if (ntpath_is_ancestor(&op, &np)) {
 		__ntpath_free(&op);
 		__ntpath_free(&np);

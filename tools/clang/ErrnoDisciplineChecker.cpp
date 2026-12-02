@@ -38,6 +38,12 @@ REGISTER_MAP_WITH_PROGRAMSTATE(ErrnoSetterOf, SymbolRef, const Stmt *)
  * ThreadCapabilityMap below.) */
 REGISTER_MAP_WITH_PROGRAMSTATE(CallSlot, unsigned, const Stmt *)
 
+/* The stream (its pointer value's region) of the most recent capable
+ * call, when that call was fread() or fwrite(): `ferror(s)` holding for
+ * that same stream is what diagnoses a byte-count call's failure, since
+ * its count alone cannot (see isByteCountCall). */
+REGISTER_TRAIT_WITH_PROGRAMSTATE(LastCapableStream, const MemRegion *)
+
 /* A local this path has seen initialized or assigned directly from an
  * errno read (`V = errno;` or `TYPE V = errno;`), keyed by its own
  * MemRegion.  See checkPreStmt(UnaryOperator)'s savedInto handling for
@@ -608,6 +614,14 @@ class ErrnoDisciplineChecker
     return "a direct errno assignment";
   }
 
+  /* read()/write() and snprintf()/vsnprintf() return a count, or -1 on
+   * failure: snprintf()'s `n >= size` is a truncation check, not a
+   * failure check, exactly as a short read() is not a failed one. */
+  static bool isSignedCountCall(StringRef Name) {
+    return Name == "read" || Name == "write" || Name == "snprintf" ||
+           Name == "vsnprintf";
+  }
+
   /* True when Setter is a call to one of the four POSIX I/O primitives
    * whose return value is a byte count, not a status code -- fread/
    * fwrite (already errno-capable by name) and read/write (ditto).
@@ -625,8 +639,44 @@ class ErrnoDisciplineChecker
    * intact while still refusing to guess here. */
   static bool isByteCountCall(const Stmt *Setter) {
     std::string Name = calleeName(Setter);
-    return Name == "fread" || Name == "fwrite" || Name == "read" ||
-          Name == "write";
+    return Name == "fread" || Name == "fwrite" || isSignedCountCall(Name);
+  }
+
+  /* The one exception to isByteCountCall: the isSignedCountCall() calls
+   * return -1, and only -1, on failure, so `< 0`, `<= -1` or `== -1` on their result
+   * holds exactly when the call failed (and `>= 0` or `> -1` exactly when
+   * it did not). Every other comparison (`<= 0`, `== 0`, `!= 0`, `> 0`)
+   * still admits a clean zero-byte transfer, and fread()/fwrite() return
+   * a size_t that no comparison splits. */
+  static bool isByteCountFailureCheck(const Stmt *Setter,
+                                      BinaryOperatorKind Op,
+                                      bool SymbolOnLHS, SVal ConstVal) {
+    if (!isSignedCountCall(calleeName(Setter)))
+      return false;
+    if (!SymbolOnLHS) {
+      switch (Op) {
+      case BO_LT: Op = BO_GT; break;
+      case BO_LE: Op = BO_GE; break;
+      case BO_GT: Op = BO_LT; break;
+      case BO_GE: Op = BO_LE; break;
+      default: break;
+      }
+    }
+    auto ConstInt = ConstVal.getAs<nonloc::ConcreteInt>();
+    if (!ConstInt)
+      return false;
+    const llvm::APSInt &Value = ConstInt->getValue();
+    switch (Op) {
+    case BO_LT:
+    case BO_GE:
+      return Value == 0;
+    case BO_LE:
+    case BO_GT:
+    case BO_EQ:
+      return Value == -1;
+    default:
+      return false;
+    }
   }
 
   static std::string text(const Stmt *Statement, CheckerContext &C) {
@@ -689,6 +739,13 @@ public:
       return;
     ProgramStateRef State =
         C.getState()->set<CallSlot>(SlotLastCapable, Statement);
+    const MemRegion *Stream = nullptr;
+    if (const auto *Function = dyn_cast_or_null<FunctionDecl>(Call.getDecl()))
+      if (Function->getIdentifier() && Call.getNumArgs() == 4 &&
+          (Function->getName() == "fread" || Function->getName() == "fwrite"))
+        Stream = Call.getArgSVal(3).getAsRegion();
+    State = Stream ? State->set<LastCapableStream>(Stream)
+                   : State->remove<LastCapableStream>();
     SymbolRef Symbol = Call.getReturnValue().getAsSymbol(true);
     if (Symbol)
       State = State->set<ErrnoSetterOf>(Symbol, Statement);
@@ -783,6 +840,13 @@ public:
       return FailureOutcome::Undetermined;
     case BO_GT:
     case BO_GE:
+      /* `rc >= 0` (or `rc > -1`) is the success half of a POSIX `< 0`
+       * failure check, so the call failed exactly on the false outcome.
+       * `rc > 0` is not: open() and dup() succeed with descriptor 0. */
+      if (!IsPointer && ((Op == BO_GE && IsZero) ||
+                         (Op == BO_GT && ConstInt &&
+                          ConstInt->getValue() == -1)))
+        return FailureOutcome::OnFalseOutcome;
       if (!IsPointer && IsZeroOrOne)
         return FailureOutcome::NeitherOutcome;
       return FailureOutcome::Undetermined;
@@ -1013,9 +1077,25 @@ public:
             ->remove<CallSlot>(SlotPendingFailOnTrueDiagnosis)
             ->remove<CallSlot>(SlotPendingFailOnFalseDiagnosis);
     const auto *E = dyn_cast<Expr>(Condition);
-    E = E ? E->IgnoreParens() : nullptr;
+    E = E ? E->IgnoreParenImpCasts() : nullptr;
+    if (const auto *Call = E ? dyn_cast<CallExpr>(E) : nullptr) {
+      const FunctionDecl *Callee = Call->getDirectCallee();
+      const Stmt *const *LastCapable = State->get<CallSlot>(SlotLastCapable);
+      const MemRegion *Stream = State->get<LastCapableStream>();
+      if (Callee && Callee->getIdentifier() &&
+          Callee->getName() == "ferror" && Call->getNumArgs() == 1 &&
+          LastCapable && Stream &&
+          C.getSVal(Call->getArg(0)).getAsRegion() == Stream) {
+        C.addTransition(
+            State->set<CallSlot>(SlotPendingFailOnTrueDiagnosis, *LastCapable));
+        return;
+      }
+    }
     SymbolRef Symbol = nullptr;
     FailureOutcome Outcome = FailureOutcome::Undetermined;
+    const BinaryOperator *Comparison = nullptr;
+    bool ComparisonSymbolOnLHS = true;
+    SVal ComparisonConst;
     if (const auto *UO = E ? dyn_cast<UnaryOperator>(E) : nullptr) {
       if (UO->getOpcode() == UO_LNot) {
         Symbol = C.getSVal(UO->getSubExpr()).getAsSymbol(true);
@@ -1038,6 +1118,9 @@ public:
           Symbol = RHSVal.getAsSymbol(true);
           SymbolOnLHS = false;
         }
+        Comparison = BO;
+        ComparisonSymbolOnLHS = SymbolOnLHS;
+        ComparisonConst = SymbolOnLHS ? RHSVal : LHSVal;
         if (Symbol)
           Outcome = classifyComparison(
               BO->getOpcode(), SymbolOnLHS, SymbolOnLHS ? RHSVal : LHSVal,
@@ -1054,7 +1137,10 @@ public:
     }
     if (Symbol) {
       if (const Stmt *const *Setter = State->get<ErrnoSetterOf>(Symbol)) {
-        if (!isByteCountCall(*Setter))
+        if (!isByteCountCall(*Setter) ||
+            (Comparison &&
+             isByteCountFailureCheck(*Setter, Comparison->getOpcode(),
+                                     ComparisonSymbolOnLHS, ComparisonConst)))
           State = State->set<CallSlot>(
               Outcome == FailureOutcome::OnTrueOutcome
                   ? SlotPendingFailOnTrueDiagnosis

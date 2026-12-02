@@ -85,7 +85,7 @@ static void on_term(int sig) { (void)sig; g_stop = 1; }
 
 struct cron_entry {
 	struct crontime ct;
-	char *command; /* raw command field, '%'-split lazily at run time */
+	char *never_null command; /* raw command field, '%'-split lazily at run time */
 };
 
 static struct cron_entry *g_entries;
@@ -100,7 +100,9 @@ static void free_entries(void)
 	g_nentries = 0;
 }
 
-static int grow_entries(struct cron_entry **arr, int *n, int *cap)
+static int grow_entries(struct cron_entry **arr withtok(heap_allocated), int *n, int *cap)
+    __attribute__((nonnull(1, 2, 3)));
+static int grow_entries(struct cron_entry **arr withtok(heap_allocated), int *n, int *cap)
 {
 	if (*n < *cap) return 0;
 	{
@@ -117,6 +119,8 @@ static int grow_entries(struct cron_entry **arr, int *n, int *cap)
 }
 
 static int split_field(const char **pp, char *out, size_t outsz)
+    __attribute__((nonnull(1)));
+static int split_field(const char **pp, char *out, size_t outsz)
 {
 	const char *p = *pp;
 	size_t n;
@@ -128,6 +132,8 @@ static int split_field(const char **pp, char *out, size_t outsz)
 	return 0;
 }
 
+static int looks_like_assignment(const char *p)
+    __attribute__((nonnull(1)));
 static int looks_like_assignment(const char *p)
 {
 	if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || *p == '_')) return 0;
@@ -206,7 +212,11 @@ static void reload_crontab(const char *path)
  * translated to '\n' and "\%" unescaped to '%'). Either output may be
  * empty but is never NULL, unless allocation itself fails (both left
  * NULL in that case). */
-static void split_percent(const char *raw, char **cmd_out, char **stdin_out)
+static void split_percent(const char *raw, char **cmd_out withtok(heap_allocated) out_only,
+	char **stdin_out withtok(heap_allocated) out_only)
+    __attribute__((nonnull(1)));
+static void split_percent(const char *raw, char **cmd_out withtok(heap_allocated) out_only,
+	char **stdin_out withtok(heap_allocated) out_only)
 {
 	size_t len = strlen(raw), bytes;
 	char *cmd, *body;
@@ -216,9 +226,7 @@ static void split_percent(const char *raw, char **cmd_out, char **stdin_out)
 
 	*cmd_out = *stdin_out = 0;
 	if (!__util_size_add(len, 1, &bytes)) return;
-	cmd = malloc(bytes);
-	body = malloc(bytes);
-	if (!cmd || !body) { free(cmd); free(body); return; }
+	if (!__util_malloc2(cmd, bytes, body, bytes)) return;
 
 	for (i = 0; i < len; i++) {
 		if (raw[i] == '\\' && raw[i + 1] == '%') {
@@ -270,6 +278,8 @@ static void reap_finished(void)
  * headers with each other's output, only their own bodies can race,
  * which real cron's own mail-per-job model has no such guarantee
  * against either). */
+static void run_entry(const char *crontabs_dir, const struct cron_entry *e, time_t now)
+    __attribute__((nonnull(2)));
 static void run_entry(const char *crontabs_dir, const struct cron_entry *e, time_t now)
 {
 	extern char **environ;

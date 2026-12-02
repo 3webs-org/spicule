@@ -416,10 +416,11 @@ tryflag CFLAGS_C99FSE -fno-builtin
 # glibc, so any test binary that actually links (not just compiles to
 # a .a) fails with "undefined reference to `__getauxval'". Already
 # diagnosed and fixed the identical way in tools/linux-build-crt.sh's
-# own CFLAGS; tryflag's probe naturally no-ops this on a non-aarch64
-# target or a compiler that does not recognize the flag (confirmed:
-# platform=nt's tcc), so no platform/arch guard is needed here.
+# own CFLAGS. Some compilers accept and warn about this flag on other
+# architectures, so only probe it for aarch64.
+if [ "$ARCH" = aarch64 ]; then
 tryflag CFLAGS_C99FSE -mno-outline-atomics
+fi
 
 # This tree has no __stack_chk_guard/__stack_chk_fail (tcc, the only NT
 # compiler, never inserts stack-protector calls), but a native host cc

@@ -154,6 +154,8 @@ static int print_string(const char *s)
  * out as the real \E[%i%p1%d;%p2%dH shape (1-based, CSI row;col H)
  * every covered non-dumb terminal actually has. */
 static int print_cup(const struct term_entry *t, const char *rowarg, const char *colarg)
+    __attribute__((nonnull(1, 2, 3)));
+static int print_cup(const struct term_entry *t, const char *rowarg, const char *colarg)
 {
 	char *end1, *end2;
 	long row, col;

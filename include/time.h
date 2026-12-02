@@ -90,10 +90,7 @@ struct itimerspec {
 
 int nanosleep (const struct timespec *, struct timespec *);
 int clock_getres (clockid_t, struct timespec *);
-/* clock_gettime()'s ts is left unmarked: it's only forwarded onward,
- * never dereferenced directly. clock_settime()'s ts, by contrast, is
- * dereferenced directly, so it is marked. */
-int clock_gettime (clockid_t, struct timespec *);
+int clock_gettime (clockid_t, struct timespec *) __attribute__((nonnull(2)));
 int clock_settime (clockid_t, const struct timespec *) __attribute__((nonnull(2)));
 /* rem is genuinely optional (POSIX: "if the rmtp argument is
  * non-NULL"), same shape as nanosleep()'s own rem. */
@@ -124,10 +121,8 @@ extern char *tzname[2];
 
 
 #if defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE)
-/* s/f are deliberately NOT marked: strptime() only forwards them into
- * parse(), never dereferencing either itself. */
 char *strptime (const char *__restrict, const char *__restrict, struct tm *__restrict)
-    __attribute__((nonnull(3)));
+    __attribute__((nonnull(1, 2, 3)));
 extern int getdate_err;
 struct tm *getdate (const char *);
 #endif

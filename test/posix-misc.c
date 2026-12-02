@@ -358,19 +358,16 @@ static void test_readdir_enoent_position(void)
  * undefined."  test/ctype.c already checks every unsigned-char value
  * plus EOF against the expected classification/case-mapping; what it
  * does not check is the specific "negative char promoted to int" trap
- * this clause exists to warn about, and that plain char in this
- * environment is signed (so the trap is real and not vacuous here).
+ * this clause exists to warn about. Use a signed char to exercise that
+ * promotion on targets where plain char is unsigned too.
  * ------------------------------------------------------------------ */
 
 static void test_ctype(void)
 {
-	char c = (char)0x80;    /* char with the top bit set */
+	signed char c = SCHAR_MIN;
 	int i;
 
-	/* Confirm plain char is signed on this target: this is exactly the
-	 * "argument not representable as unsigned char" trap the clause
-	 * above warns about -- ctype functions must not be called with a
-	 * bare negative char, and this is why. */
+	/* A negative signed char can promote to an invalid ctype argument. */
 	CHECK(c < 0);
 
 	/* isalpha((unsigned char)c) / isalpha((int)(unsigned char)c) is the

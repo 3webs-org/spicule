@@ -168,19 +168,25 @@ __wraps static unsigned long long path_hash(const char *s)
 }
 
 static int create_sem(const char *name, long initial, long maximum, __plat_handle_t *out)
+    __attribute__((nonnull(1, 4)));
+static int create_sem(const char *name, long initial, long maximum, __plat_handle_t *out)
 {
 	return __plat_named_semaphore_open_or_create(name, initial, maximum, out);
 }
 
+/* A descriptor's semaphores are NULL until mq_open() fills them in, so
+ * take() fails and give() does nothing on a NULL handle. */
 static int take(__plat_handle_t h)
 {
-	int r = __plat_wait_one(h, 0, 0, 0);
+	int r;
+	if (!h) return -1;
+	r = __plat_wait_one(h, 0, 0, 0);
 	return r == __PLAT_WAIT_OK ? 0 : -1;
 }
 
 static void give(__plat_handle_t h)
 {
-	__plat_semaphore_post(h);
+	if (h) __plat_semaphore_post(h);
 }
 
 static int raw_io(__plat_handle_t h, void *buf, size_t len, off_t off, int write_op) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
@@ -209,6 +215,8 @@ static int raw_write(__plat_handle_t h, const void *buf, size_t len, off_t off)
 }
 
 static off_t slot_offset(const struct mq_desc *d, unsigned slot)
+    __attribute__((nonnull(1)));
+static off_t slot_offset(const struct mq_desc *d, unsigned slot)
 {
 	/* Queue creation/read validation bounds slot to 255 and msgsize to 65536. */
 	return (off_t)sizeof(struct mq_header) +
@@ -225,6 +233,8 @@ static struct mq_desc *get_desc(mqd_t mqdes)
 	return d;
 }
 
+static int read_header(struct mq_desc *d, struct mq_header *h)
+    __attribute__((nonnull(1, 2)));
 static int read_header(struct mq_desc *d, struct mq_header *h)
 {
 	if (raw_read(d->file, h, sizeof *h, 0) < 0) return -1;
@@ -279,7 +289,7 @@ mqd_t mq_open(const char *name, int oflag, ...)
 		if (n >= 0) errno = ENAMETOOLONG;
 		goto fail;
 	}
-	if (create_sem(nsname, 1, 1, &ns) < 0 || take(ns) < 0) goto fail;
+	if (create_sem(nsname, 1, 1, &ns) < 0 || !ns || take(ns) < 0) goto fail;
 
 	if (oflag & O_CREAT) {
 		(void)mode;
@@ -398,7 +408,9 @@ static int wait_count(struct mq_desc *d, __plat_handle_t count, int nonblock,
 	 * handler. */
 	unsigned long caught = __sig_thread_caught_count();
 	int registered = 0;
-	int status = __plat_wait_one(count, 1, 1, 0);
+	int status;
+	if (!count) { errno = EBADF; return -1; }
+	status = __plat_wait_one(count, 1, 1, 0);
 	if (status == __PLAT_WAIT_OK) return 0;
 	if (status != __PLAT_WAIT_TIMEOUT && status != __PLAT_WAIT_INTR)
 		return -1; /* errno already set by __plat_wait_one */
@@ -627,9 +639,9 @@ void __mq_fd_closed(int fd)
 		}
 		give(d->lock);
 	}
-	__plat_sync_close(d->spaces);
-	__plat_sync_close(d->items);
-	__plat_sync_close(d->lock);
+	if (d->spaces) __plat_sync_close(d->spaces);
+	if (d->items) __plat_sync_close(d->items);
+	if (d->lock) __plat_sync_close(d->lock);
 	memset(d, 0, sizeof *d);
 }
 
@@ -661,7 +673,7 @@ int mq_unlink(const char *name)
 		free(path);
 		return -1;
 	}
-	if (create_sem(nsname, 1, 1, &ns) < 0 || take(ns) < 0) {
+	if (create_sem(nsname, 1, 1, &ns) < 0 || !ns || take(ns) < 0) {
 		saved = errno; if (ns) __plat_sync_close(ns); free(path); errno = saved; return -1;
 	}
 	result = unlink(path); saved = errno;

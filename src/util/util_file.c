@@ -128,6 +128,8 @@ static int is_text_byte(unsigned char c)
  * valid bytes in `buf` (0 for an empty file, handled by the caller
  * before this is reached). */
 static const char *classify_peek(const unsigned char *buf, size_t n)
+    __attribute__((nonnull(1)));
+static const char *classify_peek(const unsigned char *buf, size_t n)
 {
 	size_t i;
 
@@ -150,6 +152,8 @@ static const char *classify_peek(const unsigned char *buf, size_t n)
  * the peek read itself failed (a real I/O error, distinct from "file
  * classifies as data"). */
 static int classify_fd(int fd, const char **out)
+    __attribute__((nonnull(2)));
+static int classify_fd(int fd, const char **out)
 {
 	unsigned char buf[PEEK_MAX];
 	ssize_t n = peek_read(fd, buf, sizeof buf);
@@ -169,6 +173,8 @@ struct file_opts {
  * printed is always the caller's, not necessarily this one (a resolved
  * symlink target is peeked via this path but printed under the
  * original operand name). */
+static const char *classify_stat(const char *path, const struct stat *st, const struct file_opts *o)
+    __attribute__((nonnull(2, 3)));
 static const char *classify_stat(const char *path, const struct stat *st, const struct file_opts *o)
 {
 	if (S_ISDIR(st->st_mode)) return "directory";
@@ -197,6 +203,8 @@ static const char *classify_stat(const char *path, const struct stat *st, const 
  * and for the regular/peekable case, read the peek directly from fd 0
  * (there is no seek-and-retry story for a pipe). */
 static const char *classify_stdin(const struct file_opts *o)
+    __attribute__((nonnull(1)));
+static const char *classify_stdin(const struct file_opts *o)
 {
 	struct stat st;
 	const char *type;
@@ -218,6 +226,8 @@ static const char *classify_stdin(const struct file_opts *o)
  * failure (the caller turns that into a nonzero exit status, without
  * stopping the remaining operands -- the same "diagnose and continue"
  * shape src/util/readlink.c's own header describes). */
+static int file_one(const char *path, const struct file_opts *o)
+    __attribute__((nonnull(2)));
 static int file_one(const char *path, const struct file_opts *o)
 {
 	struct stat lst, st;

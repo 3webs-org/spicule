@@ -13,22 +13,9 @@
  * exception code the kernel itself terminated the process with
  * (0xC0000xxx/0x8000xxxx NTSTATUS).
  *
- * wait3()/wait4() add a struct rusage for the reaped child, filled from
- * NtQueryInformationProcess(ProcessTimes) before its handle closes -- the
- * only piece of struct rusage NT actually has an answer for
- * (src/misc/resource.c). Every reap also folds into a running total for
- * getrusage(RUSAGE_CHILDREN), whether or not the caller asked for it.
- *
- * That per-child query only ever sees the reaped child's OWN CPU time,
- * never time it already collected from ITS OWN children -- but
- * times.html's tms_cutime/tms_cstime clause requires the recursive
- * total. fill_child_rusage() below gets that from a job object instead
- * when one is available (struct __child.job): every new child is placed
- * in a job of its own at creation, and ordinary job-membership
- * inheritance carries that down to whatever the child spawns too, so the
- * job's own accounting already covers the whole subtree by the time this
- * process reaps the child at its root. See __plat_process_times()'s
- * comment (plat_process.h) for the rest. */
+ * wait3()/wait4() return the child's CPU usage. On NT a separate
+ * section holds the time that child accrued through its own waits.
+ * Every consuming wait adds both amounts to RUSAGE_CHILDREN. */
 
 /* This translation unit implements spicule's freestanding -nostdinc
  * public-header contract; transitive ABI declarations are intentional,
@@ -103,6 +90,8 @@ int __wait_encode_status(int exitcode)
 static unsigned long long children_ktime100ns, children_utime100ns;
 
 static void ticks_to_timeval(unsigned long long t100ns, struct timeval *tv)
+    __attribute__((nonnull(2)));
+static void ticks_to_timeval(unsigned long long t100ns, struct timeval *tv)
 {
 	tv->tv_sec = (time_t)(t100ns / 10000000ULL);
 	tv->tv_usec = (suseconds_t)((t100ns % 10000000ULL) / 10);
@@ -128,31 +117,19 @@ void __rusage_children_reset(void)
 	children_utime100ns = 0;
 }
 
-/* Fill *ru with the resource usage of one child, from its still-open
- * process handle -- wait3()/wait4()'s ru is "resource usage of the
- * terminated child", not the RUSAGE_CHILDREN running total. A query
- * failure just leaves *ru zeroed rather than failing the whole wait: the
- * pid was already reaped successfully, and losing the accounting detail
- * isn't worth losing that.
- *
- * `job` (c->job, or __PLAT_HANDLE_NULL) is what makes the total the
- * RECURSIVE figure times.html's tms_cutime/tms_cstime clause asks for,
- * rather than just this child's own CPU time: see __plat_process_times()
- * for how the job accounts for grandchildren this child already reaped
- * before exiting -- a figure this process has no other way to learn,
- * since it lives only in the child's own now-closing address space and
- * NT offers no ReadProcessMemory-shaped primitive this library uses. */
-static void fill_child_rusage(__plat_handle_t h, __plat_handle_t job, struct rusage *ru)
+static void consume_child(struct __child *c, struct rusage *ru)
 {
-	unsigned long long ktime = 0, utime = 0;
-
-	memset(ru, 0, sizeof *ru);
-	if (!h) return;
-	if (__plat_process_times(h, job, &ktime, &utime) < 0) return;
-	ticks_to_timeval(ktime, &ru->ru_stime);
-	ticks_to_timeval(utime, &ru->ru_utime);
-	children_ktime100ns += ktime;
-	children_utime100ns += utime;
+	if (ru) {
+		memset(ru, 0, sizeof *ru);
+		ticks_to_timeval(c->kernel100ns, &ru->ru_stime);
+		ticks_to_timeval(c->user100ns, &ru->ru_utime);
+	}
+	children_ktime100ns += c->kernel100ns;
+	children_utime100ns += c->user100ns;
+#if !defined(__linux__) && !defined(__APPLE__)
+	__plat_process_publish_times(children_ktime100ns, children_utime100ns);
+#endif
+	__child_remove(c);
 }
 
 /* The pending stop-or-continue report for a child, if any.
@@ -270,10 +247,7 @@ static pid_t do_waitpid(pid_t pid, int *status, int options, struct rusage *ru, 
 		c = job_report(stop_report_target(pid), options & (WUNTRACED | WCONTINUED));
 		if (c) {
 			if (status) *status = c->jobstat;
-			if (ru) {
-				unsafe_assume_writable_span(ru, sizeof *ru);
-				memset(ru, 0, sizeof *ru);
-			}
+			if (ru) memset(ru, 0, sizeof *ru);
 			if (!nowait) c->jobstat = 0;
 			return c->pid;
 		}
@@ -292,10 +266,7 @@ static pid_t do_waitpid(pid_t pid, int *status, int options, struct rusage *ru, 
 				c = &__children[i];
 				if (status) *status = c->status;
 				pid = c->pid;
-				if (ru) {
-					memset(ru, 0, sizeof *ru);
-				}
-				if (!nowait) __child_remove(c);
+				if (!nowait) consume_child(c, ru);
 				return pid;
 			}
 		for (i = 0; i < __child_cap; i++) {
@@ -339,10 +310,7 @@ static pid_t do_waitpid(pid_t pid, int *status, int options, struct rusage *ru, 
 	if (c->done) {
 		if (status) *status = c->status;
 		pid = c->pid;
-		if (ru) {
-			memset(ru, 0, sizeof *ru);
-		}
-		if (!nowait) __child_remove(c);
+		if (!nowait) consume_child(c, ru);
 		return pid;
 	}
 
@@ -362,20 +330,14 @@ reap:
 		if (__plat_process_exit_code(c->h, &code) < 0) return -1;
 		c->status = __wait_encode_status(code);
 	}
+	c->kernel100ns = 0;
+	c->user100ns = 0;
+	(void)__plat_process_times(c->h, c->usage, &c->kernel100ns, &c->user100ns);
+	__plat_process_reap_release(c->h);
 	c->done = 1;
 	if (status) *status = c->status;
 	pid = c->pid;
-	if (ru) fill_child_rusage(c->h, c->job, ru);
-	else { struct rusage tmp; fill_child_rusage(c->h, c->job, &tmp); }
-	/* fill_child_rusage() already folded this child's times into
-	 * RUSAGE_CHILDREN, so a WNOWAIT call must not let a later real reap
-	 * fold them in a second time. It doesn't: c->done is set above, and
-	 * every path that sees done == 1 returns the recorded status without
-	 * touching the handle again -- so any backend cached reap info is
-	 * safe to release regardless of `nowait` (see
-	 * __plat_process_reap_release(), plat_process.h). */
-	__plat_process_reap_release(c->h);
-	if (!nowait) __child_remove(c);
+	if (!nowait) consume_child(c, ru);
 	return pid;
 }
 

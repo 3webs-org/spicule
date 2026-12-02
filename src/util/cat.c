@@ -30,7 +30,6 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include "util.h"
-#include "ownership_stubs.h"
 
 /* Copies every byte of `in` to fd 1 (standard output), diagnosing under
  * `label` (the operand text as given, "standard input" for the no-operand
@@ -45,7 +44,6 @@ static int copy_stream(int in, const char *label)
 
 	while ((n = read(in, buf, sizeof buf)) > 0) {
 		if ((size_t)n > sizeof buf) { errno = EIO; return -1; }
-		unsafe_assume_readable_span(buf, (size_t)n);
 		size_t off = 0;
 		while (off < (size_t)n) {
 			ssize_t w = write(STDOUT_FILENO, buf + off, (size_t)n - off);

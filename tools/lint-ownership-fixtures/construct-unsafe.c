@@ -36,13 +36,13 @@ void ignore_initialization_failure(void) {
   mutex_t mutex;
   pthread_mutex_init(&mutex, 0);
   pthread_mutex_lock(&mutex); /* ownership-expect: construct-init-result */
-}
+} /* ownership-expect: construct-leak (never destroyed on this path) */
 
 void initialize_twice(void) {
   mutex_t mutex;
   if (pthread_mutex_init(&mutex, 0) == 0)
     pthread_mutex_init(&mutex, 0); /* ownership-expect: construct-twice */
-}
+} /* ownership-expect: construct-leak (never destroyed on this path) */
 
 void destroy_twice(void) {
   semaphore_t semaphore;
@@ -69,7 +69,7 @@ void mismatched_ownership_class(void) {
   mutex_t object;
   if (open_custom(&object) == 0)
     inspect_custom(&object); /* ownership-expect: construct-family-mismatch */
-}
+} /* ownership-expect: construct-leak (never destroyed on this path) */
 
 void invalid_destroy_havocs_lifecycle(void) {
   mutex_t object;

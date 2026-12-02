@@ -120,12 +120,16 @@ static char *image_dir(void)
 }
 
 static int is_absolute(const char *p)
+    __attribute__((nonnull(1)));
+static int is_absolute(const char *p)
 {
 	if (!p[0]) return 0;
 	if (p[0] == '/' || p[0] == '\\') return 1;
 	return ((p[0] | 0x20) >= 'a' && (p[0] | 0x20) <= 'z') && p[1] == ':';
 }
 
+static int has_path_component(const char *p)
+    __attribute__((nonnull(1)));
 static int has_path_component(const char *p)
 {
 	for (; *p; p++)
@@ -134,6 +138,8 @@ static int has_path_component(const char *p)
 }
 
 /* dir "\" tail, with every '/' normalised to '\\'. Malloc'd; NULL on OOM. */
+static char *join(const char *dir, const char *tail)
+    __attribute__((nonnull(1, 2)));
 withtok(internal_heap_allocated)
 static char *join(const char *dir, const char *tail)
 {
@@ -224,6 +230,8 @@ const char *spicule_rpath_error(void)
 
 /* ---- loading ------------------------------------------------------------ */
 
+static NTSTATUS try_load(const char *path, PVOID *handle)
+    __attribute__((nonnull(1)));
 static NTSTATUS try_load(const char *path, PVOID *handle)
 {
 	WCHAR *w;

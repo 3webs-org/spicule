@@ -127,6 +127,8 @@ struct gzbuf { unsigned char *data; size_t len, cap; };
 #define MAN_GZ_MAX_OUTPUT (64 * 1024 * 1024)
 
 static int gzbuf_append_byte(struct gzbuf *b, unsigned char c)
+    __attribute__((nonnull(1)));
+static int gzbuf_append_byte(struct gzbuf *b, unsigned char c)
 {
 	if (b->len + 1 > b->cap) {
 		size_t newcap;
@@ -157,6 +159,8 @@ struct bitreader {
 };
 
 static int bit_get(struct bitreader *br)
+    __attribute__((nonnull(1)));
+static int bit_get(struct bitreader *br)
 {
 	int bit;
 	if (br->errmsg) return 0;
@@ -172,6 +176,8 @@ static int bit_get(struct bitreader *br)
 }
 
 static unsigned bit_getn(struct bitreader *br, int n)
+    __attribute__((nonnull(1)));
+static unsigned bit_getn(struct bitreader *br, int n)
 {
 	unsigned val = 0;
 	int i;
@@ -181,6 +187,8 @@ static unsigned bit_getn(struct bitreader *br, int n)
 
 /* Discards any partially-consumed byte -- DEFLATE's own rule for a
  * stored block, which always starts on a byte boundary. */
+static void bit_align(struct bitreader *br)
+    __attribute__((nonnull(1)));
 static void bit_align(struct bitreader *br) { br->bitcnt = 0; br->bitbuf = 0; }
 
 /* Emits one decompressed byte, enforcing MAN_GZ_MAX_OUTPUT and
@@ -188,6 +196,8 @@ static void bit_align(struct bitreader *br) { br->bitcnt = 0; br->bitbuf = 0; }
  * allocation failure) as distinct diagnostics. Every place this file
  * produces output -- literal bytes, stored-block copies, back-
  * reference copies -- goes through this one function. */
+static int gz_emit(struct bitreader *br, struct gzbuf *out, unsigned char c)
+    __attribute__((nonnull(1, 2)));
 static int gz_emit(struct bitreader *br, struct gzbuf *out, unsigned char c)
 {
 	if (out->len >= MAN_GZ_MAX_OUTPUT) { // NOLINT(bugprone-implicit-widening-of-multiplication-result) -- MAN_GZ_MAX_OUTPUT is a compile-time constant, 67108864, far inside int range before the widen to size_t
@@ -219,6 +229,8 @@ struct huff {
  * ascending symbol order -- which is, by definition, the order
  * canonical codes assign within one length. */
 static void huff_build(struct huff *h, const unsigned char *lengths, int n)
+    __attribute__((nonnull(1)));
+static void huff_build(struct huff *h, const unsigned char *lengths, int n)
 {
 	int offs[MAXBITS + 1];
 	int len, sym;
@@ -240,6 +252,8 @@ static void huff_build(struct huff *h, const unsigned char *lengths, int n)
  * two small per-length arrays huff_build() filled in. Returns the
  * decoded symbol, or -1 (with br->errmsg set) on EOF or a code that
  * never matches at any length up to MAXBITS -- corrupt input. */
+static int huff_decode(struct bitreader *br, const struct huff *h)
+    __attribute__((nonnull(1, 2)));
 static int huff_decode(struct bitreader *br, const struct huff *h)
 {
 	int code = 0, first = 0, index = 0, len;
@@ -263,6 +277,8 @@ static int huff_decode(struct bitreader *br, const struct huff *h)
 /* RFC 1951 SS3.2.6's own literal/length codes 0-143 -> 8 bits, 144-255
  * -> 9 bits, 256-279 -> 7 bits, 280-287 -> 8 bits; all 30 distance
  * codes -> 5 bits. Fixed, hardcoded by the spec itself, not derived. */
+static void fixed_lengths(unsigned char *litlen, unsigned char *distlen)
+    __attribute__((nonnull(1)));
 static void fixed_lengths(unsigned char *litlen, unsigned char *distlen)
 {
 	int i = 0;
@@ -306,6 +322,9 @@ static const unsigned char CLEN_ORDER[19] = {
 
 static int inflate_decode_block(
 	struct bitreader *br, struct gzbuf *out, const struct huff *lit, const struct huff *dist)
+    __attribute__((nonnull(1, 2, 3, 4)));
+static int inflate_decode_block(
+	struct bitreader *br, struct gzbuf *out, const struct huff *lit, const struct huff *dist)
 {
 	for (;;) {
 		int sym = huff_decode(br, lit);
@@ -324,7 +343,7 @@ static int inflate_decode_block(
 			if (dsym > 29) { br->errmsg = "invalid distance code in DEFLATE stream"; return 0; }
 			distance = DIST_BASE[dsym] + bit_getn(br, DIST_EXTRA[dsym]);
 			if (br->errmsg) return 0;
-			if (distance > out->len) {
+			if (!out->data || distance > out->len) {
 				br->errmsg = "back-reference distance points before start of output";
 				return 0;
 			}
@@ -348,6 +367,8 @@ static int inflate_decode_block(
  * then the literal/length and distance tables' lengths, decoded
  * through THAT alphabet with the 16/17/18 repeat codes) and decodes
  * the block's symbol stream through them. */
+static int inflate_dynamic_block(struct bitreader *br, struct gzbuf *out)
+    __attribute__((nonnull(1)));
 static int inflate_dynamic_block(struct bitreader *br, struct gzbuf *out)
 {
 	int hlit, hdist, hclen, i, total, n;
@@ -416,6 +437,8 @@ static int inflate_dynamic_block(struct bitreader *br, struct gzbuf *out)
 /* ==== the outer block loop (RFC 1951 SS3.2.3) ============================ */
 
 static int inflate_stream(struct bitreader *br, struct gzbuf *out)
+    __attribute__((nonnull(1, 2)));
+static int inflate_stream(struct bitreader *br, struct gzbuf *out)
 {
 	int bfinal;
 
@@ -477,6 +500,8 @@ static void man_gz_crc32_build_table(void)
 }
 
 static uint32_t man_gz_crc32(const unsigned char *data, size_t len)
+    __attribute__((nonnull(1)));
+static uint32_t man_gz_crc32(const unsigned char *data, size_t len)
 {
 	uint32_t crc;
 	size_t i;
@@ -487,6 +512,8 @@ static uint32_t man_gz_crc32(const unsigned char *data, size_t len)
 	return crc ^ 0xFFFFFFFFUL;
 }
 
+static uint32_t read_u32le(const unsigned char *p)
+    __attribute__((nonnull(1)));
 static uint32_t read_u32le(const unsigned char *p)
 {
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -505,7 +532,7 @@ int man_looks_gzipped(const char *data, size_t len)
 #define GZ_FNAME    0x08
 #define GZ_FCOMMENT 0x10
 
-int man_gunzip(const char *in_, size_t inlen, char **out, size_t *outlen, const char **errmsg)
+int man_gunzip(const char *in_, size_t inlen, char **out withtok(heap_allocated) out_only, size_t *outlen, const char **errmsg)
 {
 	const unsigned char *in = (const unsigned char *)in_;
 	size_t pos;
@@ -514,6 +541,7 @@ int man_gunzip(const char *in_, size_t inlen, char **out, size_t *outlen, const 
 	struct gzbuf ob;
 	uint32_t stored_crc, stored_isize, real_crc;
 
+	*out = 0;
 	*errmsg = 0;
 
 	if (inlen < 10 || in[0] != 0x1f || in[1] != 0x8b) {
@@ -569,7 +597,7 @@ int man_gunzip(const char *in_, size_t inlen, char **out, size_t *outlen, const 
 	stored_crc = read_u32le(in + br.pos);
 	stored_isize = read_u32le(in + br.pos + 4);
 
-	real_crc = man_gz_crc32(ob.data, ob.len);
+	real_crc = ob.data ? man_gz_crc32(ob.data, ob.len) : 0; /* CRC32 of empty output */
 	if (real_crc != stored_crc) {
 		*errmsg = "gzip CRC32 mismatch (corrupt data)";
 		free(ob.data);
