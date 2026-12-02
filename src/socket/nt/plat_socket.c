@@ -538,7 +538,7 @@ int __plat_socket_get_rcvtimeo(__plat_handle_t h, struct timeval *value)
 	status = __afd_ioctl(h, WINE_AFD_GET_RCVTIMEO, 0, 0, &milliseconds, sizeof(milliseconds), 0);
 	if (!NT_SUCCESS(status)) return __set_errno_status(status);
 	value->tv_sec = milliseconds / 1000;
-	value->tv_usec = (milliseconds % 1000) * 1000;
+	value->tv_usec = (suseconds_t)(milliseconds % 1000) * 1000;
 	return 0;
 }
 

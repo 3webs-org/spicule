@@ -4904,6 +4904,7 @@ NTSTATUS NTAPI NtReleaseSemaphore(HANDLE handle, LONG release,
 #define H_PROT_READ  0x1
 #define H_PROT_WRITE 0x2
 #define H_PROT_EXEC  0x4
+#define H_MAP_SHARED    0x01
 #define H_MAP_PRIVATE   0x02
 #define H_MAP_FIXED     0x10
 #define H_MAP_ANONYMOUS 0x20
@@ -5209,9 +5210,8 @@ NTSTATUS NTAPI NtUnlockVirtualMemory(HANDLE proc, PVOID *base, SIZE_T *size, ULO
  * Real memory with real per-page ASan bookkeeping, same as the anon-VM
  * stubs; where it's NOT faithful to NT:
  *
- *   - No cross-process sharing: a second view of the same section
- *     doesn't observe a first view's writes. Nothing measured against
- *     this library opens a section from two processes.
+ *   - A fork shares an inherited writable view. A separately mapped
+ *     view of the same section sees writes after they are copied back.
  *   - No file-access-mode enforcement: mman.c's own O_ACCMODE check
  *     (before map_file() is called) already rejects the one case that
  *     matters (MAP_SHARED+PROT_WRITE on a read-only descriptor), so no
@@ -5267,6 +5267,9 @@ NTSTATUS NTAPI NtMapViewOfSection(HANDLE section, HANDLE proc, PVOID *base, ULON
 	long long off = secoff ? *secoff : 0;
 	size_t want, avail, page = 4096, rounded;
 	long r;
+	/* Private writable views use PAGE_WRITECOPY or PAGE_EXECUTE_WRITECOPY. */
+	int writable_shared = win32prot == PAGE_READWRITE || win32prot == PAGE_EXECUTE_READWRITE;
+	int flags = (writable_shared ? H_MAP_SHARED : H_MAP_PRIVATE) | H_MAP_ANONYMOUS;
 	int i;
 	(void)proc; (void)zb; (void)commit; (void)inherit; (void)alloctype;
 	if (!s || !base || !viewsize) return STATUS_INVALID_PARAMETER;
@@ -5278,7 +5281,7 @@ NTSTATUS NTAPI NtMapViewOfSection(HANDLE section, HANDLE proc, PVOID *base, ULON
 	if (!rounded) rounded = page;
 
 	r = syscall(SYS_mmap, (long)*base, (long)rounded, H_PROT_READ | H_PROT_WRITE,
-	            (long)(H_MAP_PRIVATE | H_MAP_ANONYMOUS | (*base ? H_MAP_FIXED : 0)), -1L, 0L);
+	            (long)(flags | (*base ? H_MAP_FIXED : 0)), -1L, 0L);
 	if (ntstub_mmap_failed(r)) return STATUS_NO_MEMORY;
 
 	if (want && s->v->data) {
@@ -5293,12 +5296,7 @@ NTSTATUS NTAPI NtMapViewOfSection(HANDLE section, HANDLE proc, PVOID *base, ULON
 		ntstub_views[i].size = rounded;
 		ntstub_views[i].v = s->v;
 		ntstub_views[i].off = off;
-		/* Only these two Win32Protect values name a genuine MAP_SHARED
-		 * writer (src/mman/mman.c's prot_to_view()); PAGE_WRITECOPY /
-		 * PAGE_EXECUTE_WRITECOPY are MAP_PRIVATE, whose writes
-		 * mmap.html requires never reach the object. */
-		ntstub_views[i].writable_shared =
-			(win32prot == PAGE_READWRITE || win32prot == PAGE_EXECUTE_READWRITE);
+		ntstub_views[i].writable_shared = writable_shared;
 		break;
 	}
 	*base = (void *)r;

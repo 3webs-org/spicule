@@ -285,9 +285,9 @@ denied:
 	return -1;
 }
 
-static int check_directory_prefix(UNICODE_STRING *name, HANDLE root)
+static int directory_prefix_error(UNICODE_STRING *name, HANDLE root)
     __attribute__((nonnull(1)));
-static int check_directory_prefix(UNICODE_STRING *name, HANDLE root)
+static int directory_prefix_error(UNICODE_STRING *name, HANDLE root)
 {
 	OBJECT_ATTRIBUTES oa;
 	IO_STATUS_BLOCK io;
@@ -299,14 +299,13 @@ static int check_directory_prefix(UNICODE_STRING *name, HANDLE root)
 		FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_DIRECTORY_FILE);
 	if (NT_SUCCESS(status)) {
 		NtClose(directory);
-		if (prefix_denies_mode(&oa, DIRECTORY_SEARCH_MODE)) { errno = EACCES; return -1; }
-		return 0;
+		return prefix_denies_mode(&oa, DIRECTORY_SEARCH_MODE) ? EACCES : 0;
 	}
 	if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND) {
 		int error = __nt_prefix_error(name, root);
-		if (error) { errno = error; return -1; }
+		if (error) return error;
 	}
-	return __set_errno_status(status);
+	return __errno_from_status(status);
 }
 
 static int check_dos_directory(WCHAR *dos, size_t n) __attribute__((nonnull(1)));
@@ -328,9 +327,9 @@ static int check_dos_directory(WCHAR *dos, size_t n)
 		    nt_path_over_max_path(dos, n, &trailing, &prefix, OBJ_CASE_INSENSITIVE) < 0)
 			return __set_errno_status(status);
 	}
-	result = check_directory_prefix(&prefix.nt, 0);
+	result = directory_prefix_error(&prefix.nt, 0);
 	__ntpath_free(&prefix);
-	if (result < 0 && errno == ENOENT) {
+	if (result == ENOENT) {
 		/* A synthetic directory remains traversable when the native
 		 * overlay has no directory at this prefix. */
 		char *path = __utf16_to_utf8(dos, n);
@@ -339,9 +338,10 @@ static int check_dos_directory(WCHAR *dos, size_t n)
 		kind = __vfs_resolve_at(AT_FDCWD, path);
 		__free(path);
 		if (kind == __VFS_ROOT || kind == __VFS_DEV) return 0;
-		errno = ENOENT;
 	}
-	return result;
+	if (!result) return 0;
+	errno = result;
+	return -1;
 }
 
 /* The DOS conversion can discard components preceding a dot or dot-dot.
@@ -468,7 +468,8 @@ static int normalize_rel(WCHAR *w, size_t *np, int *trailing, HANDLE root)
 			prefix.Buffer = w;
 			prefix.Length = (USHORT)(out * sizeof(WCHAR));
 			prefix.MaximumLength = prefix.Length;
-			if (check_directory_prefix(&prefix, root) < 0) return -1;
+			int error = directory_prefix_error(&prefix, root);
+			if (error) { errno = error; return -1; }
 		}
 		if (len == 0) {
 			/* a doubled separator: no component at all */

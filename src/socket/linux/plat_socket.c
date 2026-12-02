@@ -267,7 +267,7 @@ int __plat_socket_set_rcvtimeo(__plat_handle_t h, const struct timeval *value)
 
 int __plat_socket_get_rcvtimeo(__plat_handle_t h, struct timeval *value)
 {
-	long native[2];
+	long native[2] = {0};
 	unsigned size = sizeof(native);
 	long ret = raw_syscall(SYS_getsockopt, unbox(h), LX_SOL_SOCKET, LX_SO_RCVTIMEO,
 		(long)native, (long)&size, 0);

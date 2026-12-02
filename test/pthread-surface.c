@@ -33,6 +33,7 @@ static void test_atfork(void)
 	for (i = 0; i < 10; i++) CHECK(pthread_atfork(0, 0, 0) == 0);
 }
 
+#ifndef _SPICULE_NATIVE_BUILD
 static volatile sig_atomic_t atfork_signal_seen;
 
 static void record_atfork_signal(int signal_number)
@@ -74,6 +75,7 @@ static void test_atfork_pending_signal(void)
 	}
 	CHECK(sigaction(SIGUSR1, &previous, 0) == 0);
 }
+#endif
 
 struct shared_condition_test {
 	pthread_mutex_t mutex;
@@ -332,7 +334,10 @@ static void test_errno_sync_close_isolation(void)
 int main(void)
 {
 	test_atfork();
+#ifndef _SPICULE_NATIVE_BUILD
+	/* This case needs the same NT thread substrate as errno isolation. */
 	test_atfork_pending_signal();
+#endif
 	test_process_shared_condition();
 	test_barrier_attributes();
 	test_mutex_extensions();

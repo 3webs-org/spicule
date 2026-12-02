@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: (C) 2026 Gavin John
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef _STROPTS_H
-#define _STROPTS_H
+#define _STROPTS_H // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
 #include <sys/ioctl.h>
 #include <sys/types.h>
