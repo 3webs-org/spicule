@@ -14,12 +14,16 @@
 enum period { P_MINUTE, P_HOUR, P_DAY, P_WEEK, P_MONTH, P_YEAR };
 
 static int word_is(const char *w, const char *lit)
+    __attribute__((nonnull(1, 2)));
+static int word_is(const char *w, const char *lit)
 {
 	return strcasecmp(w, lit) == 0;
 }
 
 /* "minute"/"minutes"/"hour"/"hours"/.../"years" -- both singular and
  * plural spellings, per the period production quoted in attime.h. */
+static int parse_period(const char *w, enum period *out)
+    __attribute__((nonnull(1, 2)));
 static int parse_period(const char *w, enum period *out)
 {
 	static const struct { const char *s; const char *p; enum period v; } tab[] = {
@@ -91,6 +95,8 @@ static long period_seconds(enum period p)
  * unchanged) if *ip does not start with one -- increment is always
  * optional in every grammar branch that allows it. */
 static time_t maybe_increment(char *const *words, int n, int *ip, time_t base)
+    __attribute__((nonnull(1, 3)));
+static time_t maybe_increment(char *const *words, int n, int *ip, time_t base)
 {
 	int i = *ip;
 	enum period p;
@@ -145,10 +151,24 @@ static time_t maybe_increment(char *const *words, int n, int *ip, time_t base)
  * ("10 am"). Returns 1 for am, 2 for pm, 0 for none; advances *ip
  * past a separate am/pm word if that is where it was found. */
 static int match_ampm(const char *s)
+    __attribute__((nonnull(1)));
+static int match_ampm(const char *s)
 {
 	if (!strcasecmp(s, "am") || !strcasecmp(s, "a.m.")) return 1;
 	if (!strcasecmp(s, "pm") || !strcasecmp(s, "p.m.")) return 2;
 	return 0;
+}
+
+/* Parses a clock field whose caller has limited it to one or two digits. */
+static int clock_digits(const char *s, size_t len)
+{
+	int value = 0;
+
+	for (size_t i = 0; i < len; i++) {
+		if (!isdigit((unsigned char)s[i])) return -1;
+		value = value * 10 + s[i] - '0';
+	}
+	return value;
 }
 
 /* `time` production: hr24clock_hr_min | hr24clock_hour:minute |
@@ -158,10 +178,11 @@ static int match_ampm(const char *s)
  * consumed, or -1 (leaving *ip unmoved) if words[*ip] is not a valid
  * `time` at all. */
 static int parse_clocktime(char *const *words, int n, int *ip, struct tm *out)
+    __attribute__((nonnull(1, 3, 4)));
+static int parse_clocktime(char *const *words, int n, int *ip, struct tm *out)
 {
 	int i = *ip;
 	const char *w, *colon;
-	char digits[16];
 	int hour, min, ampm = 0;
 	size_t wlen;
 
@@ -179,33 +200,23 @@ static int parse_clocktime(char *const *words, int n, int *ip, struct tm *out)
 		if (g && wlen == 2) return -1; /* "am"/"pm" alone is not a time */
 		if (g) { ampm = g; wlen -= 2; }
 	}
-	if (wlen == 0 || wlen >= sizeof digits) return -1;
-	memcpy(digits, w, wlen);
-	digits[wlen] = 0;
+	if (wlen == 0 || wlen > 5) return -1;
 
-	colon = strchr(digits, ':');
+	colon = memchr(w, ':', wlen);
 	if (colon) {
-		char hbuf[8], mbuf[8];
-		size_t hl = (size_t)(colon - digits);
-		if (hl == 0 || hl > 2 || strlen(colon + 1) != 2) return -1;
-		memcpy(hbuf, digits, hl); hbuf[hl] = 0;
-		memcpy(mbuf, colon + 1, 2); mbuf[2] = 0;
-		if (!isdigit((unsigned char)hbuf[0]) || (hl == 2 && !isdigit((unsigned char)hbuf[1]))) return -1;
-		if (!isdigit((unsigned char)mbuf[0]) || !isdigit((unsigned char)mbuf[1])) return -1;
-		hour = atoi(hbuf);
-		min = atoi(mbuf);
+		size_t hl = (size_t)(colon - w);
+		if (hl == 0 || hl > 2 || wlen != hl + 3) return -1;
+		hour = clock_digits(w, hl);
+		min = clock_digits(colon + 1, 2);
+	} else if (wlen <= 2) {
+		hour = clock_digits(w, wlen);
+		min = 0;
 	} else {
-		size_t dl = strlen(digits);
-		size_t j;
-		for (j = 0; j < dl; j++) if (!isdigit((unsigned char)digits[j])) return -1;
-		switch (dl) {
-		case 1: case 2: hour = atoi(digits); min = 0; break;
-		case 3: { char hb[2]; hb[0] = digits[0]; hb[1] = 0; hour = atoi(hb); min = atoi(digits + 1); break; }
-		case 4: { char hb[3]; hb[0] = digits[0]; hb[1] = digits[1]; hb[2] = 0; hour = atoi(hb); min = atoi(digits + 2); break; }
-		default: return -1;
-		}
+		if (wlen > 4) return -1;
+		hour = clock_digits(w, wlen - 2);
+		min = clock_digits(w + wlen - 2, 2);
 	}
-	if (min > 59) return -1;
+	if (hour < 0 || min < 0 || min > 59) return -1;
 
 	if (!ampm && i + 1 < n) {
 		int g = match_ampm(words[i + 1]);
@@ -236,6 +247,8 @@ static const char *const dow_abbrev[7] = {
 };
 
 static int match_abbrev3(const char *w, const char *const *tab, int count)
+    __attribute__((nonnull(1, 2)));
+static int match_abbrev3(const char *w, const char *const *tab, int count)
 {
 	int i;
 	if (strlen(w) < 3) return -1;
@@ -249,6 +262,8 @@ enum date_kind { DATE_NONE, DATE_TODAY, DATE_TOMORROW, DATE_WEEKDAY, DATE_MONTHD
 /* `date` production, plus the ISO-date extension attime.h documents.
  * Leaves *tmv's date fields untouched (DATE_NONE) if words[*ip] is
  * not a recognized date at all -- date is always optional. */
+static enum date_kind parse_date(char *const *words, int n, int *ip, struct tm *tmv)
+    __attribute__((nonnull(1, 3, 4)));
 static enum date_kind parse_date(char *const *words, int n, int *ip, struct tm *tmv)
 {
 	int i = *ip;

@@ -1091,13 +1091,7 @@ int main(void)
 			CHECK(errno == ESRCH || errno == EINVAL);
 		}
 
-		/* setitimer()/getitimer(): real, and genuinely repeating on
-		 * Linux (src/time/linux/plat_itimer.c) -- the exact thing the
-		 * NT build's own APC-based SIGALRM delivery cannot do (see
-		 * that file's own banner: a computing thread's missed expiries
-		 * there coalesce into one delivery instead of a series). A
-		 * real SIGALRM handler that fires more than once is the whole
-		 * point, so this proves exactly that, not just a round trip. */
+		/* Verify repeated SIGALRM delivery and the timer's reported state. */
 		{
 			struct itimerval iv, old;
 			struct sigaction sa, old_sa;
@@ -1120,52 +1114,18 @@ int main(void)
 			iv.it_value.tv_sec = 0;    iv.it_value.tv_usec = 30000;   /* 30ms */
 			iv.it_interval.tv_sec = 0; iv.it_interval.tv_usec = 30000; /* every 30ms */
 			errno = 0;
-			if (setitimer(ITIMER_REAL, &iv, 0) == 0) {
-				/* Mid-flight getitimer(): it_interval must read back
-				 * exactly, it_value must be a real, shrinking countdown. */
-				CHECK(getitimer(ITIMER_REAL, &old) == 0);
-				CHECK(old.it_interval.tv_sec == 0 && old.it_interval.tv_usec == 30000);
-				CHECK(old.it_value.tv_sec == 0 && old.it_value.tv_usec <= 30000);
+			CHECK(setitimer(ITIMER_REAL, &iv, 0) == 0);
+			CHECK(getitimer(ITIMER_REAL, &old) == 0);
+			CHECK(old.it_interval.tv_sec == 0 && old.it_interval.tv_usec == 30000);
+			CHECK(old.it_value.tv_sec == 0 && old.it_value.tv_usec <= 30000);
 
-				/* nanosleep() is one of this library's own signal-aware
-				 * wait points (__sig_drain_pending(), src/unistd/
-				 * sleep.c), exactly where a queued SIGALRM notification
-				 * actually gets delivered -- repeated short naps, not
-				 * one long sleep, are what let MULTIPLE expiries
-				 * actually run this handler rather than just the
-				 * first. Bounded at 2 real seconds so a genuine
-				 * delivery failure fails this CHECK instead of hanging
-				 * the whole suite. */
-				nap.tv_sec = 0; nap.tv_nsec = 10000000L; /* 10ms */
-				for (i = 0; i < 200 && alarm_hit_count < 3; i++)
-					nanosleep(&nap, 0);
+			nap.tv_sec = 0; nap.tv_nsec = 10000000L;
+			for (i = 0; i < 200 && alarm_hit_count < 3; i++)
+				nanosleep(&nap, 0);
 
-				/* Disarm before anything else runs. */
-				memset(&iv, 0, sizeof iv);
-				CHECK(setitimer(ITIMER_REAL, &iv, &old) == 0);
-
-				/* The actual point: real, REPEATED delivery. */
-				CHECK(alarm_hit_count >= 3);
-			} else {
-				/* This setitimer(ITIMER_REAL, ...) is built on this
-				 * library's own portable timer-manager machinery
-				 * (src/time/timer.c), which spawns one real background
-				 * thread the first time any timer is armed (src/time/
-				 * linux/plat_itimer.c's own banner). Some sandboxes --
-				 * this one included, confirmed independently by a bare
-				 * pthread_create() failing the identical way -- refuse
-				 * real thread creation outright (EAGAIN), which is an
-				 * environment limitation this test cannot work around,
-				 * not a bug in setitimer() itself: skip the delivery
-				 * proof rather than fail it, the same "key the skip on
-				 * what was actually measured" idiom test/posix-mman.c's
-				 * own test_mlock_munlock() already uses. */
-				CHECK(errno == EAGAIN);
-				printf("SKIP time: setitimer(ITIMER_REAL) real-repeat-delivery "
-				       "check: this environment does not permit real thread "
-				       "creation (errno %d arming the timer manager thread)\n",
-				       errno);
-			}
+			memset(&iv, 0, sizeof iv);
+			CHECK(setitimer(ITIMER_REAL, &iv, &old) == 0);
+			CHECK(alarm_hit_count >= 3);
 			CHECK(sigaction(SIGALRM, &old_sa, 0) == 0);
 
 			errno = 0;
@@ -1194,28 +1154,12 @@ int main(void)
 			prev = ualarm(30000, 30000); /* 30ms, repeating every 30ms */
 			CHECK(prev == 0); /* nothing scheduled before this call */
 
-			if (errno != EAGAIN) {
-				nap.tv_sec = 0; nap.tv_nsec = 10000000L;
-				for (i = 0; i < 200 && alarm_hit_count < 2; i++)
-					nanosleep(&nap, 0);
+			nap.tv_sec = 0; nap.tv_nsec = 10000000L;
+			for (i = 0; i < 200 && alarm_hit_count < 2; i++)
+				nanosleep(&nap, 0);
 
-				(void)ualarm(0, 0); /* cancel */
-				CHECK(alarm_hit_count >= 2);
-			} else {
-				/* Same environment limitation as setitimer(ITIMER_REAL)
-				 * just above -- see that block's own comment. ualarm()
-				 * itself has no [ERRORS] section to report this
-				 * through (ualarm.html), and this library's own
-				 * ualarm() deliberately folds a setitimer() failure
-				 * into "0 scheduled" rather than inventing one
-				 * (src/unistd/linux/plat_ualarm.c's own comment), so
-				 * errno -- left exactly as setitimer() set it -- is
-				 * the only way to tell this case apart from a genuine
-				 * "nothing was scheduled before" here. */
-				printf("SKIP time: ualarm() real-repeat-delivery check: "
-				       "this environment does not permit real thread "
-				       "creation (errno %d)\n", errno);
-			}
+			(void)ualarm(0, 0);
+			CHECK(alarm_hit_count >= 2);
 			CHECK(sigaction(SIGALRM, &old_sa, 0) == 0);
 		}
 

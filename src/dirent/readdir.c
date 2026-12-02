@@ -22,6 +22,8 @@
 #include "dirent_internal.h"
 
 static int advance_offset(DIR *dp, struct dirent *out)
+    __attribute__((nonnull(1, 2)));
+static int advance_offset(DIR *dp, struct dirent *out)
 {
 	if (dp->tell < 0 || dp->tell >= LONG_MAX) {
 		errno = EOVERFLOW;

@@ -47,6 +47,8 @@ ssize_t __file_read(FILE *f, void *buf withtok(writable_span(n)), size_t n)
  * and not the high-water mark. The min is taken before dividing for the
  * wide case since both operands are byte counts. */
 static void mem_publish(FILE *f)
+    __attribute__((nonnull(1)));
+static void mem_publish(FILE *f)
 {
 	size_t n;
 

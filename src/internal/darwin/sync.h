@@ -4,11 +4,9 @@
  * The Darwin backend's wait/wake object: the same {word, max, kind}
  * shape src/internal/linux/sync.h documents (a semaphore's count or an
  * event's flag, its ceiling, and which of the two it is), waited on with
- * __ulock_wait2()/__ulock_wake() where Linux uses futex(2). The shared
- * ("compare and wait shared") operations are used throughout because
- * named semaphores, mutants and stop events live in MAP_SHARED files and
- * are waited on from several processes; they work for private memory as
- * well.
+ * __ulock_wait2()/__ulock_wake() where Linux uses futex(2). File-backed
+ * objects use shared operations. Private mappings need a process-local
+ * key that stays stable through fork and copy-on-write.
  */
 /* C library internals and platform ABI fields intentionally use the
  * implementation-reserved namespace so they cannot collide with users.
@@ -25,14 +23,11 @@ struct spicule_darwin_sync {
 	int word;
 	int max;
 	unsigned char kind;
+	unsigned char shared;
 };
 
-/* Block while *word == expected, for at most timeout_ns (negative: no
- * limit). Returns 0 on a wake or a changed word, -ETIMEDOUT, -EINTR or
- * another negative errno (spicule numbering). */
-int __darwin_word_wait(int *word, int expected, long long timeout_ns)
-	__attribute__((nonnull(1)));
-void __darwin_word_wake(int *word, int all) __attribute__((nonnull(1)));
+/* The shared flag occupies padding in the existing file-backed layout. */
+_Static_assert(sizeof(struct spicule_darwin_sync) == 12, "Darwin sync file layout");
 
 #endif
 

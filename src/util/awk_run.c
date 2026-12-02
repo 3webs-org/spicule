@@ -159,6 +159,8 @@ static void *xrealloc(void *p, size_t n)
 	return r;
 }
 
+static char *dupn_local(const char *s, size_t n)
+    __attribute__((nonnull(1)));
 withtok(null_terminated)
 static char *dupn_local(const char *s, size_t n)
 {
@@ -182,8 +184,10 @@ static char *dupn_local(const char *s, size_t n)
  * defined below -- an opaque forward declaration is all a pointer
  * parameter here needs.) */
 struct awk_value;
-static enum awk_sig exec_stmt(struct awk_interp *ip, struct awk_node *n, struct awk_value *retval);
-static double v_num_p(struct awk_interp *ip, struct awk_node *n);
+static enum awk_sig exec_stmt(struct awk_interp *ip, struct awk_node *n, struct awk_value *retval)
+    __attribute__((nonnull(1, 2, 3)));
+static double v_num_p(struct awk_interp *ip, struct awk_node *n)
+    __attribute__((nonnull(1, 2)));
 
 /* ==== numeric-string classification, XCU awk(1p)'s own term ============= */
 
@@ -211,6 +215,8 @@ static int looks_numeric(const char *s)
  * always converts as a plain integer regardless of fmt; anything else
  * uses fmt (a printf %-conversion, typically "%.6g"). */
 withtok(null_terminated)
+static char *num_to_str_fmt(double n, const char *fmt)
+    __attribute__((nonnull(2)));
 static char *num_to_str_fmt(double n, const char *fmt)
 {
 	char buf[512];
@@ -246,18 +252,28 @@ struct awk_value {
 	unsigned char numcached, strcached;
 };
 
+static void v_num_init(struct awk_value *v, double n)
+    __attribute__((nonnull(1)));
 static void v_num_init(struct awk_value *v, double n) { v->num = n; v->str = NULL; v->kind = VK_NUM; v->numcached = 1; v->strcached = 0; }
 /* Takes ownership of s, always NUL-terminated (a literal, an xstrdup()/
  * dupn_local() result, or another already-terminated buffer); asserted
  * once here rather than at each call site. */
 static void v_str_init(struct awk_value *v, char *s, unsigned char kind)
+    __attribute__((nonnull(1)));
+static void v_str_init(struct awk_value *v, char *s, unsigned char kind)
 {
 	unsafe_assume_string_terminated(s);
 	v->num = 0; v->str = s; v->kind = kind; v->numcached = 0; v->strcached = 1;
 }
+static void v_uninit_init(struct awk_value *v)
+    __attribute__((nonnull(1)));
 static void v_uninit_init(struct awk_value *v) { v->num = 0; v->str = NULL; v->kind = VK_UNINIT; v->numcached = 1; v->strcached = 0; }
+static void v_free(struct awk_value *v)
+    __attribute__((nonnull(1)));
 static void v_free(struct awk_value *v) { free(v->str); v->str = NULL; }
 
+static double v_num(struct awk_value *v)
+    __attribute__((nonnull(1)));
 static double v_num(struct awk_value *v)
 {
 	if (!v->numcached) {
@@ -269,6 +285,10 @@ static double v_num(struct awk_value *v)
 
 withtok(null_terminated)
 static const char *v_str(struct awk_value *v, const char *fmt)
+    __attribute__((nonnull(1), returns_nonnull));
+static const char *v_str(struct awk_value *v, const char *fmt)
+    __attribute__((nonnull(2)));
+static const char *v_str(struct awk_value *v, const char *fmt)
 {
 	const char *result;
 	if (!v->strcached) {
@@ -276,6 +296,7 @@ static const char *v_str(struct awk_value *v, const char *fmt)
 		v->strcached = 1;
 	}
 	result = v->str;
+	if (!result) return ""; /* the conversion above ran out of memory */
 	/* Re-asserted here: v->str's capability doesn't reliably survive the
 	 * intervening strcached=1 sibling-field write, across this
 	 * checker's path-sensitive tracking. */
@@ -283,6 +304,8 @@ static const char *v_str(struct awk_value *v, const char *fmt)
 	return result;
 }
 
+static int v_numeric_ctx(struct awk_value *v)
+    __attribute__((nonnull(1)));
 static int v_numeric_ctx(struct awk_value *v) { return v->kind != VK_STR; }
 
 /* print's own number->string conversion uses OFMT rather than CONVFMT
@@ -290,6 +313,10 @@ static int v_numeric_ctx(struct awk_value *v) { return v->kind != VK_STR; }
  * is freed the same way, by the caller's later v_free()) rather than
  * returning a separately-allocated string the caller would have to
  * remember to free on its own. */
+static const char *output_str(const char *ofmt, struct awk_value *v)
+    __attribute__((nonnull(2)));
+static const char *output_str(const char *ofmt, struct awk_value *v)
+    __attribute__((nonnull(1)));
 withtok(null_terminated)
 static const char *output_str(const char *ofmt, struct awk_value *v)
 {
@@ -302,6 +329,8 @@ static const char *output_str(const char *ofmt, struct awk_value *v)
 	unsafe_assume_string_terminated(result); /* v_str()'s own declared contract, re-asserted on a fresh local copy right before the return */
 	return result;
 }
+static int v_truth(struct awk_value *v)
+    __attribute__((nonnull(1)));
 static int v_truth(struct awk_value *v)
 {
 	/* "A string value shall be considered ... true if ... non-null...
@@ -316,10 +345,14 @@ static int v_truth(struct awk_value *v)
 /* awk_run.c's functions are all interpreter-method style, taking `ip`
  * explicitly; CONVFMT/OFMT are looked up through it, not a global. */
 
-static struct awk_cell *lookup_cell(struct awk_interp *ip, const char *name);
+static struct awk_cell *lookup_cell(struct awk_interp *ip, const char *name)
+    __attribute__((nonnull(1)));
 withtok(null_terminated)
-static const char *cell_str(struct awk_interp *ip, struct awk_cell *c);
+static const char *cell_str(struct awk_interp *ip, struct awk_cell *c)
+    __attribute__((nonnull(1)));
 
+static const char *convfmt_str(struct awk_interp *ip)
+    __attribute__((nonnull(1)));
 withtok(null_terminated)
 static const char *convfmt_str(struct awk_interp *ip)
 {
@@ -336,6 +369,8 @@ static const char *convfmt_str(struct awk_interp *ip)
 	return "%.6g";
 }
 
+static const char *ofmt_str(struct awk_interp *ip)
+    __attribute__((nonnull(1)));
 withtok(null_terminated)
 static const char *ofmt_str(struct awk_interp *ip)
 {
@@ -363,6 +398,8 @@ static struct awk_cell *new_cell(void)
 }
 
 static void free_cell_scalar_storage(struct awk_cell *c)
+    __attribute__((nonnull(1)));
+static void free_cell_scalar_storage(struct awk_cell *c)
 {
 	free(c->str);
 	c->str = NULL;
@@ -371,6 +408,8 @@ static void free_cell_scalar_storage(struct awk_cell *c)
 
 static void free_cell_val(void *p);
 
+static void free_cell_contents(struct awk_cell *c)
+    __attribute__((nonnull(1)));
 static void free_cell_contents(struct awk_cell *c)
 {
 	if (c->is_array) {
@@ -393,6 +432,8 @@ static void free_cell_val(void *p)
 	free(c);
 }
 
+static const char *cell_str(struct awk_interp *ip, struct awk_cell *c)
+    __attribute__((nonnull(2)));
 withtok(null_terminated)
 static const char *cell_str(struct awk_interp *ip, struct awk_cell *c)
 {
@@ -409,6 +450,8 @@ static const char *cell_str(struct awk_interp *ip, struct awk_cell *c)
 }
 
 static double cell_num(struct awk_cell *c)
+    __attribute__((nonnull(1)));
+static double cell_num(struct awk_cell *c)
 {
 	if (!c->numcached) {
 		c->num = c->str ? strtod(c->str, NULL) : 0.0;
@@ -417,6 +460,8 @@ static double cell_num(struct awk_cell *c)
 	return c->num;
 }
 
+static struct awk_value cell_to_value(struct awk_interp *ip, struct awk_cell *c)
+    __attribute__((nonnull(1, 2)));
 static struct awk_value cell_to_value(struct awk_interp *ip, struct awk_cell *c)
 {
 	struct awk_value v;
@@ -438,6 +483,8 @@ static struct awk_value cell_to_value(struct awk_interp *ip, struct awk_cell *c)
 /* Moves *v's string ownership into c; caller must not use *v again
  * except to let it go out of scope (v->str is nulled). */
 static void assign_value_to_cell(struct awk_cell *c, struct awk_value *v)
+    __attribute__((nonnull(1, 2)));
+static void assign_value_to_cell(struct awk_cell *c, struct awk_value *v)
 {
 	free_cell_scalar_storage(c);
 	c->kind = v->kind;
@@ -453,6 +500,8 @@ static void assign_value_to_cell(struct awk_cell *c, struct awk_value *v)
 }
 
 static void promote_to_array(struct awk_cell *c)
+    __attribute__((nonnull(1)));
+static void promote_to_array(struct awk_cell *c)
 {
 	if (c->is_array) return;
 	if (c->kind != VK_UNINIT) fatal("can't use a scalar value as an array");
@@ -467,6 +516,8 @@ static void promote_to_array(struct awk_cell *c)
  * there make it" step both array_elem() (an array's own element table)
  * and lookup_cell() below (the globals table) need identically. */
 static struct awk_cell *htab_get_or_create_cell(struct awk_htab *t, const char *key)
+    __attribute__((nonnull(1, 2)));
+static struct awk_cell *htab_get_or_create_cell(struct awk_htab *t, const char *key)
 {
 	void **slot = awk_htab_getp(t, key);
 	if (!slot) oom();
@@ -474,6 +525,8 @@ static struct awk_cell *htab_get_or_create_cell(struct awk_htab *t, const char *
 	return *slot;
 }
 
+static struct awk_cell *array_elem(struct awk_cell *arrcell, const char *key)
+    __attribute__((nonnull(1)));
 static struct awk_cell *array_elem(struct awk_cell *arrcell, const char *key)
 {
 	return htab_get_or_create_cell(arrcell->arr, key);
@@ -484,6 +537,8 @@ static struct awk_cell *array_elem(struct awk_cell *arrcell, const char *key)
 /* name always traces back to a string literal or a parser-owned
  * awk_node identifier, both NUL-terminated; asserted once here rather
  * than on struct awk_node's own shared field. */
+static struct awk_cell *lookup_cell(struct awk_interp *ip, const char *name)
+    __attribute__((nonnull(1)));
 static struct awk_cell *lookup_cell(struct awk_interp *ip, const char *name)
 {
 	unsafe_assume_string_terminated(name);
@@ -498,6 +553,8 @@ static struct awk_cell *lookup_cell(struct awk_interp *ip, const char *name)
 }
 
 static void set_global_str(struct awk_interp *ip, const char *name, const char *val)
+    __attribute__((nonnull(1)));
+static void set_global_str(struct awk_interp *ip, const char *name, const char *val)
 {
 	struct awk_cell *c = lookup_cell(ip, name);
 	struct awk_value v;
@@ -507,6 +564,8 @@ static void set_global_str(struct awk_interp *ip, const char *name, const char *
 	v_free(&v);
 }
 
+static void set_global_num(struct awk_interp *ip, const char *name, double n)
+    __attribute__((nonnull(1)));
 static void set_global_num(struct awk_interp *ip, const char *name, double n)
 {
 	struct awk_cell *c = lookup_cell(ip, name);
@@ -518,8 +577,11 @@ static void set_global_num(struct awk_interp *ip, const char *name, double n)
 
 /* ==== SUBSEP-joined subscript keys ======================================== */
 
-static struct awk_value eval(struct awk_interp *ip, struct awk_node *n);
+static struct awk_value eval(struct awk_interp *ip, struct awk_node *n)
+    __attribute__((nonnull(1, 2)));
 
+static char *build_subsep_key(struct awk_interp *ip, struct awk_node **subs, int n)
+    __attribute__((nonnull(1, 2)));
 static char *build_subsep_key(struct awk_interp *ip, struct awk_node **subs, int n)
 {
 	char *key = NULL;
@@ -558,6 +620,8 @@ static char *build_subsep_key(struct awk_interp *ip, struct awk_node **subs, int
 /* ==== comparisons ========================================================= */
 
 static int compare_values(struct awk_value *a, struct awk_value *b, const char *fmt)
+    __attribute__((nonnull(1, 2)));
+static int compare_values(struct awk_value *a, struct awk_value *b, const char *fmt)
 {
 	if (v_numeric_ctx(a) && v_numeric_ctx(b)) {
 		double x = v_num(a), y = v_num(b);
@@ -571,12 +635,16 @@ static int compare_values(struct awk_value *a, struct awk_value *b, const char *
 /* ==== fields / $0 ========================================================= */
 
 static void free_fields(struct awk_interp *ip)
+    __attribute__((nonnull(1)));
+static void free_fields(struct awk_interp *ip)
 {
 	int i;
 	for (i = 0; i < ip->nf; i++) free(ip->flds[i]);
 	ip->nf = 0;
 }
 
+static void fields_reserve(struct awk_interp *ip, int n)
+    __attribute__((nonnull(1)));
 static void fields_reserve(struct awk_interp *ip, int n)
 {
 	if (n <= ip->fcap) return;
@@ -601,6 +669,8 @@ static void fields_reserve(struct awk_interp *ip, int n)
  * character-FS case; see this file's header/src/util/awk.c's header
  * for this being narrowed to not extend the same union into a
  * multi-character (ERE) FS in paragraph mode, a rare combination. */
+static void split_into(const char *s, size_t len, const char *fs, int extra_nl_sep, char ***outv, int *outn)
+    __attribute__((nonnull(1, 3, 5, 6)));
 static void split_into(const char *s, size_t len, const char *fs, int extra_nl_sep, char ***outv, int *outn)
 {
 	char **out = NULL;
@@ -677,6 +747,8 @@ static void split_into(const char *s, size_t len, const char *fs, int extra_nl_s
 }
 
 static void split_record(struct awk_interp *ip)
+    __attribute__((nonnull(1)));
+static void split_record(struct awk_interp *ip)
 {
 	const char *fs = cell_str(ip, lookup_cell(ip, "FS"));
 	const char *rs = cell_str(ip, lookup_cell(ip, "RS"));
@@ -693,6 +765,8 @@ static void split_record(struct awk_interp *ip)
 	set_global_num(ip, "NF", ip->nf);
 }
 
+static void rebuild_record(struct awk_interp *ip)
+    __attribute__((nonnull(1)));
 static void rebuild_record(struct awk_interp *ip)
 {
 	const char *ofs = cell_str(ip, lookup_cell(ip, "OFS"));
@@ -734,6 +808,8 @@ static void rebuild_record(struct awk_interp *ip)
  * read_paragraph_record(), both of which manually NUL-terminate their
  * own result) -- established once here rather than at each call site. */
 static void set_record(struct awk_interp *ip, char *rec)
+    __attribute__((nonnull(1)));
+static void set_record(struct awk_interp *ip, char *rec)
 {
 	unsafe_assume_string_terminated(rec);
 	free(ip->rec);
@@ -741,6 +817,8 @@ static void set_record(struct awk_interp *ip, char *rec)
 	split_record(ip);
 }
 
+static struct awk_value get_field(struct awk_interp *ip, long idx)
+    __attribute__((nonnull(1)));
 static struct awk_value get_field(struct awk_interp *ip, long idx)
 {
 	struct awk_value v;
@@ -753,6 +831,8 @@ static struct awk_value get_field(struct awk_interp *ip, long idx)
 	return v;
 }
 
+static void set_field(struct awk_interp *ip, long idx, struct awk_value *val)
+    __attribute__((nonnull(1, 3)));
 static void set_field(struct awk_interp *ip, long idx, struct awk_value *val)
 {
 	const char *s = v_str(val, convfmt_str(ip));
@@ -792,6 +872,8 @@ static void set_field(struct awk_interp *ip, long idx, struct awk_value *val)
  * then rebuild $0 -- XCU awk(1p): "the setting of NF ... shall cause
  * the record to be recompiled". */
 static void set_nf(struct awk_interp *ip, long newnf)
+    __attribute__((nonnull(1)));
+static void set_nf(struct awk_interp *ip, long newnf)
 {
 	int i;
 	if (newnf < 0) newnf = 0;
@@ -809,6 +891,8 @@ static void set_nf(struct awk_interp *ip, long newnf)
 
 /* ==== dynamic-regex resolution ============================================ */
 
+static regex_t *resolve_ere(struct awk_interp *ip, struct awk_node *node)
+    __attribute__((nonnull(1, 2)));
 static regex_t *resolve_ere(struct awk_interp *ip, struct awk_node *node)
 {
 	if (node->type == N_REGEX) return node->re;
@@ -843,6 +927,8 @@ static void free_stream_val(void *p)
 }
 
 static FILE *get_output_stream(struct awk_interp *ip, const char *target withtok(null_terminated), enum awk_redir redir)
+    __attribute__((nonnull(1)));
+static FILE *get_output_stream(struct awk_interp *ip, const char *target withtok(null_terminated), enum awk_redir redir)
 {
 	void **slot = awk_htab_getp(&ip->streams, target);
 	struct awk_stream *st;
@@ -869,6 +955,8 @@ static FILE *get_output_stream(struct awk_interp *ip, const char *target withtok
 }
 
 static FILE *get_input_stream(struct awk_interp *ip, const char *target withtok(null_terminated), int is_pipe)
+    __attribute__((nonnull(1)));
+static FILE *get_input_stream(struct awk_interp *ip, const char *target withtok(null_terminated), int is_pipe)
 {
 	void **slot = awk_htab_getp(&ip->streams, target);
 	struct awk_stream *st;
@@ -885,6 +973,8 @@ static FILE *get_input_stream(struct awk_interp *ip, const char *target withtok(
 	return st->f;
 }
 
+static void flush_all_streams(struct awk_interp *ip)
+    __attribute__((nonnull(1)));
 static void flush_all_streams(struct awk_interp *ip)
 {
 	struct awk_hiter it;
@@ -906,6 +996,8 @@ static void flush_all_streams(struct awk_interp *ip)
 /* ==== record reading (main input, and getline's <file/|cmd/plain forms) = */
 
 static char *read_delim_record(FILE *f, char sep, int *got)
+    __attribute__((nonnull(1, 3)));
+static char *read_delim_record(FILE *f, char sep, int *got)
 {
 	char *buf = NULL;
 	size_t cap = 0;
@@ -916,6 +1008,8 @@ static char *read_delim_record(FILE *f, char sep, int *got)
 	return buf;
 }
 
+static char *read_paragraph_record(FILE *f, int *got)
+    __attribute__((nonnull(1, 2)));
 static char *read_paragraph_record(FILE *f, int *got)
 {
 	char *rec = NULL;
@@ -949,6 +1043,8 @@ static char *read_paragraph_record(FILE *f, int *got)
 }
 
 static char *read_record_rs(struct awk_interp *ip, FILE *f, int *got)
+    __attribute__((nonnull(1)));
+static char *read_record_rs(struct awk_interp *ip, FILE *f, int *got)
 {
 	const char *rs = cell_str(ip, lookup_cell(ip, "RS"));
 	if (rs[0] == 0) return read_paragraph_record(f, got);
@@ -964,6 +1060,8 @@ static int is_awk_name_prefix(const char *s, const char *eq)
 	return 1;
 }
 
+static int advance_to_next_argv_file(struct awk_interp *ip)
+    __attribute__((nonnull(1)));
 static int advance_to_next_argv_file(struct awk_interp *ip)
 {
 	struct awk_cell *argv_cell = lookup_cell(ip, "ARGV");
@@ -1014,6 +1112,8 @@ static int advance_to_next_argv_file(struct awk_interp *ip)
 }
 
 static int read_next_main_record(struct awk_interp *ip, char **out)
+    __attribute__((nonnull(1, 2)));
+static int read_next_main_record(struct awk_interp *ip, char **out)
 {
 	for (;;) {
 		int got;
@@ -1028,9 +1128,13 @@ static int read_next_main_record(struct awk_interp *ip, char **out)
 
 /* ==== getline (all six XCU forms) ========================================= */
 
-static struct awk_value eval_lvalue_read(struct awk_interp *ip, struct awk_node *lv);
-static void assign_lvalue(struct awk_interp *ip, struct awk_node *lv, struct awk_value *val);
+static struct awk_value eval_lvalue_read(struct awk_interp *ip, struct awk_node *lv)
+    __attribute__((nonnull(1, 2)));
+static void assign_lvalue(struct awk_interp *ip, struct awk_node *lv, struct awk_value *val)
+    __attribute__((nonnull(1, 2, 3)));
 
+static double do_getline(struct awk_interp *ip, struct awk_node *node)
+    __attribute__((nonnull(1, 2)));
 static double do_getline(struct awk_interp *ip, struct awk_node *node)
 {
 	FILE *f = NULL;
@@ -1086,6 +1190,8 @@ static double do_getline(struct awk_interp *ip, struct awk_node *node)
 /* ==== awk's own printf/sprintf formatter ================================= */
 
 static void buf_append(char **buf, size_t *len, size_t *cap, const char *s, size_t n)
+    __attribute__((nonnull(2)));
+static void buf_append(char **buf, size_t *len, size_t *cap, const char *s, size_t n)
 {
 	/* *len + n + 1, computed raw, wraps for an adversarial n and would
 	 * then wrongly compare as "already fits" against *cap -- check it
@@ -1112,6 +1218,20 @@ static void buf_append(char **buf, size_t *len, size_t *cap, const char *s, size
 	}
 	*len += n;
 	(*buf)[*len] = 0;
+}
+
+static int format_decimal(const char **text)
+{
+	const char *p = *text;
+	int value = 0;
+
+	while (isdigit((unsigned char)*p)) {
+		int digit = *p++ - '0';
+		if (value > (INT_MAX - digit) / 10) return -1;
+		value = value * 10 + digit;
+	}
+	*text = p;
+	return value;
 }
 
 /* Builds `printf`'s/`sprintf()`'s whole formatted output. Every
@@ -1150,12 +1270,18 @@ static char *awk_format(struct awk_interp *ip, const char *fmt, struct awk_value
 				p++;
 			}
 			flags[nflags] = 0;
-			if (*p == '*') { width = (ai < nargs) ? d2int(v_num(&args[ai++])) : 0; p++; }
-			else while (isdigit((unsigned char)*p)) { width = (width < 0 ? 0 : width) * 10 + (*p++ - '0'); }
+			if (*p == '*') { width = (args && ai < nargs) ? d2int(v_num(&args[ai++])) : 0; p++; }
+			else if (isdigit((unsigned char)*p)) {
+				width = format_decimal(&p);
+				if (width < 0) goto format_overflow;
+			}
 			if (*p == '.') {
 				p++;
-				if (*p == '*') { prec = (ai < nargs) ? d2int(v_num(&args[ai++])) : 0; p++; }
-				else { prec = 0; while (isdigit((unsigned char)*p)) prec = prec * 10 + (*p++ - '0'); }
+				if (*p == '*') { prec = (args && ai < nargs) ? d2int(v_num(&args[ai++])) : 0; p++; }
+				else {
+					prec = format_decimal(&p);
+					if (prec < 0) goto format_overflow;
+				}
 			}
 			conv = *p;
 			if (!conv) { buf_append(&out, &len, &cap, start, (size_t)(p - start)); break; }
@@ -1184,7 +1310,7 @@ static char *awk_format(struct awk_interp *ip, const char *fmt, struct awk_value
 				struct awk_value dummy;
 				struct awk_value *arg;
 
-				if (ai < nargs) { arg = &args[ai++]; }
+				if (args && ai < nargs) { arg = &args[ai++]; }
 				else { v_uninit_init(&dummy); arg = &dummy; }
 				if (width >= 0) snprintf(wbuf, sizeof wbuf, "%d", width);
 				if (prec >= 0) snprintf(pbuf, sizeof pbuf, ".%d", prec);
@@ -1251,12 +1377,19 @@ static char *awk_format(struct awk_interp *ip, const char *fmt, struct awk_value
 	if (!out) out = xstrdup("");
 	unsafe_assume_string_terminated(out); /* buf_append() always maintains a trailing NUL, see its own comment */
 	return out;
+
+format_overflow:
+	free(out);
+	__util_diagf("awk: format width or precision exceeds INT_MAX\n");
+	return NULL;
 }
 
 /* ==== built-in and user function calls ==================================== */
 
-static struct awk_value call_user_func(struct awk_interp *ip, struct awk_func *fn, struct awk_node **argnodes, int nargs);
-static struct awk_value call_builtin(struct awk_interp *ip, struct awk_node *call);
+static struct awk_value call_user_func(struct awk_interp *ip, struct awk_func *fn, struct awk_node **argnodes, int nargs)
+    __attribute__((nonnull(1, 2, 3)));
+static struct awk_value call_builtin(struct awk_interp *ip, struct awk_node *call)
+    __attribute__((nonnull(1, 2)));
 
 /* ==== sub/gsub replacement-text expansion (& and \& per XCU) ============= */
 
@@ -1288,6 +1421,8 @@ static char *expand_replacement(const char *repl, const char *matched, size_t ml
  * `text`, replacing each with `repl`'s &/\&-expansion. Returns the
  * count of substitutions and, via *outp, the resulting owned string
  * (always set, even for zero substitutions -- a copy of `text`). */
+static int do_sub(regex_t *re, const char *text withtok(null_terminated), const char *repl, int global, char **outp)
+    __attribute__((nonnull(1, 5)));
 static int do_sub(regex_t *re, const char *text withtok(null_terminated), const char *repl, int global, char **outp)
 {
 	char *out = NULL;
@@ -1327,6 +1462,8 @@ static int do_sub(regex_t *re, const char *text withtok(null_terminated), const 
 /* ==== printf/print's shared argument-evaluation + redirection ============ */
 
 static FILE *resolve_redir_stream(struct awk_interp *ip, struct awk_node *n)
+    __attribute__((nonnull(1, 2)));
+static FILE *resolve_redir_stream(struct awk_interp *ip, struct awk_node *n)
 {
 	if (n->redir == RD_NONE) return stdout;
 	{
@@ -1343,6 +1480,8 @@ static FILE *resolve_redir_stream(struct awk_interp *ip, struct awk_node *n)
 
 /* ==== main expression evaluator =========================================== */
 
+static struct awk_value do_incrdecr(struct awk_interp *ip, struct awk_node *n, int delta, int is_pre)
+    __attribute__((nonnull(1, 2)));
 static struct awk_value do_incrdecr(struct awk_interp *ip, struct awk_node *n, int delta, int is_pre)
 {
 	struct awk_value cur = eval_lvalue_read(ip, n->a);
@@ -1365,6 +1504,10 @@ static struct awk_value do_incrdecr(struct awk_interp *ip, struct awk_node *n, i
  * absent) the SUBSEP-joined subscript's own element cell -- the shared
  * first half of both eval_lvalue_read()'s and assign_lvalue()'s own
  * N_ARRIDX cases below. */
+static struct awk_cell *resolve_arridx_cell(struct awk_interp *ip, struct awk_node *lv)
+    __attribute__((nonnull(2)));
+static struct awk_cell *resolve_arridx_cell(struct awk_interp *ip, struct awk_node *lv)
+    __attribute__((nonnull(1)));
 static struct awk_cell *resolve_arridx_cell(struct awk_interp *ip, struct awk_node *lv)
 {
 	struct awk_cell *c = lookup_cell(ip, lv->str);
@@ -1819,11 +1962,12 @@ static struct awk_value call_builtin(struct awk_interp *ip, struct awk_node *cal
 		struct awk_value fmtv = eval(ip, a[0]);
 		int i;
 		char *s;
-		for (i = 1; i < na; i++) args[i - 1] = eval(ip, a[i]);
+		for (i = 1; args && i < na; i++) args[i - 1] = eval(ip, a[i]);
 		s = awk_format(ip, v_str(&fmtv, convfmt_str(ip)), args, na - 1);
 		v_free(&fmtv);
-		for (i = 0; i < na - 1; i++) v_free(&args[i]);
+		for (i = 0; args && i < na - 1; i++) v_free(&args[i]);
 		free(args);
+		if (!s) awk_unwind_fatal();
 		v_str_init(&v, s, VK_STR);
 		return v;
 	}
@@ -1995,6 +2139,8 @@ static struct awk_value call_user_func(struct awk_interp *ip, struct awk_func *f
 /* ==== statement execution ================================================= */
 
 static enum awk_sig exec_block(struct awk_interp *ip, struct awk_node *n, struct awk_value *retval)
+    __attribute__((nonnull(2)));
+static enum awk_sig exec_block(struct awk_interp *ip, struct awk_node *n, struct awk_value *retval)
 {
 	int i;
 	for (i = 0; i < n->nlist; i++) {
@@ -2034,13 +2180,14 @@ static enum awk_sig exec_stmt(struct awk_interp *ip, struct awk_node *n, struct 
 			char *s;
 			if (n->nlist == 0) { v_str_init(&fmtv, xstrdup(""), VK_STR); }
 			else fmtv = eval(ip, n->list[0]);
-			for (i = 1; i < n->nlist; i++) args[i - 1] = eval(ip, n->list[i]);
+			for (i = 1; args && i < n->nlist; i++) args[i - 1] = eval(ip, n->list[i]);
 			s = awk_format(ip, v_str(&fmtv, convfmt_str(ip)), args, n->nlist > 0 ? n->nlist - 1 : 0);
+			v_free(&fmtv);
+			for (i = 0; args && i < n->nlist - 1; i++) v_free(&args[i]);
+			free(args);
+			if (!s) awk_unwind_fatal();
 			fputs(s, f);
 			free(s);
-			v_free(&fmtv);
-			for (i = 0; i < n->nlist - 1; i++) v_free(&args[i]);
-			free(args);
 		}
 		return ip->unwind;
 	}
@@ -2155,6 +2302,8 @@ static enum awk_sig exec_stmt(struct awk_interp *ip, struct awk_node *n, struct 
 /* ==== program-level setup and driver ====================================== */
 
 static void awk_interp_seed_defaults(struct awk_interp *ip)
+    __attribute__((nonnull(1)));
+static void awk_interp_seed_defaults(struct awk_interp *ip)
 {
 	set_global_str(ip, "FS", " ");
 	set_global_str(ip, "OFS", " ");
@@ -2250,6 +2399,8 @@ void awk_interp_setup_environ(struct awk_interp *ip, char **envp)
 }
 
 static int rule_matches(struct awk_interp *ip, struct awk_rule *r)
+    __attribute__((nonnull(1, 2)));
+static int rule_matches(struct awk_interp *ip, struct awk_rule *r)
 {
 	switch (r->kind) {
 	case RULE_ALWAYS: return 1;
@@ -2279,6 +2430,8 @@ static int rule_matches(struct awk_interp *ip, struct awk_rule *r)
 	}
 }
 
+static void run_default_or_action(struct awk_interp *ip, struct awk_rule *r, struct awk_value *dummy_ret)
+    __attribute__((nonnull(1, 2, 3)));
 static void run_default_or_action(struct awk_interp *ip, struct awk_rule *r, struct awk_value *dummy_ret)
 {
 	if (r->action) {

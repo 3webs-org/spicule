@@ -38,6 +38,8 @@
 #include "ownership_stubs.h"
 
 static int read2(const char *s, int *out)
+    __attribute__((nonnull(1, 2)));
+static int read2(const char *s, int *out)
 {
 	if (s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9') return -1;
 	*out = (s[0] - '0') * 10 + (s[1] - '0');
@@ -45,6 +47,8 @@ static int read2(const char *s, int *out)
 }
 
 /* touch(1p) -t format: [[CC]YY]MMDDhhmm[.SS] (see file header). */
+static int parse_dash_t(const char *spec, time_t *out)
+    __attribute__((nonnull(1, 2)));
 static int parse_dash_t(const char *spec, time_t *out)
 {
 	size_t mainlen = strcspn(spec, ".");
@@ -116,6 +120,8 @@ static void print_job_line(FILE *out, const char *id, time_t run_at, const char 
 }
 
 static int do_list(const char *dir, const char *qfilter, char **ids, int nids)
+    __attribute__((nonnull(3)));
+static int do_list(const char *dir, const char *qfilter, char **ids, int nids)
 {
 	int status = 0;
 
@@ -167,6 +173,8 @@ static int do_list(const char *dir, const char *qfilter, char **ids, int nids)
 	return status;
 }
 
+static int do_remove(const char *dir, char **ids, int nids)
+    __attribute__((nonnull(2)));
 static int do_remove(const char *dir, char **ids, int nids)
 {
 	int status = 0;

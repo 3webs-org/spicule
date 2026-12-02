@@ -146,9 +146,12 @@ size_t wcsxfrm_l (wchar_t *__restrict, const wchar_t *__restrict, size_t, locale
 int wcwidth (wchar_t) __attribute__((__pure__));
 int wcswidth (const wchar_t *, size_t) __attribute__((nonnull(1), __pure__));
 
-double wcstod (const wchar_t *__restrict, wchar_t **__restrict);
-float wcstof (const wchar_t *__restrict, wchar_t **__restrict);
-long double wcstold (const wchar_t *__restrict, wchar_t **__restrict);
+double wcstod (const wchar_t *__restrict, wchar_t **__restrict)
+    __attribute__((nonnull(1)));
+float wcstof (const wchar_t *__restrict, wchar_t **__restrict)
+    __attribute__((nonnull(1)));
+long double wcstold (const wchar_t *__restrict, wchar_t **__restrict)
+    __attribute__((nonnull(1)));
 long wcstol (const wchar_t *__restrict, wchar_t **__restrict, int);
 unsigned long wcstoul (const wchar_t *__restrict, wchar_t **__restrict, int);
 long long wcstoll (const wchar_t *__restrict, wchar_t **__restrict, int);

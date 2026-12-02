@@ -56,6 +56,8 @@ static size_t skip_prefix(const char *line, size_t len, long fields, long chars)
 }
 
 static int lines_equal(const char *a, size_t alen, const char *b, size_t blen, long fields, long chars)
+    __attribute__((nonnull(1, 3)));
+static int lines_equal(const char *a, size_t alen, const char *b, size_t blen, long fields, long chars)
 {
 	size_t aoff = skip_prefix(a, alen, fields, chars);
 	size_t boff = skip_prefix(b, blen, fields, chars);

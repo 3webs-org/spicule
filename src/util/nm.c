@@ -161,6 +161,8 @@ struct nm_sym {
  * needing an element count tied to shnum that elements_withtok can't
  * express here) -- a net regression, reverted. */
 static char sym_type_letter(const Elf64_Sym *s, const Elf64_Shdr *shdrs, uint16_t shnum)
+    __attribute__((nonnull(1, 2)));
+static char sym_type_letter(const Elf64_Sym *s, const Elf64_Shdr *shdrs, uint16_t shnum)
 {
 	unsigned bind = ELF64_ST_BIND(s->st_info);
 	unsigned type = ELF64_ST_TYPE(s->st_info);
@@ -284,6 +286,11 @@ static int find_symtab(const unsigned char *buf, size_t size, const Elf64_Ehdr *
                         const Elf64_Shdr *shdrs,
                         const Elf64_Shdr **symtab, size_t *nsyms,
                         const char **strtab, size_t *strtab_size)
+    __attribute__((nonnull(3, 4, 5, 6, 7, 8)));
+static int find_symtab(const unsigned char *buf, size_t size, const Elf64_Ehdr *eh,
+                        const Elf64_Shdr *shdrs,
+                        const Elf64_Shdr **symtab, size_t *nsyms,
+                        const char **strtab, size_t *strtab_size)
 {
 	uint16_t i;
 	int best = -1;
@@ -379,6 +386,8 @@ struct macho_nlist_64 {
 };
 
 static int is_macho64(const unsigned char *buf, size_t size)
+    __attribute__((nonnull(1)));
+static int is_macho64(const unsigned char *buf, size_t size)
 {
 	uint32_t magic;
 	if (size < sizeof(struct macho_header_64)) return 0;
@@ -389,10 +398,15 @@ static int is_macho64(const unsigned char *buf, size_t size)
 /* The section's letter: 'T' code, 'D' initialized data, 'B' zero-fill,
  * 'S' any other section -- what Darwin's own nm(1) prints. */
 static char macho_section_letter(const struct macho_section_64 *sec)
+    __attribute__((nonnull(1)));
+static char macho_section_letter(const struct macho_section_64 *sec)
 {
-	if (!strncmp(sec->segname, "__TEXT", 16) && !strncmp(sec->sectname, "__text", 16)) return 'T';
-	if (!strncmp(sec->sectname, "__bss", 16) || !strncmp(sec->sectname, "__common", 16)) return 'B';
-	if (!strncmp(sec->segname, "__DATA", 16) && !strncmp(sec->sectname, "__data", 16)) return 'D';
+	if (!memcmp(sec->segname, "__TEXT", sizeof "__TEXT") &&
+	    !memcmp(sec->sectname, "__text", sizeof "__text")) return 'T';
+	if (!memcmp(sec->sectname, "__bss", sizeof "__bss") ||
+	    !memcmp(sec->sectname, "__common", sizeof "__common")) return 'B';
+	if (!memcmp(sec->segname, "__DATA", sizeof "__DATA") &&
+	    !memcmp(sec->sectname, "__data", sizeof "__data")) return 'D';
 	return 'S';
 }
 
@@ -408,6 +422,7 @@ static int macho_collect(const char *path, const unsigned char *buf, size_t size
 	struct macho_section_64 sects[MACHO_MAX_SECTS];
 	struct macho_symtab_command st;
 	size_t off = sizeof mh, nsects = 0, i, nout = 0;
+	const char *strtab;
 	struct nm_sym *out;
 	int have_symtab = 0;
 	uint32_t c;
@@ -453,6 +468,8 @@ static int macho_collect(const char *path, const unsigned char *buf, size_t size
 		__util_diagf("nm: %s: %s\n", path, strerror(ENOMEM));
 		return 1;
 	}
+	strtab = (const char *)(buf + st.stroff);
+	if (!strtab) { free(out); return 1; }
 	for (i = 0; i < st.nsyms; i++) {
 		struct macho_nlist_64 n;
 		const char *name;
@@ -460,7 +477,7 @@ static int macho_collect(const char *path, const unsigned char *buf, size_t size
 		char letter;
 		memcpy(&n, buf + st.symoff + i * sizeof n, sizeof n);
 		if (n.n_type & MACHO_N_STAB) continue;
-		name = strtab_name((const char *)(buf + st.stroff), st.strsize, n.n_strx);
+		name = strtab_name(strtab, st.strsize, n.n_strx);
 		if (!name || !*name) continue;
 		kind = n.n_type & MACHO_N_TYPE;
 		if (kind == MACHO_N_UNDF) letter = n.n_value ? 'C' : 'U';
@@ -485,6 +502,8 @@ static int macho_collect(const char *path, const unsigned char *buf, size_t size
 }
 
 static void print_syms(struct nm_sym *out, size_t nout, int opt_p, int opt_v)
+    __attribute__((nonnull(1)));
+static void print_syms(struct nm_sym *out, size_t nout, int opt_p, int opt_v)
 {
 	size_t i;
 	if (!opt_p) qsort(out, nout, sizeof *out, opt_v ? cmp_by_value : cmp_by_name);
@@ -496,6 +515,8 @@ static void print_syms(struct nm_sym *out, size_t nout, int opt_p, int opt_v)
 	}
 }
 
+static int process_file(const char *path, int opt_g, int opt_u, int opt_p, int opt_v)
+	__attribute__((nonnull(1)));
 static int process_file(const char *path, int opt_g, int opt_u, int opt_p, int opt_v) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	int fd;
@@ -658,6 +679,7 @@ int __util_nm_main(
 	}
 
 	for (; i < argc; i++) {
+		if (!argv[i]) { had_error = 1; continue; }
 		if (nfiles > 1) printf("\n%s:\n", argv[i]);
 		if (process_file(argv[i], opt_g, opt_u, opt_p, opt_v) != 0) had_error = 1;
 	}

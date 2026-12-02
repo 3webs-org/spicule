@@ -32,9 +32,8 @@ int getitimer (int, struct itimerval *);  /* undefined-ok: an interval timer
 	only runs while the thread is in an alertable wait, so expiries a
 	computing thread missed coalesce instead of queueing.
 	ITIMER_VIRTUAL/ITIMER_PROF need CPU-time signals this platform has no
-	scheduler tick to generate either. Linux has both a real signal-delivery
-	model and this library's own repeating software timer machinery, and
-	defines this one (src/time/linux/plat_itimer.c). */
+	scheduler tick to generate either. Linux defines these over its kernel
+	interval timers and Darwin defines them over its POSIX timer manager. */
 int setitimer (int, const struct itimerval *__restrict, struct itimerval *__restrict);  /* undefined-ok: see getitimer */
 int utimes (const char *, const struct timeval [2]);
 

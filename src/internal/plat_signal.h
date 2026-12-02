@@ -48,12 +48,15 @@
 #ifndef _SPICULE_PLAT_SIGNAL_H
 #define _SPICULE_PLAT_SIGNAL_H
 
+#include <signal.h>
 #include <sys/types.h>
 #include "plat_handle.h"
 
 struct _UNICODE_STRING;
 
 /* ---- sigdelivery.c -------------------------------------------------- */
+
+int __sig_try_deliver_remote_info(int pid, int sig, const siginfo_t *);
 
 /* Create a SynchronizationEvent, initially signalled iff
  * `initially_signalled`.  __PLAT_HANDLE_NULL on failure.  Named
@@ -188,7 +191,8 @@ int __plat_thread_start(void *entry, void *arg, __plat_handle_t *out)
  * __PLAT_HANDLE_NULL with errno set (__set_errno_status()'s generic
  * mapping -- there is no per-status decision to make for this one) on
  * failure. */
-__plat_handle_t __plat_stop_event_create(const struct _UNICODE_STRING *name);
+__plat_handle_t __plat_stop_event_create(const struct _UNICODE_STRING *name)
+    __attribute__((nonnull(1)));
 
 /* __sig_consume_child_stop()'s per-candidate-signal probe: create-or-
  * open the named event; on ANY failure simply report "not this one",
@@ -204,7 +208,7 @@ __plat_handle_t __plat_stop_event_create(const struct _UNICODE_STRING *name);
  * one real call site (src/signal/signal.c's __sig_consume_child_stop())
  * passes &h/&already_existed, never NULL. */
 int __plat_stop_event_probe(const struct _UNICODE_STRING *name, __plat_handle_t *out, int *already_existed)
-    __attribute__((nonnull(2, 3)));
+    __attribute__((nonnull(1, 2, 3)));
 
 /* Suspend/resume THIS process (NtSuspendProcess(NtCurrentProcess())) --
  * stop_self()'s own suspend; distinct from __plat_process_suspend()/

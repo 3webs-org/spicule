@@ -106,6 +106,7 @@ _Noreturn void __darwin_start(int argc, char **argv, char **envp, char **apple)
 	__progname = slash;
 
 	__fd_init();
+	__darwin_sigmask_init();
 	__signal_init();
 	__fenv_init();
 	exit(main(argc, argv, environ));

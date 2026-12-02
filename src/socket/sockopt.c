@@ -18,12 +18,12 @@
  *     implement non-blocking connect, so there's never a deferred error
  *     to report or clear.
  *   - SO_SNDBUF/SO_RCVBUF (getsockopt only): answered per backend by
- *     __plat_socket_getsndbuf()/getrcvbuf() (Linux: a real kernel value;
- *     NT: a documented stand-in). Needed because third_party/ltp's
+ *     __plat_socket_getsndbuf()/getrcvbuf(). Native NT uses a fallback.
+ *     Needed because third_party/ltp's
  *     aio_test.h setup_aio() calls getsockopt(SO_SNDBUF) right after
  *     socketpair() and treats failure as a fatal setup error.
  *
- * SO_LINGER, SO_RCVTIMEO/SO_SNDTIMEO, SO_KEEPALIVE, SO_BROADCAST,
+ * SO_LINGER, SO_SNDTIMEO, SO_KEEPALIVE, SO_BROADCAST,
  * SO_OOBINLINE and the rest need AFD_INFO queries this project doesn't
  * implement -- ENOPROTOOPT, not a silent no-op, so a caller relying on
  * one finds out. setsockopt() has no SO_SNDBUF/SO_RCVBUF case either:
@@ -36,6 +36,7 @@
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <errno.h>
 #include <string.h>
 #include "libc.h"
@@ -53,6 +54,16 @@ int setsockopt(int fd, int level, int optname, const void *optval, socklen_t opt
 	if (level != SOL_SOCKET) { errno = ENOPROTOOPT; return -1; }
 
 	switch (optname) {
+	case SO_RCVTIMEO: {
+		struct timeval timeout;
+		if (!optval || optlen < sizeof(timeout)) { errno = EINVAL; return -1; }
+		memcpy(&timeout, optval, sizeof(timeout));
+		if (timeout.tv_sec < 0 || timeout.tv_usec < 0 || timeout.tv_usec >= 1000000) {
+			errno = EINVAL;
+			return -1;
+		}
+		return __plat_socket_set_rcvtimeo(f->h, &timeout);
+	}
 	case SO_REUSEADDR:
 		if (!optval || optlen < (socklen_t)sizeof(int)) { errno = EINVAL; return -1; }
 		unsafe_assume_readable_span(optval, sizeof(v));
@@ -76,6 +87,14 @@ int getsockopt(int fd, int level, int optname, void *__restrict optval, socklen_
 	if (!optval || !optlen) { errno = EFAULT; return -1; }
 
 	switch (optname) {
+	case SO_RCVTIMEO: {
+		struct timeval timeout;
+		socklen_t n = *optlen < sizeof(timeout) ? *optlen : sizeof(timeout);
+		if (__plat_socket_get_rcvtimeo(f->h, &timeout) < 0) return -1;
+		memcpy(optval, &timeout, n);
+		*optlen = sizeof(timeout);
+		return 0;
+	}
 	case SO_REUSEADDR: v = (f->pad & AFD_ST_REUSEADDR) ? 1 : 0; break;
 	case SO_TYPE:       v = (f->pad & AFD_ST_DGRAM) ? SOCK_DGRAM : SOCK_STREAM; break;
 	case SO_ERROR:       v = 0; break;

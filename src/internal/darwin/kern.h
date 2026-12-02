@@ -229,6 +229,7 @@ _Noreturn void __stack_chk_fail(void);
 /* src/thread/darwin/plat_thread.c: install the SIGEMT handler APC wakes
  * use (src/signal/darwin/plat_signal.c). */
 void __darwin_install_apc_wake(void);
+void __darwin_sigmask_init(void);
 
 /* The pending libsystem_kernel errno, translated to spicule's numbering. */
 int __darwin_errno(void);

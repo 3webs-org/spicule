@@ -11,6 +11,8 @@
 #include <stdio.h>
 
 static void set_shortname(struct term_ident *out, const char *s)
+    __attribute__((nonnull(1)));
+static void set_shortname(struct term_ident *out, const char *s)
 {
 	const char *base = s;
 	size_t n;
@@ -30,6 +32,8 @@ static void set_shortname(struct term_ident *out, const char *s)
  * themselves -- deliberately excluding /dev/ptmx, the pty master node
  * (isatty() succeeds on that fd too, but it is not a nameable device). */
 static int path_looks_like_tty(const char *path)
+    __attribute__((nonnull(1)));
+static int path_looks_like_tty(const char *path)
 {
 	static const char *const tty_prefixes[] = {
 		"/dev/pts/",
@@ -46,6 +50,8 @@ static int path_looks_like_tty(const char *path)
 
 /* Describes fd, if it is a terminal at all.  Returns 1 (out filled) or
  * 0 (out left untouched -- caller tries the next candidate fd). */
+static int describe_fd(int fd, struct term_ident *out)
+    __attribute__((nonnull(2)));
 static int describe_fd(int fd, struct term_ident *out)
 {
 	struct stat st;

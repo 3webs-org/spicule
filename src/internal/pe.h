@@ -176,7 +176,8 @@ void *spicule_pe_find_export(void *base, const char *name);
  * thunk's own address" (not yet resolved) without needing to remember
  * the thunk's address separately. Returns 0 (leaving *start and *end
  * untouched) if `base` is not a valid PE image. */
-int spicule_pe_dll_range(void *base, void **start, void **end);
+int spicule_pe_dll_range(void *base, void **start, void **end)
+    __attribute__((nonnull(2, 3)));
 
 /* Returns a pointer to the mapped image's own IMAGE_TLS_DIRECTORY (still
  * inside the image -- not a copy) via *dir, or 0 (leaving *dir untouched)
@@ -184,7 +185,8 @@ int spicule_pe_dll_range(void *base, void **start, void **end);
  * src/thread/nt/plat_thread.c to rebuild each new thread's own TLS block
  * by hand: see that file for why the directory's own Characteristics
  * field (nominally the required alignment) cannot be trusted here. */
-int spicule_pe_tls_directory(void *base, IMAGE_TLS_DIRECTORY **dir);
+int spicule_pe_tls_directory(void *base, IMAGE_TLS_DIRECTORY **dir)
+    __attribute__((nonnull(2)));
 
 #endif
 

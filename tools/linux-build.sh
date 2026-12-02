@@ -85,6 +85,7 @@ $INC -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL -Wall -Wno-unused-fun
 FILES="
 	src/mman/mman.c
 	src/mman/linux/plat_mem.c
+	src/stat/linux/plat_stat.c
 	src/unistd/close.c
 	src/unistd/read.c
 	src/unistd/write.c

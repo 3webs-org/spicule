@@ -66,6 +66,8 @@ static size_t char_len(const unsigned char *p, size_t avail)
 }
 
 static void fold_line(const char *line, size_t len, int had_nl, long width, int opt_b, int opt_s)
+    __attribute__((nonnull(1)));
+static void fold_line(const char *line, size_t len, int had_nl, long width, int opt_b, int opt_s)
 {
 	size_t i = 0, seg_start = 0;
 	long col = 0;
@@ -128,6 +130,8 @@ static void fold_line(const char *line, size_t len, int had_nl, long width, int 
 	if (had_nl) fputc('\n', stdout);
 }
 
+static void fold_stream(FILE *f, long width, int opt_b, int opt_s)
+    __attribute__((nonnull(1)));
 static void fold_stream(FILE *f, long width, int opt_b, int opt_s)
 {
 	char *line = NULL;

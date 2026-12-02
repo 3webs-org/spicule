@@ -50,3 +50,57 @@ int stale_diagnosis_of_superseded_call(int fd1, int fd2) {
 	}
 	return 0;
 }
+
+int open(const char *path, int flags, int mode);
+long write(int fd, const void *buf, unsigned long n);
+
+/* `<= 0` lets a write() that transferred nothing, and set no errno, into
+ * the branch, so errno there may still be the recovered open()'s. */
+int write_short_after_recovered_open(const char *path, const void *buf,
+                                     unsigned long n) {
+	int fd = open(path, 0, 0);
+	if (fd < 0 && errno == 17)
+		fd = open(path, 1, 0);
+	if (fd < 0)
+		return -1;
+	if (write(fd, buf, n) <= 0) {
+		if (errno == 28) /* errno-discipline-expect */
+			return -2;
+	}
+	return 0;
+}
+
+int harmless(void);
+
+/* `fd > 0` also sends a successful open() of descriptor 0 to the errno
+ * read, where errno still describes the earlier close(). */
+int open_zero_reaches_errno(int old, const char *path) {
+	int fd;
+	if (close(old) < 0)
+		harmless();
+	fd = open(path, 0, 0);
+	if (fd > 0)
+		return fd;
+	if (errno == 17) /* errno-discipline-expect */
+		return -2;
+	return -1;
+}
+
+typedef struct stream_ FILE_;
+unsigned long fread(void *p, unsigned long size, unsigned long n, FILE_ *f);
+int ferror(FILE_ *f);
+int stat(const char *path, void *st);
+
+/* ferror(other) says nothing about the last fread(), which read `in`. */
+int ferror_of_another_stream(const char *path, FILE_ *in, FILE_ *other,
+                             char *buf) {
+	char st[64];
+	unsigned long n;
+	if (stat(path, st) == 0)
+		harmless();
+	while ((n = fread(buf, 1, 64, in)) > 0)
+		harmless();
+	if (ferror(other))
+		return errno == 5 ? -2 : -1; /* errno-discipline-expect */
+	return 0;
+}

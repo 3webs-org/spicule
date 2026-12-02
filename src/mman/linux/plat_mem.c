@@ -12,11 +12,9 @@
  * NT's reserve/commit split and section-view-vs-anonymous-reservation
  * distinction do not exist on Linux: mmap()/munmap() are already
  * page-granular end to end, so __plat_mem_decommit()/_release()/
- * _unmap_view() are all the identical munmap() call. Likewise
- * __plat_mem_map_file() needs none of the NT backend's EOF-capture/
- * zero-fill-tail workaround (Linux's mmap already zero-fills the partial
- * page past a file's real end natively) or its read-only-section fallback
- * dance, and __plat_mem_flush_view() needs no separate timestamp fix-up
+ * _unmap_view() are all the identical munmap() call. Writable shared
+ * file mappings clear any cached bytes past EOF in the partial page.
+ * __plat_mem_flush_view() needs no separate timestamp fix-up
  * after msync() (Linux updates mtime as a normal side effect).
  */
 
@@ -25,8 +23,12 @@
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
 #include <sys/mman.h>
+#include <limits.h>
 #include <errno.h>
+#include <string.h>
+#include "libc.h"
 #include "plat_mem.h"
+#include "plat_stat.h"
 #include "unsafe_pointer.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
@@ -246,6 +248,23 @@ int __plat_mem_map_file(__plat_handle_t fh, int prot, int flags, off_t off,
 		 * backend does, for the same reason (see plat_mem.h). */
 		errno = (-ret == ENOMEM) ? ENOMEM : ENOTSUP;
 		return -1;
+	}
+	if ((flags & MAP_SHARED) && (prot & PROT_WRITE)) {
+		struct stat st;
+		if (__plat_fstat(fh, __FD_FILE, &st) < 0) {
+			int error = errno;
+			raw_syscall(SYS_munmap, ret, (long)viewbytes, 0L, 0L, 0L, 0L);
+			errno = error;
+			return -1;
+		}
+		if (st.st_size > off && st.st_size % PAGESIZE != 0 &&
+		    (unsigned long long)(st.st_size - off) < viewbytes) {
+			char *base = unsafe_assume_valid_pointer((void *)ret);
+			size_t tail = (size_t)(st.st_size - off);
+			size_t count = PAGESIZE - (size_t)(st.st_size % PAGESIZE);
+			if (count > viewbytes - tail) count = viewbytes - tail;
+			memset(base + tail, 0, count);
+		}
 	}
 	/* mmap(2) returns the mapped address in a signed machine-word
 	 * syscall register. */

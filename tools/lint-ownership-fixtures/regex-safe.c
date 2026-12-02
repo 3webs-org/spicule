@@ -49,6 +49,8 @@ void error_message_after_failed_compile(void) {
   if (rc != 0) {
     char buf[64];
     regerror(rc, &re, buf, sizeof buf);
+  } else {
+    regfree(&re);
   }
 }
 
@@ -72,4 +74,39 @@ void recompile_after_free(void) {
   if (regcomp(&re, "c*d", 0) != 0)
     return;
   regfree(&re);
+}
+
+struct parsed_address {
+  regex_t re;
+  int have_re;
+};
+
+struct parsed_command {
+  struct parsed_address a1;
+};
+
+static int parse_address(struct parsed_address *a) {
+  if (regcomp(&a->re, "a*b", 0) != 0)
+    return -1;
+  a->have_re = 1;
+  return 1;
+}
+
+/* Compiled into a local, then copied into storage that outlives this
+ * function: the obligation leaves with the copy (src/util/sed.c's
+ * `cmd->a1 = a1`). */
+void parse_into_command(struct parsed_command *cmd) __attribute__((nonnull(1)));
+void parse_into_command(struct parsed_command *cmd) {
+  struct parsed_address a;
+  if (parse_address(&a) < 0)
+    return;
+  cmd->a1 = a;
+}
+
+/* Compiled into a local and released before the local goes away. */
+void parse_and_release(void) {
+  struct parsed_address a;
+  if (parse_address(&a) < 0)
+    return;
+  regfree(&a.re);
 }

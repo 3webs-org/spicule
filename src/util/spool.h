@@ -101,7 +101,8 @@ int __spool_home(char *buf, size_t bufsz);
  * Returns 0 on success, -1 with errno set (from mkdir() or from
  * __spool_home()'s "no home directory" case, reported as ENOENT since
  * there is no path to even attempt) on failure. */
-int __spool_dir(const char *sub, char *buf, size_t bufsz);
+int __spool_dir(const char *sub, char *buf, size_t bufsz)
+    __attribute__((nonnull(1, 2)));
 
 /* __spool_new_job(): allocates a fresh job id under `dir` (already a
  * real, existing directory -- normally __spool_dir("atjobs", ...)'s
@@ -149,7 +150,8 @@ int __spool_publish_job(const char *path);
  * not). Returns 0 if a "#run_at" line was found, -1 (errno set from
  * fopen(), or ENOENT-shaped "no such line" if the file opened fine
  * but had none) otherwise. */
-int __spool_job_header(const char *path, time_t *run_at, char *queue, size_t queue_sz);
+int __spool_job_header(const char *path, time_t *run_at, char *queue, size_t queue_sz)
+    __attribute__((nonnull(2, 3)));
 
 /* __spool_crontab_path(): fills buf with the one real crontab file
  * this library ever has, $HOME/.spicule/crontabs/crontab (ensuring

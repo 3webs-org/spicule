@@ -17,6 +17,7 @@ extern "C" {
 #include <allocation_tokens.h>
 #include <ownership.h>
 #include <memory_tokens.h>
+#include <string_tokens.h>
 
 tokdef directory_stream_open
 	dynamic_storage
@@ -44,7 +45,7 @@ struct dirent {
 	off_t d_off;
 	unsigned short d_reclen;
 	unsigned char d_type;
-	char d_name[256];
+	char d_name[256] withtok(null_terminated);
 };
 
 #define d_fileno d_ino

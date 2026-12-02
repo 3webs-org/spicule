@@ -143,12 +143,12 @@ static ULONG NTAPI conin_thread(PVOID arg)
 			conin_lock();
 			conin.ended = 1;
 			conin_unlock();
-			__plat_event_set(conin.arrival);
+			if (conin.arrival) __plat_event_set(conin.arrival);
 			return 0;
 		}
 
 		intr = consume_chunk(chunk, (unsigned)io.Information);
-		__plat_event_set(conin.arrival);
+		if (conin.arrival) __plat_event_set(conin.arrival);
 
 		if (intr) {
 			/* Same discipline src/signal/signal.c's kernel32
@@ -160,7 +160,7 @@ static ULONG NTAPI conin_thread(PVOID arg)
 			__raise_internal(SIGINT);
 			__sig_unlock();
 			__sig_notify_delivery();
-			__plat_event_set(conin.arrival);
+			if (conin.arrival) __plat_event_set(conin.arrival);
 		}
 	}
 }

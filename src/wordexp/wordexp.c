@@ -79,7 +79,7 @@ static int fbuf_push(struct fbuf *b, char c, int literal) // NOLINT(bugprone-eas
 		char *nd = __malloc(nc);
 		unsigned char *nl = __malloc(nc);
 		if (!nd || !nl) { __free(nd); __free(nl); return -1; }
-		if (b->data) {
+		if (b->data && b->lit) {
 			memcpy(nd, b->data, b->n);
 			memcpy(nl, b->lit, b->n);
 		}
@@ -95,8 +95,8 @@ static int fbuf_push(struct fbuf *b, char c, int literal) // NOLINT(bugprone-eas
 	return 0;
 }
 
-static void fbuf_free(struct fbuf *b) __attribute__((nonnull(1)));
-static void fbuf_free(struct fbuf *b)
+static void fbuf_free(struct fbuf *b consume(internal_heap_allocated)) __attribute__((nonnull(1)));
+static void fbuf_free(struct fbuf *b consume(internal_heap_allocated))
 {
 	__free(b->data);
 	__free(b->lit);
@@ -106,7 +106,7 @@ static void fbuf_free(struct fbuf *b)
 }
 
 static int fbuf_push_str(struct fbuf *b, const char *s, int literal)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 static int fbuf_push_str(struct fbuf *b, const char *s, int literal)
 {
 	for (; *s; s++)
@@ -155,8 +155,8 @@ static int pv_push(struct pv *p, char *s)
 /* No real call site in this tree -- every cleanup path uses
  * pv_free_from() instead -- so this is dead code, kept annotated
  * since the fact costs nothing to state. */
-static void pv_free_all(struct pv *p) __attribute__((nonnull(1)));
-static void pv_free_all(struct pv *p)
+static void pv_free_all(struct pv *p consume(internal_heap_allocated)) __attribute__((nonnull(1)));
+static void pv_free_all(struct pv *p consume(internal_heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < p->n; i++) __free(p->v[i]);
@@ -237,7 +237,8 @@ static int is_namestart(char c) { return isalpha((unsigned char)c) || c == '_'; 
 static int is_namechar(char c) __attribute__((pure));
 static int is_namechar(char c) { return isalnum((unsigned char)c) || c == '_'; }
 
-static int fbuf_push_long(struct fbuf *b, long v);
+static int fbuf_push_long(struct fbuf *b, long v)
+    __attribute__((nonnull(1)));
 
 struct assignment {
 	char *name withtok(internal_heap_allocated) withtok(null_terminated);
@@ -286,6 +287,8 @@ static int assign_param(struct assign_ctx *ctx, const char *name withtok(null_te
 	return setenv(name, value, 1) < 0 ? WRDE_NOSPACE : 0;
 }
 
+static void finish_assignments(struct assign_ctx *ctx, int restore)
+    __attribute__((nonnull(1)));
 static void finish_assignments(struct assign_ctx *ctx, int restore)
 {
 	struct assignment *a, *next;
@@ -1095,37 +1098,34 @@ static char *cmdsub_backquote_text(const char **pp, int *syntax)
 }
 
 /* Runs the command substitution starting at *pp (pointing at the '$' of
- * "$(" or at a '`'), advancing *pp past it, and hands back its captured
+ * "$(" or at a '`'), advancing *pp past it, and returns its captured
  * standard output (trailing newlines already stripped by __sh_cmdsub()
- * per 2.6.3) in *out, __malloc'd and owned by the caller. Returns 0, or
- * a WRDE_* code. */
-static int run_cmdsub(const char **pp, int flags, char **out)
+ * per 2.6.3), __malloc'd and owned by the caller. Returns NULL with *rc a
+ * WRDE_* code on failure. */
+static char *run_cmdsub(const char **pp, int flags, int *rc)
     __attribute__((nonnull(1, 3)));
-static int run_cmdsub(const char **pp, int flags, char **out)
+static char *run_cmdsub(const char **pp, int flags, int *rc)
 {
-	char *program;
+	char *program, *out;
 	int syntax = 0, status = 0;
 
-	*out = 0;
 	/* WRDE_NOCMD is finally load-bearing: "[f]ail if command
 	 * substitution is requested" (wordexp.html) is now a refusal of
 	 * something this implementation could otherwise do, rather than a
 	 * flag with no observable effect. */
-	if (flags & WRDE_NOCMD) return WRDE_CMDSUB;
+	if (flags & WRDE_NOCMD) { *rc = WRDE_CMDSUB; return 0; }
 
 	program = (**pp == '`') ? cmdsub_backquote_text(pp, &syntax)
 	                        : cmdsub_dollar_text(pp, &syntax);
-	if (!program) return syntax ? WRDE_SYNTAX : WRDE_NOSPACE;
+	if (!program) { *rc = syntax ? WRDE_SYNTAX : WRDE_NOSPACE; return 0; }
 
-	if (__sh_cmdsub(program, out, &status)) {
-		__free(program);
-		/* No WRDE_* code means "the embedded command was bad", and
-		 * WRDE_CMDSUB would be a lie (not refused/unsupported), so
-		 * WRDE_SYNTAX does double duty here, as in arith.c. */
-		return WRDE_SYNTAX;
-	}
+	out = __sh_cmdsub(program, &status);
 	__free(program);
-	return 0;
+	/* No WRDE_* code means "the embedded command was bad", and
+	 * WRDE_CMDSUB would be a lie (not refused/unsupported), so
+	 * WRDE_SYNTAX does double duty here, as in arith.c. */
+	if (!out) *rc = WRDE_SYNTAX;
+	return out;
 }
 
 /* Check lexical errors before performing any expansion.  Besides being
@@ -1228,7 +1228,7 @@ static int validate_words(const char *words, int flags)
  * for bytes that must stay literal) into one or more output words,
  * pushing them onto out. Live '*'/'?'/'[' bytes trigger glob(); no live
  * metacharacters means the field is used exactly as scanned. */
-static int emit_field(struct fbuf *b, struct pv *out) __attribute__((nonnull(1)));
+static int emit_field(struct fbuf *b, struct pv *out) __attribute__((nonnull(1, 2)));
 static int emit_field(struct fbuf *b, struct pv *out)
 {
 	size_t i;
@@ -1269,7 +1269,7 @@ static int emit_field(struct fbuf *b, struct pv *out)
 		}
 		if (fbuf_push(&pat, c, 0)) goto nospace;
 	}
-	if (fbuf_push(&pat, 0, 0)) goto nospace;
+	if (fbuf_push(&pat, 0, 0) || !pat.data) goto nospace;
 
 	{
 		glob_t g;
@@ -1303,7 +1303,7 @@ nospace:
  * syntax whitespace is handled by the main scanner; IFS applies here,
  * to expansion results. */
 static int split_appended(struct fbuf *b, struct pv *out, int *active,
-                          size_t before) __attribute__((nonnull(1)));
+                          size_t before) __attribute__((nonnull(1, 2, 3)));
 static int split_appended(struct fbuf *b, struct pv *out, int *active,
                           size_t before)
 {
@@ -1311,7 +1311,7 @@ static int split_appended(struct fbuf *b, struct pv *out, int *active,
 	char *text;
 	int rc;
 
-	if (!n) return 0;
+	if (!n || !b->data) return 0;
 	text = __malloc(n);
 	if (!text) return WRDE_NOSPACE;
 	unsafe_assume_readable_span(b->data + before, n);
@@ -1342,7 +1342,7 @@ static int split_appended(struct fbuf *b, struct pv *out, int *active,
  * returns 0 and leaves *end alone.  Only the bare and fully-braced
  * spellings: "${@:-x}" and friends are other expansions this does not
  * implement, and must not be mistaken for this one. */
-static int at_or_star(const char *p, const char **end) __attribute__((nonnull(1)));
+static int at_or_star(const char *p, const char **end) __attribute__((nonnull(1, 2)));
 static int at_or_star(const char *p, const char **end)
 {
 	const char *q = p + 1;
@@ -1353,6 +1353,15 @@ static int at_or_star(const char *p, const char **end)
 	}
 	if (*q == '@' || *q == '*') { *end = q + 1; return *q; }
 	return 0;
+}
+
+/* Positional parameter n as text: every n in 1..__sh_param_count() is set,
+ * and an unset one expands to nothing. */
+static const char *param_text(int n) __attribute__((returns_nonnull));
+static const char *param_text(int n)
+{
+	const char *v = __sh_param_get(n);
+	return v ? v : "";
 }
 
 /* XCU 2.5.2's '@' and '*': "Expands to the positional parameters,
@@ -1388,7 +1397,7 @@ static int at_or_star(const char *p, const char **end)
  * quoted null is a field, 2.6) and dropped when not (2.5.2: "any empty
  * fields may be discarded"), which is what `quoted ||` below says. */
 static int push_params(struct fbuf *b, struct pv *out, int *active, int star, int quoted)
-    __attribute__((nonnull(1, 3)));
+    __attribute__((nonnull(1, 2, 3)));
 static int push_params(struct fbuf *b, struct pv *out, int *active, int star, int quoted)
 {
 	int n = __sh_param_count(), i, rc;
@@ -1396,7 +1405,7 @@ static int push_params(struct fbuf *b, struct pv *out, int *active, int star, in
 	if (star && quoted) {
 		for (i = 1; i <= n; i++) {
 			if (i > 1 && fbuf_push(b, ' ', 1)) return WRDE_NOSPACE;
-			if (fbuf_push_str(b, __sh_param_get(i), 1)) return WRDE_NOSPACE;
+			if (fbuf_push_str(b, param_text(i), 1)) return WRDE_NOSPACE;
 		}
 		return 0;
 	}
@@ -1411,7 +1420,7 @@ static int push_params(struct fbuf *b, struct pv *out, int *active, int star, in
 			*active = 0;
 		}
 		before = b->n;
-		if (fbuf_push_str(b, __sh_param_get(i), quoted)) return WRDE_NOSPACE;
+		if (fbuf_push_str(b, param_text(i), quoted)) return WRDE_NOSPACE;
 		if (quoted || b->n != before) *active = 1;
 	}
 	return 0;
@@ -1459,7 +1468,7 @@ static int expand_impl(const char *words, wordexp_t *pwordexp, int flags, int sh
 		 * a non-WRDE_NOSPACE error, so it's freed only once a path below
 		 * commits to replacing it. */
 		size_t count = pwordexp->we_wordc;
-		if (count) {
+		if (count && pwordexp->we_wordv) {
 			char *const *old = pwordexp->we_wordv + pwordexp->we_offs;
 			size_t bytes;
 			if (!__size_mul_checked(count, sizeof *out.v, &bytes)) {
@@ -1535,8 +1544,8 @@ static int expand_impl(const char *words, wordexp_t *pwordexp, int flags, int sh
 				 * splitter bolted on afterwards. */
 				char *o;
 				size_t i;
-				rc = run_cmdsub(&p, flags, &o);
-				if (rc) goto fail;
+				o = run_cmdsub(&p, flags, &rc);
+				if (!o) goto fail;
 				for (i = 0; o[i]; i++) {
 					if (is_split_char(o[i])) {
 						if (active) {
@@ -1626,8 +1635,8 @@ static int expand_impl(const char *words, wordexp_t *pwordexp, int flags, int sh
 				 * one run of quoted bytes: no FLUSH on an IFS byte, and
 				 * a '*' in the output stays a literal '*'. */
 				char *o;
-				rc = run_cmdsub(&p, flags, &o);
-				if (rc) goto fail;
+				o = run_cmdsub(&p, flags, &rc);
+				if (!o) goto fail;
 				rc = fbuf_push_str(&field, o, 1) ? WRDE_NOSPACE : 0;
 				__free(o);
 				if (rc) goto fail;
@@ -1726,7 +1735,7 @@ int __wordexp_sh(const char *words, wordexp_t *pwordexp, int flags)
 	return rc;
 }
 
-void wordfree(wordexp_t *pwordexp)
+void wordfree(wordexp_t *pwordexp consume(internal_heap_allocated))
 {
 	size_t i, offs;
 

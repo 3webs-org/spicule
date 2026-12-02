@@ -44,6 +44,8 @@ static char *g_ne_aliases[NET_MAX_ALIASES + 1];
  * a legitimate network number either way, so treating it as
  * unparsable is correct regardless. */
 static int parse_net_line(char *line)
+    __attribute__((nonnull(1)));
+static int parse_net_line(char *line)
 {
 	char *hash = strchr(line, '#');
 	char *p = line, *nametok, *numtok;

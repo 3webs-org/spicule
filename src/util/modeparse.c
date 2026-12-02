@@ -54,6 +54,8 @@ static void apply_action(mode_t *cur, unsigned effwho, unsigned mask_who, // NOL
  * on success, -1 (with no diagnostic of its own -- the caller has `spec`
  * for a better message) if the clause is malformed. */
 static int parse_clause(const char **pp, mode_t *cur, mode_t umask_bits)
+    __attribute__((nonnull(1)));
+static int parse_clause(const char **pp, mode_t *cur, mode_t umask_bits)
 {
 	const char *c = *pp;
 	unsigned who = 0;

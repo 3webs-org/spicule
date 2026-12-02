@@ -139,6 +139,19 @@
 	__ownership_attr("withouttok:" #token_name)
 #define consume(token_name) \
 	__ownership_attr("consume:" #token_name)
+/* On an owning out-parameter (`T **p withtok(F)`, or a struct pointer
+ * whose fields own): the slot is written, never taken. By default an
+ * owning slot always holds an owned allocation or null, so the callee owns
+ * what it finds there and must keep or release it. out_only marks an
+ * initializer instead: the caller may pass uninitialized storage, the
+ * callee may overwrite it without releasing it and must not release it,
+ * and the caller must not have a live allocation there. */
+#define out_only __ownership_attr("out_only")
+/* On a function returning an integer: its owning out parameters receive a
+ * live allocation only when it returns 0, and hold none on any other
+ * return. Checked on both sides: the body may not fail with an allocation
+ * left in one, and a caller owes a release only on the success path. */
+#define out_on_success __ownership_attr("out_on_success")
 #define consume_any(token_name) \
 	__ownership_attr("consume_any:" #token_name)
 #define grant(token_name) \
@@ -171,6 +184,12 @@
  * just treats the incoming fields as unconstrained, as it always did. */
 #define fields_established \
 	__ownership_attr("fields_established")
+/* A function-level postcondition for capacity helpers: when the function
+ * returns nonzero, *out >= used + additional, and that sum does not wrap.
+ * Callers rely on it after the call; the function's own body is checked to
+ * establish it on every nonzero return. */
+#define capacity_on_success(out, used, additional) \
+	__ownership_attr("capacity_on_success:" #out ":" #used ":" #additional)
 /* A bare, function-level marker: this function's return value is a real
  * result, not an advisory one, and must not be silently discarded.
  * tools/clang/FallibleResultChecker.cpp's spicule.FallibleResult reads this
@@ -256,6 +275,17 @@
  * result, at which point the disjointness would be false. */
 #define never_allocated \
 	__ownership_attr("never_allocated")
+
+/* A pointer that always holds a valid object: the analyzer reads it back
+ * as nonnull, and spicule.ValidPointer proves every store into it. Clang's
+ * _Nonnull, for the analyzer only: tcc does not know the qualifier, and a
+ * plain clang compile would then ask every other pointer in the same
+ * header for a nullability qualifier too. */
+#if defined(__clang_analyzer__)
+#define never_null _Nonnull
+#else
+#define never_null
+#endif
 
 #endif
 

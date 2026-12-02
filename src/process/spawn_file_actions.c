@@ -60,6 +60,7 @@ static struct __spawn_action *fa_push(posix_spawn_file_actions_t *fa)
 	 * fa->__cap > 0, which only holds after an earlier successful growth
 	 * already set it. Not expressible via nonnull on fa itself -- a fact
 	 * about one of fa's fields, not fa. */
+	if (!fa->__actions) { errno = ENOMEM; return 0; }
 	n = &fa->__actions[fa->__len++];
 	memset(n, 0, sizeof *n);
 	errno = e;

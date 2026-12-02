@@ -76,26 +76,15 @@ typedef union _G_fpos64_t {
  * awk.c, and others): reaching the `!f` failure branch through stdin's
  * spurious null case, with no real fopen() call anywhere on that path
  * to blame, reads as "errno read with no proven prior call".
- *
- * Restricted to __clang_analyzer__ for the same reason
- * include/ownership.h's own __ownership_attr is: no normal compile --
- * tcc (which does not know this Clang-only qualifier at all), plain
- * clang, or gcc -- reads or benefits from it, so it stays entirely out
- * of their view rather than risk any of them handling a type qualifier
- * they were never meant to see. */
-#if defined(__clang_analyzer__)
-#define __stdio_stream_nonnull _Nonnull
-#else
-#define __stdio_stream_nonnull
-#endif
+ * never_null (include/ownership.h) states it for the analyzer only. */
 /* never_allocated (include/ownership.h) states the pointer-identity half of
  * the same fact _Nonnull states above: being the addresses of three static
  * FILE objects, these are never a value fopen()/fdopen()/tmpfile()/popen()
  * returned either. That closes the sibling false positive in
  * tools/clang/AllocationLifetimeChecker.cpp. */
-extern FILE *__stdio_stream_nonnull const stdin never_allocated;
-extern FILE *__stdio_stream_nonnull const stdout never_allocated;
-extern FILE *__stdio_stream_nonnull const stderr never_allocated;
+extern FILE *never_null const stdin never_allocated;
+extern FILE *never_null const stdout never_allocated;
+extern FILE *never_null const stderr never_allocated;
 
 #define stdin  (stdin)
 #define stdout (stdout)
@@ -197,11 +186,17 @@ int puts(const char * withtok(null_terminated)) __attribute__((nonnull(1)));
 int printf(const char *__restrict, ...) __attribute__((nonnull(1)));
 int fprintf(FILE *__restrict, const char *__restrict, ...) __attribute__((nonnull(1, 2)));
 int sprintf(char *__restrict, const char *__restrict, ...) __attribute__((nonnull(1, 2)));
+/* Every failure path of snprintf()/vsnprintf() (src/stdio/printf.c:
+ * vsnprintf's size check and each place vfprintf_st() sets sk->bad) sets
+ * errno first, as POSIX requires, so spicule.ErrnoDiscipline may trust
+ * errno after a diagnosed failure. */
+grants_thread_token(errno_grounds)
 int snprintf(char *__restrict, size_t, const char *__restrict, ...) __attribute__((nonnull(3)));
 
 int vprintf(const char *__restrict, __isoc_va_list) __attribute__((nonnull(1)));
 int vfprintf(FILE *__restrict, const char *__restrict, __isoc_va_list) __attribute__((nonnull(1, 2)));
 int vsprintf(char *__restrict, const char *__restrict, __isoc_va_list) __attribute__((nonnull(1, 2)));
+grants_thread_token(errno_grounds)
 int vsnprintf(char *__restrict, size_t, const char *__restrict, __isoc_va_list) __attribute__((nonnull(3)));
 
 /* f is deliberately left unmarked: fscanf/vfscanf/vscanf only forward

@@ -8,8 +8,8 @@
  * (<sys/fcntl.h>, <sys/mman.h>, <sys/signal.h>, <sys/stat.h>, ...),
  * which are the same for arm64 and x86_64 unless noted.
  */
-#ifndef _SPICULE_DARWIN_ABI_H
-#define _SPICULE_DARWIN_ABI_H
+#ifndef SPICULE_DARWIN_ABI_H
+#define SPICULE_DARWIN_ABI_H
 
 #include <stdint.h>
 
@@ -145,6 +145,7 @@ struct dw_fstore {
 #define DW_TIOCGWINSZ 0x40087468UL
 #define DW_TIOCSWINSZ 0x80087467UL
 #define DW_TIOCGPGRP 0x40047477UL
+#define DW_TIOCGSID  0x40047463UL
 #define DW_TIOCSCTTY 0x20007461UL
 #define DW_TIOCPTYGRANT 0x20007454UL
 #define DW_TIOCPTYGNAME 0x40807453UL

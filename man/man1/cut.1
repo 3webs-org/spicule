@@ -76,11 +76,10 @@ character (\fI<tab>\fR by default, or the argument to
 .BR \-d ).
 .TP
 .B \-n
-Accepted as a recognized option token, but always refused with a
-usage error: rounding a byte selection
-.RB ( \-b )
-to the nearest character boundary is not implemented by this
-version.
+With
+.BR \-b ,
+write a complete character when its last byte is selected.
+Byte positions still refer to the original input line.
 .TP
 .B \-s
 Suppress lines with no delimiter character on them entirely, instead
@@ -147,7 +146,8 @@ next operand.
 A usage error: no mode (or more than one) was given, an invalid
 .IR list ,
 .B \-n
-was given,
+was combined with a mode other than
+.BR \-b ,
 .B \-d
 or
 .B \-s

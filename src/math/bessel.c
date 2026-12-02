@@ -191,6 +191,8 @@ static int jn_underflows(unsigned int n, double x) // NOLINT(bugprone-easily-swa
 #define RECURRENCE_ORDER_LIMIT 10000u
 
 static void airy_pair(double x, double *ai, double *bi)
+    __attribute__((nonnull(2, 3)));
+static void airy_pair(double x, double *ai, double *bi)
 {
 	const double ai0 = 0.35502805388781723926;
 	const double aip0 = -0.25881940379280679841;
@@ -265,6 +267,8 @@ static void large_order_uniform(unsigned int n, double x, double *j, double *y) 
 	*y = -factor * bi / nu13;
 }
 
+static void large_order(unsigned int n, double x, double *j, double *y)
+    __attribute__((nonnull(3, 4)));
 static void large_order(unsigned int n, double x, double *j, double *y)
 {
 	double nu = (double)n;

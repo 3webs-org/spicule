@@ -107,7 +107,8 @@ int __plat_fsync(__plat_handle_t h);
  * the success path, with no NULL check of either anywhere. pipe.c's one
  * real call site always passes `&r, &w`, the addresses of its own
  * locals, never NULL. */
-int __plat_pipe(__plat_handle_t *rp, __plat_handle_t *wp, int inheritable)
+int __plat_pipe(__plat_handle_t *rp, __plat_handle_t *wp, int inheritable,
+                unsigned long long *ino)
     __attribute__((nonnull(1, 2)));
 
 /* ---- src/unistd/sysconf.c ------------------------------------------------ */
@@ -147,7 +148,8 @@ int __plat_unlink(int dirfd, const char *path, int isdir);
  * gethostname.html's own contract has no error for "the name is
  * unknown", only for a `name` argument the front door (src/unistd/
  * gethostname.c) already validates before calling here. */
-void __plat_hostname(char *buf, size_t bufsz);
+void __plat_hostname(char *buf, size_t bufsz)
+    __attribute__((nonnull(1)));
 
 /* ---- src/unistd/getcwd.c ---------------------------------------------------- */
 
@@ -224,7 +226,8 @@ int __plat_link(int olddirfd, const char *oldpath, int newdirfd, const char *new
  * EINVAL from its own readlinkat(2)) has nothing to rule out and skips
  * this step entirely. Every reparse-point interpretation step (NTFS
  * symlink, junction, WSL symlink) lives here too, unchanged. */
-ssize_t __plat_readlink(int dirfd, const char *path, char *buf, size_t bufsz);
+ssize_t __plat_readlink(int dirfd, const char *path, char *buf, size_t bufsz)
+    __attribute__((nonnull(3)));
 
 /* symlinkat(): create a new symbolic link `linkpath` (relative to
  * `newdirfd`) whose contents are `target`, verbatim (not resolved).
@@ -270,6 +273,11 @@ void __plat_pgrp_publish_self(pid_t self);
 /* Has `pid` published itself as a process-group leader via
  * __plat_pgrp_publish_self()? */
 int __plat_pgrp_is_leader(pid_t pid);
+
+#ifdef __linux__
+pid_t __plat_getsid(pid_t pid);
+pid_t __plat_setsid(void);
+#endif
 
 /* Does a process with this pid exist, as far as this process can tell
  * (STATUS_ACCESS_DENIED counts as existing -- the process is there and

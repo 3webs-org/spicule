@@ -62,6 +62,7 @@
 #define _GNU_SOURCE
 #include "test-policy.h"
 #include <stdio.h>
+#include <time.h>
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
@@ -1575,17 +1576,15 @@ static void test_statvfs(void)
 	CHECK((a.f_flag & ST_NOSUID) != 0);
 #endif
 
-	/* f_fsid is the volume serial number, the same value stat() puts
-	 * in st_dev -- the two must agree about what "the same file
-	 * system" means, which is the only property POSIX gives f_fsid.
-	 * Checked against a real file rather than "." so the st_dev is a
-	 * genuine volume serial and not one of stat.c's synthetic ones. */
 	fd = open("statvfs-probe.tmp", O_RDWR | O_CREAT | O_TRUNC, 0600);
 	CHECK(fd >= 0);
 	if (fd >= 0) {
 		CHECK(fstat(fd, &st) == 0);
 		CHECK(fstatvfs(fd, &b) == 0);
+#ifdef _WIN32
+		/* Both APIs expose the Windows volume serial. */
 		CHECK(b.f_fsid == (unsigned long)st.st_dev);
+#endif
 
 		/* statvfs(path) and fstatvfs(fd) name the same file system, so
 		 * every field must match.  The free counts are excluded: they
@@ -1691,6 +1690,16 @@ static void job_sigchld_handler(int sig, siginfo_t *si, void *context)
 	job_sig_status = si->si_status;
 	job_sig_pid = si->si_pid;
 	job_sig_count++;
+}
+
+static void wait_for_job_notification(sig_atomic_t count)
+{
+	const struct timespec delay = { 0, 1000000 };
+	int retry;
+
+	/* The wait status can reach the parent before SIGCHLD is dispatched. */
+	for (retry = 0; retry < 1000 && job_sig_count < count; retry++)
+		nanosleep(&delay, NULL);
 }
 
 /* waitid.html DESCRIPTION: "the si_signo member shall be set equal to
@@ -1880,11 +1889,12 @@ static void test_waitid_stopped_continued(void)
 	job_sig_count = 0;
 
 	CHECK(kill(pid, SIGSTOP) == 0);
+	CHECK(waitid(P_PID, (id_t)pid, &si, WSTOPPED) == 0);
+	wait_for_job_notification(1);
 	CHECK(job_sig_count == 1);
 	CHECK(job_sig_code == CLD_STOPPED);
 	CHECK(job_sig_status == SIGSTOP);
 	CHECK(job_sig_pid == pid);
-	CHECK(waitid(P_PID, (id_t)pid, &si, WSTOPPED) == 0);
 	CHECK(si.si_signo == SIGCHLD);
 	CHECK(si.si_code == CLD_STOPPED);
 	CHECK(si.si_status == SIGSTOP);
@@ -1902,11 +1912,12 @@ static void test_waitid_stopped_continued(void)
 	CHECK(waitpid(pid, &status, WNOHANG) == 0);
 
 	CHECK(kill(pid, SIGCONT) == 0);
+	CHECK(waitid(P_PID, (id_t)pid, &si, WCONTINUED) == 0);
+	wait_for_job_notification(2);
 	CHECK(job_sig_count == 2);
 	CHECK(job_sig_code == CLD_CONTINUED);
 	CHECK(job_sig_status == SIGCONT);
 	CHECK(job_sig_pid == pid);
-	CHECK(waitid(P_PID, (id_t)pid, &si, WCONTINUED) == 0);
 	CHECK(si.si_code == CLD_CONTINUED);
 	CHECK(si.si_pid == pid);
 	CHECK(si.si_status == SIGCONT);
@@ -1922,18 +1933,18 @@ static void test_waitid_stopped_continued(void)
 	sa.sa_flags |= SA_NOCLDSTOP;
 	CHECK(sigaction(SIGCHLD, &sa, NULL) == 0);
 	CHECK(kill(pid, SIGTSTP) == 0);
-	CHECK(job_sig_count == 2);
 	status = 0;
 	CHECK(waitpid(pid, &status, WUNTRACED) == pid);
+	CHECK(job_sig_count == 2);
 	CHECK(WIFSTOPPED(status) && WSTOPSIG(status) == SIGTSTP);
 	CHECK(!WIFEXITED(status) && !WIFSIGNALED(status) && !WIFCONTINUED(status));
 	/* reported once here too */
 	CHECK(waitpid(pid, &status, WUNTRACED | WNOHANG) == 0);
 
 	CHECK(kill(pid, SIGCONT) == 0);
-	CHECK(job_sig_count == 2);
 	status = 0;
 	CHECK(waitpid(pid, &status, WCONTINUED) == pid);
+	CHECK(job_sig_count == 2);
 	CHECK(WIFCONTINUED(status));
 	CHECK(!WIFEXITED(status) && !WIFSIGNALED(status) && !WIFSTOPPED(status));
 

@@ -33,6 +33,8 @@
 #define NSS_LINE_MAX 512
 
 static int is_db_line(const char *line, const char *db, const char **restp)
+    __attribute__((nonnull(2)));
+static int is_db_line(const char *line, const char *db, const char **restp)
 {
 	size_t n = strlen(db);
 	const char *p = line;
@@ -51,6 +53,8 @@ static int is_db_line(const char *line, const char *db, const char **restp)
  * `[...]` bracket group as one opaque unit (see this file's own
  * banner). Returns the next real service token, or NULL at end of
  * line. *rest is advanced past the returned token. */
+static char *next_service_token(char **rest)
+    __attribute__((nonnull(1)));
 static char *next_service_token(char **rest)
 {
 	char *p = *rest;
@@ -74,6 +78,8 @@ static char *next_service_token(char **rest)
 }
 
 static int lc_eq(const char *a, const char *b)
+    __attribute__((nonnull(1, 2)));
+static int lc_eq(const char *a, const char *b)
 {
 	while (*a && *b) {
 		if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
@@ -82,6 +88,8 @@ static int lc_eq(const char *a, const char *b)
 	return *a == '\0' && *b == '\0';
 }
 
+static void default_order(const char *db, enum __nss_service *out, int max, int *n)
+    __attribute__((nonnull(1, 2, 4)));
 static void default_order(const char *db, enum __nss_service *out, int max, int *n)
 {
 	*n = 0;

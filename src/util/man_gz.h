@@ -25,6 +25,7 @@
 #define _SPICULE_UTIL_MAN_GZ_H
 
 #include <stddef.h>
+#include <ownership.h>
 
 /* True iff `data`'s first two bytes are gzip's own magic number (RFC
  * 1952 SS2.3.1, 0x1f 0x8b) -- a candidate man page is treated as
@@ -32,7 +33,8 @@
  * src/util/man.c's own man_read_page()), matching how a real gzip(1)
  * itself decides, since a compressed page need not be named ".gz" to
  * actually be compressed. `len` < 2 is never a match. */
-int man_looks_gzipped(const char *data, size_t len);
+int man_looks_gzipped(const char *data, size_t len)
+    __attribute__((nonnull(1)));
 
 /* Decompresses one RFC 1952 gzip member -- `in`/`inlen` starting at
  * the magic number -- into a fresh malloc'd buffer.
@@ -48,7 +50,7 @@ int man_looks_gzipped(const char *data, size_t len);
  * members back to back in one stream, but every real man page on a
  * real system is the product of one "gzip -9 page.1" invocation, one
  * member, so this is not a real-world gap. */
-int man_gunzip(const char *in, size_t inlen, char **out, size_t *outlen, const char **errmsg);
+int man_gunzip(const char *in, size_t inlen, char **out withtok(heap_allocated) out_only, size_t *outlen, const char **errmsg);
 
 #endif
 

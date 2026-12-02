@@ -13,6 +13,7 @@
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <string.h>
 #include "libc.h"
@@ -67,11 +68,19 @@ static int lock_op(__plat_handle_t h, int cmd, short type, long long off, long l
 	return __k_fcntl(__darwin_unbox(h), cmd, fl) < 0 ? __darwin_fail() : 0;
 }
 
-int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclusive, int *conflicting)
+int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclusive, int own_overlap, struct flock *result)
 {
 	struct dw_flock fl;
 	if (lock_op(h, DW_F_GETLK, exclusive ? DW_F_WRLCK : DW_F_RDLCK, off, len, &fl) < 0) return -1;
-	*conflicting = fl.l_type != DW_F_UNLCK;
+	(void)own_overlap;
+	result->l_type = fl.l_type == DW_F_UNLCK ? F_UNLCK :
+	                 fl.l_type == DW_F_WRLCK ? F_WRLCK : F_RDLCK;
+	if (result->l_type != F_UNLCK) {
+		result->l_whence = SEEK_SET;
+		result->l_start = fl.l_start;
+		result->l_len = fl.l_len;
+		result->l_pid = fl.l_pid;
+	}
 	return 0;
 }
 
