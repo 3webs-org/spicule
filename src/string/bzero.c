@@ -12,6 +12,7 @@ void bzero(void *s withtok(writable_span(n)), size_t n)
 #ifdef __APPLE__
 /* Clang can lower aggregate zero initialization to this Darwin ABI
  * symbol even in a freestanding build. */
+void __bzero(void *s withtok(writable_span(n)), size_t n);
 void __bzero(void *s withtok(writable_span(n)), size_t n)
 {
 	bzero(s, n);
