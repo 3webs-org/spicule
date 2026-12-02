@@ -161,8 +161,8 @@ static void pv_free_all(struct pv *p consume(internal_heap_allocated))
 	size_t i;
 	for (i = 0; i < p->n; i++) __free(p->v[i]);
 	__free((void *)p->v);
-	p->v = 0;
 	p->n = p->cap = 0;
+	p->v = 0;
 }
 
 /* Frees only the entries [from, n) (words *this* call itself added --
@@ -175,8 +175,8 @@ static void pv_free_from(struct pv *p, size_t from)
 	size_t i;
 	for (i = from; i < p->n; i++) __free(p->v[i]);
 	__free((void *)p->v);
-	p->v = 0;
 	p->n = p->cap = 0;
+	p->v = 0;
 }
 
 /* Allocate the caller-visible pointer vector and transfer the pointer
@@ -203,6 +203,7 @@ static char **pv_pack(struct pv *p, size_t offs)
 	for (i = 0; i < p->n; i++) v[offs + i] = p->v[i];
 	v[offs + p->n] = 0;
 	__free((void *)p->v);
+	p->n = p->cap = 0;
 	p->v = 0;
 	return v;
 }
@@ -1668,11 +1669,12 @@ static int expand_impl(const char *words, wordexp_t *pwordexp, int flags, int sh
 
 	{
 		size_t offs = (flags & WRDE_DOOFFS) ? pwordexp->we_offs : 0;
+		size_t words = out.n;
 		char **v = pv_pack(&out, offs);
 		if (!v) { rc = WRDE_NOSPACE; pack_failed = 1; goto fail; }
 		if (flags & WRDE_APPEND) __free((void *)pwordexp->we_wordv);
 		pwordexp->we_wordv = v;
-		pwordexp->we_wordc = out.n;
+		pwordexp->we_wordc = words;
 		if (!(flags & WRDE_DOOFFS) && !(flags & WRDE_APPEND)) pwordexp->we_offs = offs;
 	}
 	return 0;
@@ -1683,11 +1685,12 @@ fail:
 		/* RETURN VALUE: on WRDE_NOSPACE, we_wordc/we_wordv are updated
 		 * to reflect the words successfully expanded so far. */
 		size_t offs = (flags & WRDE_DOOFFS) ? pwordexp->we_offs : 0;
+		size_t words = out.n;
 		char **v = pack_failed ? 0 : pv_pack(&out, offs);
 		if (v) {
 			if (flags & WRDE_APPEND) __free((void *)pwordexp->we_wordv);
 			pwordexp->we_wordv = v;
-			pwordexp->we_wordc = out.n;
+			pwordexp->we_wordc = words;
 		} else {
 			/* Couldn't even allocate room to report partial success:
 			 * leave pwordexp as it was, freeing only what this call added. */
