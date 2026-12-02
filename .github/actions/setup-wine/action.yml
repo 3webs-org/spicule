@@ -24,7 +24,7 @@ runs:
     # rationale (no FlakeHub registration here, so the Determinate
     # installer's default FlakeHub login always fails).
     - name: Install Nix
-      uses: cachix/install-nix-action@v31
+      uses: cachix/install-nix-action@v32
       with:
         github_access_token: ${{ github.token }}
     - name: Set up Magic Nix Cache
