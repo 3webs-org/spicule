@@ -70,7 +70,7 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
 	ULONG disposition, options, attrs;
 	NTSTATUS st;
 	HANDLE h;
-	int created = 0;
+	int created = 0, truncate_after_open;
 
 	vfs = __vfs_resolve_at(dirfd, path);
 	if (vfs < 0) return -1;
@@ -95,6 +95,8 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
 	if (vfs == __VFS_CONSOLE || vfs == __VFS_NULL || vfs == __VFS_TTY) {
 		if ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) { errno = EEXIST; return -1; }
 		if (flags & O_DIRECTORY) { errno = ENOTDIR; return -1; }
+		/* The device already exists and has no regular-file contents. */
+		flags &= ~(O_CREAT | O_TRUNC);
 		path = vfs == __VFS_NULL ? "NUL" : "CON";
 		dirfd = AT_FDCWD;
 		*vfsout = vfs;
@@ -148,15 +150,25 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
 	if (flags & O_DIRECT) options |= FILE_NO_INTERMEDIATE_BUFFERING;
 
 	attrs = FILE_ATTRIBUTE_NORMAL;
-	/* open.html DESCRIPTION: mode is ANDed with the complement of umask.
-	 * NtCreateFile only applies its EA buffer when it creates the object,
-	 * so O_CREAT on an existing file cannot overwrite that file's mode. */
+	/* These attributes apply only to newly created files. */
 	if (flags & O_CREAT) {
 		if (!(mode & 0222)) attrs = FILE_ATTRIBUTE_READONLY;
 	}
 
-	st = create_or_open_with_mode(&h, access, &np.oa, &io, attrs, disposition,
+	/* On native NT, FILE_OVERWRITE_IF also applies creation metadata
+	 * when it opens an existing file. Open it without overwriting, then
+	 * truncate by handle to preserve both the mode and the file identity.
+	 * Wine already separates creation from overwrite in the helper. */
+	truncate_after_open = disposition == FILE_OVERWRITE_IF &&
+		!__nt_running_under_wine();
+	st = create_or_open_with_mode(&h, access, &np.oa, &io, attrs,
+	                              truncate_after_open ? FILE_OPEN_IF : disposition,
 	                              options, ea, ea_len, &created);
+	if (truncate_after_open && NT_SUCCESS(st) && io.Information != FILE_CREATED) {
+		FILE_END_OF_FILE_INFORMATION end = {0};
+		st = NtSetInformationFile(h, &io, &end, sizeof end, FileEndOfFileInformation);
+		if (!NT_SUCCESS(st)) NtClose(h);
+	}
 
 	/* A directory opened without O_DIRECTORY for reading: allowed by
 	 * POSIX (reads then fail with EISDIR); NT refuses FILE_NON_DIRECTORY
