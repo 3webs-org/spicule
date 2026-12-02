@@ -1472,10 +1472,11 @@ static int expand_impl(const char *words, wordexp_t *pwordexp, int flags, int sh
 		if (count && pwordexp->we_wordv) {
 			char *const *old = pwordexp->we_wordv + pwordexp->we_offs;
 			size_t bytes;
-			if (!__size_mul_checked(count, sizeof *out.v, &bytes)) {
+			if (count > (size_t)-1 / sizeof *out.v) {
 				errno = ENOMEM;
 				return WRDE_NOSPACE;
 			}
+			bytes = count * sizeof *out.v;
 			out.v = (char **)__malloc(bytes);
 			if (!out.v) { errno = ENOMEM; return WRDE_NOSPACE; }
 			unsafe_assume_readable_span(old, bytes);
