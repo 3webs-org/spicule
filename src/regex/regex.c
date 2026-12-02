@@ -1148,7 +1148,7 @@ int regexec(const regex_t *__restrict preg handle(regex_compiled), const char *_
 #define NERRMSGS 14	/* index 0 (unused) through REG_BADRPT (13) */
 
 struct errmsg {
-	const char *text;
+	char text[sizeof "repetition operator with nothing to repeat"];
 	size_t size;
 };
 
@@ -1182,7 +1182,7 @@ size_t regerror(int errcode, const regex_t *__restrict preg,
 
 	if (errcode >= 1 && errcode < NERRMSGS) msg = &errmsgs[errcode];
 
-	if (errbuf_size != 0) {
+	if (errbuf && errbuf_size != 0 && msg->size != 0) {
 		size_t n = msg->size < errbuf_size ? msg->size : errbuf_size;
 		for (size_t i = 0; i + 1 < n; i++) errbuf[i] = msg->text[i];
 		errbuf[n - 1] = '\0';

@@ -4700,6 +4700,9 @@ class ValidPointerChecker
     if (Type.isNull() || Type->isIncompleteType())
       return false;
     uint64_t Required = Ctx.getTypeAlign(Type);
+    // Every byte address has byte alignment, including symbolic offsets.
+    if (Required == Ctx.getCharWidth())
+      return true;
     RegionOffset Offset = Region->getAsOffset();
     if (!Offset.isValid())
       return false;

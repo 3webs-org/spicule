@@ -853,3 +853,13 @@ int fixed_union_member(struct union_record *record)
 	if (!record) return 0;
 	return record->payload.second;
 }
+
+static const struct {
+	char text[4];
+} byte_fields[] = { { "one" }, { "two" } };
+
+char byte_aligned_field(unsigned row, unsigned column)
+{
+	if (row >= 2 || column >= 4) return 0;
+	return byte_fields[row].text[column];
+}
