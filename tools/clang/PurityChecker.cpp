@@ -274,31 +274,31 @@ bool isPointerWriteTarget(const Expr *LHS) {
   if (isa<ArraySubscriptExpr>(LHS))
     return true;
   if (const auto *Member = dyn_cast<MemberExpr>(LHS))
-    return Member->isArrow();
+    return Member->isArrow() || isPointerWriteTarget(Member->getBase());
   return false;
 }
 
-// True only when Expression, after unwrapping any chain of nested array
-// subscripts, bottoms out directly at a local variable that is itself an
-// array OBJECT (not a pointer variable) -- the `byteset[i] |= ...` shape
-// strcspn()/strspn()'s BITOP macro uses to build a local bitmap in place
-// (src/string/strcspn.c, strspn.c). Deliberately narrower than
-// resolveBase()'s own Base::Local: a local *pointer* variable
-// (`int *p = &global; p[i] = x;` or `*p = x;`) is never trusted here,
-// since -- absent alias analysis, a disclosed limitation of this checker
-// -- there is no way to tell such a pointer apart from one that aliases a
-// global; only a true array object, whose storage can never be
-// reassigned to alias something else, is safe to trust this way.
-bool isLocalArrayWrite(const Expr *Expression) {
-  Expression = Expression->IgnoreParenCasts();
-  if (const auto *Subscript = dyn_cast<ArraySubscriptExpr>(Expression))
-    return isLocalArrayWrite(Subscript->getBase());
+// Follow only storage that is part of an automatic object. Dot members
+// and subscripts of actual arrays preserve that storage. An arrow or
+// subscript through a pointer may instead address caller or global memory.
+bool isLocalObject(const Expr *Expression) {
+  Expression = Expression->IgnoreParenImpCasts();
   if (const auto *Ref = dyn_cast<DeclRefExpr>(Expression)) {
     const auto *Var = dyn_cast<VarDecl>(Ref->getDecl());
-    return Var && !isa<ParmVarDecl>(Var) && !Var->hasGlobalStorage() &&
-           Var->getType()->isArrayType();
+    return Var && !isa<ParmVarDecl>(Var) && Var->hasLocalStorage();
+  }
+  if (const auto *Member = dyn_cast<MemberExpr>(Expression))
+    return !Member->isArrow() && isLocalObject(Member->getBase());
+  if (const auto *Subscript = dyn_cast<ArraySubscriptExpr>(Expression)) {
+    const Expr *Array = Subscript->getBase()->IgnoreParenImpCasts();
+    return Array->getType()->isArrayType() && isLocalObject(Array);
   }
   return false;
+}
+
+bool isLocalArrayWrite(const Expr *Expression) {
+  Expression = Expression->IgnoreParenImpCasts();
+  return Expression->getType()->isArrayType() && isLocalObject(Expression);
 }
 
 bool isDirectGlobalWriteTarget(const Expr *LHS) {
@@ -409,7 +409,7 @@ class PurityChecker : public Checker<check::ASTCodeBody> {
       if (isVolatileAccess(LHS)) {
         fail("accesses volatile state", Binary);
       } else if (isPointerWriteTarget(LHS)) {
-        if (!isLocalArrayWrite(LHS))
+        if (!isLocalObject(LHS))
           fail("writes through a pointer", Binary);
       } else if (isDirectGlobalWriteTarget(LHS)) {
         fail("writes to global or static state", Binary);
@@ -424,7 +424,7 @@ class PurityChecker : public Checker<check::ASTCodeBody> {
       if (isVolatileAccess(Sub)) {
         fail("accesses volatile state", Unary);
       } else if (isPointerWriteTarget(Sub)) {
-        if (!isLocalArrayWrite(Sub))
+        if (!isLocalObject(Sub))
           fail("writes through a pointer", Unary);
       } else if (isDirectGlobalWriteTarget(Sub)) {
         fail("writes to global or static state", Unary);

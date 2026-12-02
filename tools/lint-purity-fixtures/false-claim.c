@@ -136,3 +136,19 @@ int bad_ownership_name(int *p)
 	unsafe_assume_string_mutated(p); /* purity-expect */
 	return *p;
 }
+
+int bad_local_pointer_member(int *out, int value) __attribute__((pure));
+int bad_local_pointer_member(int *out, int value)
+{
+	struct { int *values; } scratch = {out};
+	scratch.values[0] = value; /* purity-expect */
+	return value;
+}
+
+int bad_memset_through_pointer_array(int *out) __attribute__((pure));
+int bad_memset_through_pointer_array(int *out)
+{
+	int *targets[1] = {out};
+	memset(targets[0], 0, sizeof *out); /* purity-expect */
+	return 0;
+}

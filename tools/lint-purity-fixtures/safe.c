@@ -106,3 +106,11 @@ int build_bitset(const char *s)
 		seen[(unsigned char)*s / 8] |= 1 << (*s % 8);
 	return seen[0];
 }
+
+int write_local_array_member(int i, int value) __attribute__((pure));
+int write_local_array_member(int i, int value)
+{
+	struct { int values[2]; } scratch = {{0}};
+	scratch.values[i & 1] = value;
+	return scratch.values[0];
+}
