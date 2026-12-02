@@ -84,7 +84,9 @@ static int pv_push(struct pv *p, char *s)
 		p->v = nv;
 		p->cap = nc;
 	}
-	p->v[p->n++] = s;
+	if (!p->v || p->n >= p->cap) { __free(s); errno = ENOMEM; return -1; }
+	p->v[p->n] = s;
+	p->n++;
 	return 0;
 }
 
@@ -512,6 +514,7 @@ static int comp_push(struct comp_list *cl, const char *start, size_t len,
 		cl->v = nv;
 		cl->cap = nc;
 	}
+	if (!cl->v || cl->n >= cl->cap) { errno = ENOMEM; return -1; }
 	cl->v[cl->n].start = start;
 	cl->v[cl->n].len = len;
 	cl->v[cl->n].kind = kind;
