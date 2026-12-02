@@ -304,12 +304,8 @@ static int do_glob(char *prefix withtok(readable_span(prefixcap)),
 		}
 		if (stat(newprefix, &st) != 0) return 0;
 		isdir = S_ISDIR(st.st_mode);
-		if ((flags & GLOB_MARK) && isdir) {
-			if (newlen + 1 < PATH_MAX) {
-				newprefix[newlen++] = '/';
-				newprefix[newlen] = 0;
-			}
-		}
+		if ((flags & GLOB_MARK) && isdir && newlen < sizeof newprefix - 1)
+			memcpy(newprefix + newlen, "/", 2);
 		return pv_push(out, xstrdup(newprefix)) ? -1 : 0;
 	} else {
 		const char *dirpath = preflen ? prefix : ".";
@@ -371,17 +367,8 @@ static int do_glob(char *prefix withtok(readable_span(prefixcap)),
 			} else {
 				int isdir = 0;
 				if ((flags & GLOB_MARK) && stat(newprefix, &st) == 0) isdir = S_ISDIR(st.st_mode);
-				if (isdir) {
-					if (newlen + 1 < PATH_MAX) {
-						/* The guard proves newlen+1 is valid here, but
-						 * inside this readdir() loop the checker's loop
-						 * widening forgets the per-iteration bound across
-						 * the back-edge; a manual span axiom doesn't help
-						 * (measured). Left open. */
-						newprefix[newlen++] = '/';
-						newprefix[newlen] = 0;
-					}
-				}
+				if (isdir && newlen < sizeof newprefix - 1)
+					memcpy(newprefix + newlen, "/", 2);
 				if (pv_push(out, xstrdup(newprefix))) { rc = -1; break; }
 			}
 			errno = 0;
