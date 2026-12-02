@@ -33,6 +33,7 @@ int fstat(int fd, struct stat *st)
 	int result;
 	if (!f) return -1;
 	if (f->vfs && !f->vfs_native) return __vfs_stat(f->vfs, st);
+	if (f->type == __FD_PIPE && f->pipe_ino) return __plat_fstat_pipe(f->pipe_ino, st);
 	result = __plat_fstat(f->h, f->type, st);
 	/* Wine does not retain the $LXMOD EA supplied to NtCreateFile.  A
 	 * shm descriptor carries the mode read from its private namespace

@@ -10,6 +10,7 @@ int strerror_r(int err, char *buf withtok(writable_span(buflen)),
 {
 	const char *msg = __strerror_msg(err);
 	size_t l = strlen(msg);
+	if (!buf) return ERANGE;
 	if (l >= buflen) {
 		if (buflen) {
 			memmove(buf, msg, buflen-1);

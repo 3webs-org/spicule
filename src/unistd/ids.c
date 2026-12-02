@@ -134,6 +134,7 @@ int getgroups(int n, gid_t *g withtok(writable_elements(n)))
 	if (n != 0) { unsafe_assume_pointer_nonnull(g); g[0] = getegid(); }
 	return held;
 }
+#ifndef __APPLE__
 /* The group and session this process is in; see the banner for why they
  * start at 1 and how group-leader transitions are published. */
 static pid_t pgid = 1;
@@ -217,18 +218,29 @@ pid_t setpgrp(void)
  * distinguishes a controlling one, so there's no state to drop. */
 pid_t setsid(void)
 {
+#ifdef __linux__
+	pid_t session = __plat_setsid();
+	if (session >= 0) sid = pgid = session;
+	return session;
+#else
 	pid_t self = getpid();
 	if (pgid == self) { errno = EPERM; return -1; }
 	sid = pgid = self;
 	publish_own_process_group();
 	return pgid;
+#endif
 }
 
 pid_t getsid(pid_t p)
 {
+#ifdef __linux__
+	return __plat_getsid(p);
+#else
 	if (!pid_exists(p)) { errno = ESRCH; return -1; }
 	return sid;
+#endif
 }
+#endif
 /* Whether chown actually sets anything is a per-backend question: NT has
  * no POSIX owner/group (st_uid/st_gid just report this process's own
  * IDs, see the banner), so __plat_chown()/__plat_fchown()'s NT side

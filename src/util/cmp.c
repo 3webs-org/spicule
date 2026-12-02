@@ -70,7 +70,7 @@
 #define CMP_CHUNK 65536
 
 struct cmp_file {
-	FILE *f;
+	FILE *never_null f;
 	int is_stdin;
 };
 
@@ -80,6 +80,8 @@ struct cmp_file {
  * reports the fopen() branch below as "not freed before function exit"
  * along a merged path where it (impossibly) aliases stdin -- every real
  * caller closes it via cmp_close() below, on every return path. */
+static int cmp_open(struct cmp_file *cf, const char *path)
+    __attribute__((nonnull(1, 2)));
 static int cmp_open(struct cmp_file *cf, const char *path)
 {
 	if (strcmp(path, "-") == 0) {
@@ -92,6 +94,8 @@ static int cmp_open(struct cmp_file *cf, const char *path)
 	return cf->f != 0;
 }
 
+static void cmp_close(struct cmp_file *cf)
+    __attribute__((nonnull(1)));
 static void cmp_close(struct cmp_file *cf)
 {
 	if (cf->f && !cf->is_stdin) (void)fclose(cf->f);

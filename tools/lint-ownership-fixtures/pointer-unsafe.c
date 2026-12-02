@@ -230,3 +230,76 @@ int fd_get_after_intervening_call_is_still_flagged(void *handle)
 	f->state = 2; /* ownership-expect: pointer-null */
 	return fd;
 }
+
+/* The caller side of __attribute__((nonnull)): a possibly-null argument is
+ * reported, not just a provably null one. */
+static int nonnull_first_byte(const char *s) __attribute__((nonnull(1)));
+static int nonnull_first_byte(const char *s) { return s[0]; }
+int passes_unchecked_pointer(const char *maybe)
+{
+	return nonnull_first_byte(maybe); /* ownership-expect: pointer-null (nothing proves maybe nonnull) */
+}
+
+/* A nonnull parameter the body reassigns is no longer covered by its
+ * declaration. */
+const char *maybe_other(void);
+static int forwards_reassigned(const char *s) __attribute__((nonnull(1)));
+static int forwards_reassigned(const char *s)
+{
+	s = maybe_other();
+	return nonnull_first_byte(s); /* ownership-expect: pointer-null (s was reassigned to a possibly-null value) */
+}
+
+/* Once main reassigns argv, the guarantee no longer covers it. */
+char **maybe_argv(void);
+static int takes_argv(int argc, char **argv) __attribute__((nonnull(2)));
+static int takes_argv(int argc, char **argv) { return argc > 0 && argv[0] != 0; }
+int main(int argc, char **argv)
+{
+	argv = maybe_argv();
+	return takes_argv(argc, argv); /* ownership-expect: pointer-null (argv was reassigned to a possibly-null value) */
+}
+
+/* A _Nonnull field is read back as nonnull, so a store of a value nothing
+ * proves nonnull is reported. */
+struct nonnull_holder { char **_Nonnull words; };
+void stores_unchecked(struct nonnull_holder *h, char **maybe) __attribute__((nonnull(1)));
+void stores_unchecked(struct nonnull_holder *h, char **maybe)
+{
+	h->words = maybe; /* ownership-expect: pointer-null (maybe may be null) */
+}
+
+/* An initializer list binds every field at once: a missing or possibly
+ * null value for a _Nonnull field is reported the same way. */
+struct nonnull_pair { char **_Nonnull words; int n; };
+int inits_unchecked(char **maybe)
+{
+	struct nonnull_pair p = { maybe, 1 }; /* ownership-expect: pointer-null (maybe may be null) */
+	return p.n;
+}
+int inits_zeroed(void)
+{
+	struct nonnull_pair p = { 0 }; /* ownership-expect: pointer-null (words left zero) */
+	return p.n;
+}
+
+struct union_record {
+	int header;
+	union {
+		int tag;
+		struct { int first, second; } payload;
+	};
+};
+
+int union_member_outside_allocation(void)
+{
+	struct union_record *record = __malloc(sizeof(int));
+	if (!record) return 0;
+	return record->payload.second; /* ownership-expect: pointer-extent */
+}
+
+int union_member_at_unproved_index(struct union_record *record, int index)
+{
+	if (!record) return 0;
+	return record[index].payload.second; /* ownership-expect: pointer-extent */
+}

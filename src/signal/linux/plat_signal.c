@@ -54,6 +54,7 @@
  * offset. */
 #if defined(__aarch64__)
 #define SYS_eventfd2          19
+#define SYS_fcntl             25
 #define SYS_ppoll             73
 #define SYS_read              63
 #define SYS_write             64
@@ -69,6 +70,7 @@
 #define SYS_mmap_ps           222
 #elif defined(__x86_64__)
 #define SYS_eventfd2          290
+#define SYS_fcntl             72
 #define SYS_ppoll             271
 #define SYS_read              0
 #define SYS_write             1
@@ -86,6 +88,7 @@
 #define SYS_mmap_ps           9
 #elif defined(__i386__)
 #define SYS_eventfd2          328
+#define SYS_fcntl               55
 #define SYS_ppoll             309
 #define SYS_read                3
 #define SYS_write               4
@@ -113,12 +116,10 @@
  * distinct from spicule's -nostdinc <errno.h>, so `errno = (int)-ret`
  * below needs the raw kernel [-4095,-1]-encodes-errno value directly,
  * whichever arch's raw instruction below provides it. */
-#include <stdarg.h>
 #if defined(__aarch64__)
-static long syscall(long number, ...)
+static long raw_syscall(long number, long a1, long a2, long a3,
+                        long a4, long a5, long a6) // NOLINT(bugprone-easily-swappable-parameters) -- syscall registers have fixed ABI positions
 {
-	va_list ap;
-	long a1, a2, a3, a4, a5, a6;
 	register long x8 __asm__("x8");
 	register long x0 __asm__("x0");
 	register long x1 __asm__("x1");
@@ -126,11 +127,6 @@ static long syscall(long number, ...)
 	register long x3 __asm__("x3");
 	register long x4 __asm__("x4");
 	register long x5 __asm__("x5");
-
-	va_start(ap, number);
-	a1 = va_arg(ap, long); a2 = va_arg(ap, long); a3 = va_arg(ap, long);
-	a4 = va_arg(ap, long); a5 = va_arg(ap, long); a6 = va_arg(ap, long);
-	va_end(ap);
 
 	x8 = number; x0 = a1; x1 = a2; x2 = a3; x3 = a4; x4 = a5; x5 = a6;
 	__asm__ volatile("svc #0"
@@ -140,18 +136,13 @@ static long syscall(long number, ...)
 	return x0;
 }
 #elif defined(__x86_64__)
-static long syscall(long number, ...)
+static long raw_syscall(long number, long a1, long a2, long a3,
+                        long a4, long a5, long a6)
 {
-	va_list ap;
-	long a1, a2, a3, a4, a5, a6, ret;
+	long ret;
 	register long r10 __asm__("r10");
 	register long r8  __asm__("r8");
 	register long r9  __asm__("r9");
-
-	va_start(ap, number);
-	a1 = va_arg(ap, long); a2 = va_arg(ap, long); a3 = va_arg(ap, long);
-	a4 = va_arg(ap, long); a5 = va_arg(ap, long); a6 = va_arg(ap, long);
-	va_end(ap);
 
 	r10 = a4; r8 = a5; r9 = a6;
 	__asm__ volatile("syscall"
@@ -161,17 +152,11 @@ static long syscall(long number, ...)
 	return ret;
 }
 #elif defined(__i386__)
-static long syscall(long number, ...)
+static long raw_syscall(long number, long a1, long a2, long a3,
+                        long a4, long a5, long a6)
 {
-	va_list ap;
-	long args[7];
+	long args[7] = {number, a1, a2, a3, a4, a5, a6};
 	long ret;
-
-	va_start(ap, number);
-	args[0] = number;
-	args[1] = va_arg(ap, long); args[2] = va_arg(ap, long); args[3] = va_arg(ap, long);
-	args[4] = va_arg(ap, long); args[5] = va_arg(ap, long); args[6] = va_arg(ap, long);
-	va_end(ap);
 
 	__asm__ volatile(
 		"pushl %%ebp\n\t"
@@ -210,6 +195,7 @@ static int is_sys_error(long ret)
  */
 #define EFD_SEMAPHORE_LX 1
 #define EFD_CLOEXEC_LX   02000000
+#define F_DUPFD_CLOEXEC_LX 1030
 
 static int unbox(__plat_handle_t h) { return (int)((long)h - 1); }
 /* __plat_handle_t is an opaque one-word carrier shared with the NT
@@ -225,24 +211,26 @@ static __plat_handle_t box(int fd) { return unsafe_assume_valid_pointer((__plat_
  * kernel gave this eventfd, and the next open()/dup() landing there closes
  * the real fd out from under wake_event without this library knowing.
  * Confirmed as a real bug via strace: a later dup3() silently clobbering
- * this eventfd's fd. __fd_install() below closes that gap. */
+ * this eventfd's fd. Register it at the descriptor the kernel assigned,
+ * and leave any closed standard descriptor available to the application. */
 __plat_handle_t __plat_sigevent_create(int initially_signalled)
 {
-	long ret = syscall(SYS_eventfd2, (long)(initially_signalled ? 1 : 0),
-	                   (long)(EFD_SEMAPHORE_LX | EFD_CLOEXEC_LX));
-	int fd;
+	long ret = raw_syscall(SYS_eventfd2, (long)(initially_signalled ? 1 : 0),
+	                   (long)(EFD_SEMAPHORE_LX | EFD_CLOEXEC_LX), 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) return __PLAT_HANDLE_NULL;
-	/* ret is the eventfd2(2) syscall's own return-register value, just
-	 * proven a real success (not an encoded -errno) by is_sys_error()
-	 * immediately above; a successful eventfd2(2) returns a small
-	 * nonnegative file descriptor number by the Linux syscall ABI's own
-	 * contract. HANDLE is void* only because this internal
-	 * __fd_install() signature is still NT-shaped (this file's own
-	 * banner above); on this backend it carries the plain descriptor
-	 * number, never dereferenced. */
-	fd = __fd_install(unsafe_assume_valid_pointer((HANDLE)(long)ret), O_CLOEXEC, 0);
-	if (fd < 0) { syscall(SYS_close, ret, 0L, 0L, 0L, 0L, 0L); return __PLAT_HANDLE_NULL; }
-	return box(fd);
+	if (ret < 3) {
+		long moved = raw_syscall(SYS_fcntl, ret, (long)F_DUPFD_CLOEXEC_LX, 3L, 0L, 0L, 0L);
+		raw_syscall(SYS_close, ret, 0L, 0L, 0L, 0L, 0L);
+		if (is_sys_error(moved)) return __PLAT_HANDLE_NULL;
+		ret = moved;
+	}
+	if (ret >= FD_MAX) {
+		raw_syscall(SYS_close, ret, 0L, 0L, 0L, 0L, 0L);
+		return __PLAT_HANDLE_NULL;
+	}
+	__plat_handle_t h = box((int)ret);
+	__fd_install_at((int)ret, h, O_CLOEXEC, 0);
+	return h;
 }
 
 /* wake_event's "post" operation -- __plat_event_set() (a different
@@ -253,7 +241,7 @@ __plat_handle_t __plat_sigevent_create(int initially_signalled)
 int __plat_sigevent_set(__plat_handle_t ev)
 {
 	unsigned long long one = 1;
-	long ret = syscall(SYS_write, (long)unbox(ev), (long)&one, 8L, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_write, (long)unbox(ev), (long)&one, 8L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -293,20 +281,20 @@ void __plat_signal_wait(__plat_handle_t wake_event, int has_timeout, long long t
 		} else {
 			tsp = 0;
 		}
-		if (syscall(SYS_ppoll, &pfd, 1L, tsp, 0L, 0L) > 0 && (pfd.revents & POLLIN))
-			syscall(SYS_read, (long)fd, &val, 8L); /* consume one unit -- auto-reset */
+		if (raw_syscall(SYS_ppoll, (long)&pfd, 1L, (long)tsp, 0L, 0L, 0L) > 0 && (pfd.revents & POLLIN))
+			raw_syscall(SYS_read, (long)fd, (long)&val, 8L, 0L, 0L, 0L); /* consume one unit -- auto-reset */
 		return;
 	}
 	if (has_timeout) {
 		ns = magnitude * 100LL;
 		ts.tv_sec = (time_t)(ns / 1000000000LL); ts.tv_nsec = (long)(ns % 1000000000LL);
-		syscall(SYS_nanosleep, &ts, 0L);
+		raw_syscall(SYS_nanosleep, (long)&ts, 0L, 0L, 0L, 0L, 0L);
 		return;
 	}
 	/* Neither a timeout nor an event: the same fixed 100ms fallback the
 	 * NT backend uses (src/signal/nt/plat_signal.c). */
 	ts.tv_sec = 0; ts.tv_nsec = 100000000L;
-	syscall(SYS_nanosleep, &ts, 0L);
+	raw_syscall(SYS_nanosleep, (long)&ts, 0L, 0L, 0L, 0L, 0L);
 }
 
 /* Both real call sites (signal.c's stop-event handling) hand this a
@@ -338,8 +326,8 @@ int __plat_process_suspend_self(void)
 	/* Cannot be kill(0, SIGSTOP): pid 0 as a kill(2) target means "every
 	 * process in my process group", not "myself", so the real pid is
 	 * needed. */
-	long pid = syscall(SYS_getpid);
-	long ret = syscall(SYS_kill, pid, (long)SIGSTOP);
+	long pid = raw_syscall(SYS_getpid, 0L, 0L, 0L, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_kill, pid, (long)SIGSTOP, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -353,11 +341,11 @@ int __plat_process_suspend_self(void)
 int __plat_process_suspend(__plat_handle_t h)
 {
 	long pid = (long)(int)(long)h;
-	long fd = syscall(SYS_pidfd_open, pid, 0L);
+	long fd = raw_syscall(SYS_pidfd_open, pid, 0L, 0L, 0L, 0L, 0L);
 	long ret;
 	if (is_sys_error(fd)) { errno = (int)-fd; return -1; }
-	ret = syscall(SYS_pidfd_send_signal, fd, (long)SIGSTOP, 0L, 0L);
-	syscall(SYS_close, fd, 0L, 0L, 0L, 0L, 0L);
+	ret = raw_syscall(SYS_pidfd_send_signal, fd, (long)SIGSTOP, 0L, 0L, 0L, 0L);
+	raw_syscall(SYS_close, fd, 0L, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -382,7 +370,7 @@ int __plat_kill_open(pid_t pid, int want_suspend_resume, __plat_handle_t *out) /
 	 * can already signal needs no separate right. */
 	long ret;
 	(void)want_suspend_resume;
-	ret = syscall(SYS_kill, (long)pid, 0L);
+	ret = raw_syscall(SYS_kill, (long)pid, 0L, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) {
 		errno = ((int)-ret == EPERM) ? EPERM : ESRCH;
 		return -1;
@@ -412,12 +400,12 @@ int __plat_kill_terminate(__plat_handle_t h, int exitcode)
 	 *
 	 * `h` is the bare pid, same as __plat_process_suspend() above. */
 	long pid = (long)(int)(long)h;
-	long fd = syscall(SYS_pidfd_open, pid, 0L);
+	long fd = raw_syscall(SYS_pidfd_open, pid, 0L, 0L, 0L, 0L, 0L);
 	long ret;
 	int sig = __IS_SIGNAL_EXIT(exitcode) ? (exitcode & 0x7f) : SIGKILL;
 	if (is_sys_error(fd)) { errno = (int)-fd; return -1; }
-	ret = syscall(SYS_pidfd_send_signal, fd, (long)sig, 0L, 0L);
-	syscall(SYS_close, fd, 0L, 0L, 0L, 0L, 0L);
+	ret = raw_syscall(SYS_pidfd_send_signal, fd, (long)sig, 0L, 0L, 0L, 0L);
+	raw_syscall(SYS_close, fd, 0L, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -434,7 +422,7 @@ int __plat_segv_code(void *addr)
 	 * page size would only over-round the address, never misclassify past
 	 * the actual boundary. */
 	unsigned long page = (unsigned long)addr & ~(unsigned long)0xFFF;
-	long ret = syscall(SYS_msync, (void *)page, (unsigned long)4096, 4 /* MS_ASYNC */);
+	long ret = raw_syscall(SYS_msync, (long)page, 4096L, 4L /* MS_ASYNC */, 0L, 0L, 0L);
 	if (is_sys_error(ret) && (int)-ret == ENOMEM) return SEGV_MAPERR;
 	return SEGV_ACCERR;
 }
@@ -480,6 +468,8 @@ struct kernel_sigaction {
  * aarch64/x86_64, a two-word array on i386) -- one small helper instead
  * of duplicating an #if at each of this file's three real call sites. */
 static void kernel_sigaction_zero_mask(struct kernel_sigaction *act)
+    __attribute__((nonnull(1)));
+static void kernel_sigaction_zero_mask(struct kernel_sigaction *act)
 {
 #if defined(__i386__)
 	act->k_mask[0] = 0;
@@ -496,7 +486,7 @@ void __plat_sig_sync_kernel(int sig, int ignore)
 	act.k_flags = 0;
 	act.k_restorer = 0;
 	kernel_sigaction_zero_mask(&act);
-	syscall(SYS_rt_sigaction, (long)sig, &act, 0L, (long)RT_SIGSETSIZE);
+	raw_syscall(SYS_rt_sigaction, (long)sig, (long)&act, 0L, (long)RT_SIGSETSIZE, 0L, 0L);
 }
 
 void __plat_sig_default_terminate(int sig)
@@ -546,14 +536,14 @@ void __plat_sig_default_terminate(int sig)
 	act.k_flags = 0;
 	act.k_restorer = 0;
 	kernel_sigaction_zero_mask(&act);
-	syscall(SYS_rt_sigaction, (long)sig, &act, 0L, (long)RT_SIGSETSIZE);
+	raw_syscall(SYS_rt_sigaction, (long)sig, (long)&act, 0L, (long)RT_SIGSETSIZE, 0L, 0L);
 
 	for (i = 0; i < RT_SIGSETSIZE; i++) mask[i] = 0;
 	mask[(sig - 1) / 8] = (unsigned char)(1U << ((sig - 1) % 8));
-	syscall(SYS_rt_sigprocmask, (long)SIG_UNBLOCK, (long)mask, 0L, (long)RT_SIGSETSIZE);
+	raw_syscall(SYS_rt_sigprocmask, (long)SIG_UNBLOCK, (long)mask, 0L, (long)RT_SIGSETSIZE, 0L, 0L);
 
-	pid = syscall(SYS_getpid);
-	syscall(SYS_kill, pid, (long)sig);
+	pid = raw_syscall(SYS_getpid, 0L, 0L, 0L, 0L, 0L, 0L);
+	raw_syscall(SYS_kill, pid, (long)sig, 0L, 0L, 0L, 0L);
 }
 
 /* arch/aarch64/src/sigreturn_trampoline.S has the real SA_RESTORER ABI
@@ -591,7 +581,7 @@ static void real_dispatch(int sig, siginfo_t *info, void *ucontext)
 {
 	(void)ucontext;
 	__sig_lock();
-	__raise_internal_info(sig, info);
+	__sig_dispatch_kernel(sig, info);
 	__sig_unlock();
 }
 
@@ -608,7 +598,7 @@ void __plat_sig_install_real_handler(int sig)
 	act.k_flags = SA_SIGINFO | SA_RESTORER;
 	act.k_restorer = __spicule_sigreturn_trampoline;
 	kernel_sigaction_zero_mask(&act);
-	syscall(SYS_rt_sigaction, (long)sig, &act, 0L, (long)RT_SIGSETSIZE);
+	raw_syscall(SYS_rt_sigaction, (long)sig, (long)&act, 0L, (long)RT_SIGSETSIZE, 0L, 0L);
 }
 
 void __plat_sig_install_fault_handlers(void)
@@ -653,7 +643,7 @@ int __plat_sig_deliverable_to_other_process(void)
 /* name is required: name->Length is dereferenced unconditionally with no
  * guard. buf writes are bounds-checked via `j < bufsz - 1` at every step. */
 static void stop_event_path(const struct _UNICODE_STRING *name, char *buf, size_t bufsz)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 static void stop_event_path(const struct _UNICODE_STRING *name, char *buf, size_t bufsz)
 {
 	static const char prefix[] = "/tmp/.spicule-stopev.";
@@ -671,24 +661,27 @@ static void stop_event_path(const struct _UNICODE_STRING *name, char *buf, size_
  * MAP_SHARED mapping plus whether THIS call created it. */
 static int open_shared_stop_event(const struct _UNICODE_STRING *name, int *created,
                                   struct spicule_linux_sync **out)
+    __attribute__((nonnull(1, 2, 3)));
+static int open_shared_stop_event(const struct _UNICODE_STRING *name, int *created,
+                                  struct spicule_linux_sync **out)
 {
 	char path[128];
 	long fd, r;
 
 	stop_event_path(name, path, sizeof path);
-	fd = syscall(SYS_openat_ps, (long)AT_FDCWD_PS, (long)path,
+	fd = raw_syscall(SYS_openat_ps, (long)AT_FDCWD_PS, (long)path,
 	            (long)(O_RDWR_PS | O_CREAT_PS | O_EXCL_PS), 0600L, 0L, 0L);
 	if (is_sys_error(fd)) {
 		*created = 0;
-		fd = syscall(SYS_openat_ps, (long)AT_FDCWD_PS, (long)path, (long)O_RDWR_PS, 0L, 0L, 0L);
+		fd = raw_syscall(SYS_openat_ps, (long)AT_FDCWD_PS, (long)path, (long)O_RDWR_PS, 0L, 0L, 0L);
 		if (is_sys_error(fd)) { errno = (int)-fd; return -1; }
 	} else {
 		*created = 1;
-		syscall(SYS_ftruncate_ps, fd, (long)sizeof(struct spicule_linux_sync), 0L, 0L, 0L, 0L);
+		raw_syscall(SYS_ftruncate_ps, fd, (long)sizeof(struct spicule_linux_sync), 0L, 0L, 0L, 0L);
 	}
-	r = syscall(SYS_mmap_ps, 0L, (long)sizeof(struct spicule_linux_sync),
+	r = raw_syscall(SYS_mmap_ps, 0L, (long)sizeof(struct spicule_linux_sync),
 	           (long)(PROT_READ_PS | PROT_WRITE_PS), (long)MAP_SHARED_PS, fd, 0L);
-	syscall(SYS_close, fd, 0L, 0L, 0L, 0L, 0L);
+	raw_syscall(SYS_close, fd, 0L, 0L, 0L, 0L, 0L);
 	if (is_sys_error(r)) { errno = (int)-r; return -1; }
 	/* mmap(2) returns the mapped address in a signed machine-word
 	 * syscall register; this backing store's whole point is being
@@ -723,6 +716,8 @@ int __plat_stop_event_probe(const struct _UNICODE_STRING *name, __plat_handle_t 
 /* Builds "/proc/<pid>/status" into buf. pid is always a real, positive
  * pid_t here: kill()'s pid<=0 arms are handled before this is reached. */
 static void proc_status_path(pid_t pid, char *buf, size_t bufsz)
+    __attribute__((nonnull(2)));
+static void proc_status_path(pid_t pid, char *buf, size_t bufsz)
 {
 	static const char prefix[] = "/proc/";
 	static const char suffix[] = "/status";
@@ -746,6 +741,8 @@ static void proc_status_path(pid_t pid, char *buf, size_t bufsz)
  * beginning with `field` ("SigCgt:" or "SigIgn:", proc(5)) and reports bit
  * (sig-1) of the hex bitmask that follows. Returns 0 (safe default: "not
  * proven nondefault") if `field` is never found. */
+static int status_field_bit(const char *buf, long n, const char *field, int sig)
+    __attribute__((nonnull(1, 3)));
 static int status_field_bit(const char *buf, long n, const char *field, int sig)
 {
 	long flen = 0, i;
@@ -788,15 +785,15 @@ int __plat_sig_remote_disposition_nondefault(pid_t pid, int sig)
 	if (pid <= 0 || sig < 1 || sig > 64) return 0;
 
 	proc_status_path(pid, path, sizeof path);
-	fd = syscall(SYS_openat_ps, (long)AT_FDCWD_PS, (long)path, 0L, 0L, 0L, 0L);
+	fd = raw_syscall(SYS_openat_ps, (long)AT_FDCWD_PS, (long)path, 0L, 0L, 0L, 0L);
 	if (is_sys_error(fd)) return 0;
 
 	while (got < (long)sizeof buf) {
-		r = syscall(SYS_read, fd, (long)&buf[got], (long)(sizeof buf - (size_t)got), 0L, 0L, 0L);
+		r = raw_syscall(SYS_read, fd, (long)&buf[got], (long)(sizeof buf - (size_t)got), 0L, 0L, 0L);
 		if (is_sys_error(r) || r == 0) break;
 		got += r;
 	}
-	syscall(SYS_close, fd, 0L, 0L, 0L, 0L, 0L);
+	raw_syscall(SYS_close, fd, 0L, 0L, 0L, 0L, 0L);
 
 	if (status_field_bit(buf, got, "SigCgt:", sig)) return 1;
 	return status_field_bit(buf, got, "SigIgn:", sig);

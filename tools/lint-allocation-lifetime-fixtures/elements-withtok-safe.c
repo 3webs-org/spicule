@@ -32,7 +32,8 @@ void fixed_storage_add_line(void)
 	t.v = storage;
 	t.n = 0;
 	t.cap = 4;
-	(void)add_line(&t);
+	if (add_line(&t))
+		free(storage[0]);
 }
 
 /* Caller side: a call whose own callee parameter carries

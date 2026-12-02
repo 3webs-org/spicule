@@ -29,11 +29,11 @@
 #include "ownership_stubs.h"
 
 struct pwd_fields {
-	char *name;
+	char *never_null name;
 	char *uid_s;
 	char *gid_s;
-	char *home;
-	char *shell;
+	char *never_null home;
+	char *never_null shell;
 };
 
 /* split_passwd_line(): splits `line` (one /etc/passwd record from
@@ -74,7 +74,7 @@ static int split_passwd_line(char *line, struct pwd_fields *f)
  * ERANGE/needp contract this mirrors exactly. */
 static int fill_from_fields(struct passwd *pw, const struct pwd_fields *f,
                              char *buf, size_t bufsz, size_t *needp)
-    __attribute__((nonnull(1, 2)));
+    __attribute__((nonnull(1, 2, 3)));
 static int fill_from_fields(struct passwd *pw, const struct pwd_fields *f,
                              char *buf, size_t bufsz, size_t *needp)
 {
@@ -119,7 +119,7 @@ enum match_kind { MATCH_NAME, MATCH_UID };
  * (found), or ERANGE (found, buf too small, *needp set). */
 static int scan_passwd(enum match_kind kind, const char *name, uid_t uid,
                         struct passwd *pw, char *buf, size_t bufsz, size_t *needp)
-    __attribute__((nonnull(4)));
+    __attribute__((nonnull(4, 5)));
 static int scan_passwd(enum match_kind kind, const char *name, uid_t uid,
                         struct passwd *pw, char *buf, size_t bufsz, size_t *needp)
 {
@@ -135,9 +135,9 @@ static int scan_passwd(enum match_kind kind, const char *name, uid_t uid,
 	while (getline(&line, &linesz, f) != -1) {
 		struct pwd_fields fl;
 
-		if (!split_passwd_line(line, &fl)) continue;
+		if (!line || !split_passwd_line(line, &fl)) continue;
 		if (kind == MATCH_NAME) {
-			if (strcmp(fl.name, name) != 0) continue;
+			if (!name || strcmp(fl.name, name) != 0) continue;
 		} else {
 			if ((uid_t)strtoul(fl.uid_s, NULL, 10) != uid) continue;
 		}
@@ -245,19 +245,21 @@ void endpwent(void)
 struct passwd *getpwent(void)
 {
 	int saved_errno = errno;
+	FILE *stream;
 
 	if (!g_pwent_open_tried) {
 		g_pwent_open_tried = 1;
 		if (passwd_files_enabled()) g_pwent_f = fopen(__NSS_PASSWD_PATH(), "r");
 	}
 	if (!g_pwent_f) { errno = saved_errno; return 0; }
+	stream = g_pwent_f;
 
-	while (getline(&g_pwent_line, &g_pwent_linesz, g_pwent_f) != -1) {
+	while (getline(&g_pwent_line, &g_pwent_linesz, stream) != -1) {
 		struct pwd_fields fl;
 		size_t need = 0;
 		int r;
 
-		if (!split_passwd_line(g_pwent_line, &fl)) continue;
+		if (!g_pwent_line || !split_passwd_line(g_pwent_line, &fl)) continue;
 		r = fill_from_fields(&g_pw, &fl, g_pwbuf, g_pwbufsz, &need);
 		if (r == ERANGE) {
 			char *nb = realloc(g_pwbuf, need);

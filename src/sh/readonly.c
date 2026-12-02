@@ -57,7 +57,7 @@ int __sh_readonly_mark(const char *name)
 		    __size_mul_checked(ncap, sizeof *nv, &bytes))
 			nv = (char **)__malloc(bytes);
 		if (!nv) { __free(dup); return -1; }
-		memcpy((void *)nv, (const void *)names, count * sizeof *nv);
+		if (count) memcpy((void *)nv, (const void *)names, count * sizeof *nv);
 		__free((void *)names);
 		names = nv;
 		cap = ncap;

@@ -367,6 +367,8 @@ static struct awk_node *parse_getline(struct awk_parser *p, struct awk_node *cmd
  * -- i.e. the same "concat and tighter" tier used for print's own
  * redirection target. */
 static struct awk_node *parse_primary_impl(struct awk_parser *p)
+    __attribute__((nonnull(1)));
+static struct awk_node *parse_primary_impl(struct awk_parser *p)
 {
 	struct awk_node *n;
 

@@ -67,7 +67,7 @@ struct pbent {
 };
 
 struct sc {
-	FILE *f;
+	FILE *never_null f;
 	int nread;
 	int wide;               /* read wide characters, not bytes */
 	int ilseq;              /* a wide read hit an invalid sequence */
@@ -106,10 +106,12 @@ struct abuf {
  * and no more, and a character given back is available to the field
  * again.  left < 0 means no width was given. */
 struct fld {
-	struct sc *sc;
+	struct sc *never_null sc;
 	int left;
 };
 
+static void sc_init(struct sc *sc, FILE *f, int wide)
+    __attribute__((nonnull(1)));
 static void sc_init(struct sc *sc, FILE *f, int wide)
 {
 	sc->f = f;
@@ -175,7 +177,7 @@ static void unrd(struct sc *sc, int c)
 		size_t newcap, bytes;
 		if (!__size_mul_checked((size_t)sc->pbcap, 2, &newcap) ||
 		    newcap > (size_t)INT_MAX ||
-		    !__size_mul_checked(newcap, sizeof *q, &bytes)) return;
+		    !__size_mul_checked(newcap, sizeof *q, &bytes) || !bytes) return;
 		q = sc->pb == sc->pbinit ? malloc(bytes) : realloc(sc->pb, bytes);
 		/* Nowhere to put it or report it: the character is lost. */
 		if (!q) return;
@@ -212,6 +214,8 @@ static void sc_done(struct sc *sc)
 	sc->pbcap = (int)(sizeof sc->pbinit / sizeof sc->pbinit[0]);
 }
 
+static int skipspace(struct sc *sc)
+    __attribute__((nonnull(1)));
 static int skipspace(struct sc *sc)
 {
 	int c;
@@ -357,6 +361,8 @@ static int hexval(int c)
  * the long one ("infinity").  A spelling that stops in between ("infi")
  * is still consumed in full and is a matching failure.  1 if matched, 0
  * if not, -1 out of memory.  c is the first character, already read. */
+static int scanword(struct fld *fl, struct nbuf *b, const char *word, int least, int c)
+    __attribute__((nonnull(1, 2, 3)));
 static int scanword(struct fld *fl, struct nbuf *b, const char *word, int least, int c) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	int i = 0, ok = 0;
@@ -376,6 +382,8 @@ static int scanword(struct fld *fl, struct nbuf *b, const char *word, int least,
  * "nan(" and everything after it is an initial subsequence of a
  * "nan(n-char-sequence)", so an unterminated one is consumed in full
  * and is a matching failure rather than a bare "nan". */
+static int scannan(struct fld *fl, struct nbuf *b, int c)
+    __attribute__((nonnull(1, 2)));
 static int scannan(struct fld *fl, struct nbuf *b, int c)
 {
 	int r = scanword(fl, b, "nan", 3, c);
@@ -398,7 +406,7 @@ static int scannan(struct fld *fl, struct nbuf *b, int c)
  * nothing about the value, and a hundred of them should not cost a
  * hundred bytes.  Returns the terminating character in *cp, 0 if there
  * was no digit at all, -1 out of memory. */
-static int scandigits(struct fld *fl, struct nbuf *b, int base, int *cp) __attribute__((nonnull(4)));
+static int scandigits(struct fld *fl, struct nbuf *b, int base, int *cp) __attribute__((nonnull(1, 2, 4)));
 static int scandigits(struct fld *fl, struct nbuf *b, int base, int *cp)
 {
 	int c = *cp, any = 0, dot = 0, lead = 1, nd = 0;
@@ -428,7 +436,7 @@ static int scandigits(struct fld *fl, struct nbuf *b, int base, int *cp)
  * consumed and makes the whole item a matching failure.  1 for a
  * complete exponent, 0 for a half-written one, -1 out of memory; the
  * terminating character comes back in *cp. */
-static int scanexp(struct fld *fl, struct nbuf *b, int *cp) __attribute__((nonnull(2, 3)));
+static int scanexp(struct fld *fl, struct nbuf *b, int *cp) __attribute__((nonnull(1, 2, 3)));
 static int scanexp(struct fld *fl, struct nbuf *b, int *cp)
 {
 	int c = *cp, ok = 0;
@@ -452,6 +460,8 @@ static int scanexp(struct fld *fl, struct nbuf *b, int *cp)
  * staged in b ready to convert; 0 for a matching failure with the
  * item's bytes already spent; -1 out of memory.  The one character
  * handed back is the offending input that ended the item. */
+static int scanfloat(struct fld *fl, struct nbuf *b)
+    __attribute__((nonnull(1, 2)));
 static int scanfloat(struct fld *fl, struct nbuf *b)
 {
 	int c, ok, any;
@@ -506,6 +516,8 @@ static int scanfloat(struct fld *fl, struct nbuf *b)
  * middle of it, which is where a caller inspecting the stream after the
  * error would expect to find it. */
 static void scandrain(struct fld *fl)
+    __attribute__((nonnull(1)));
+static void scandrain(struct fld *fl)
 {
 	int c;
 	while ((c = fld_get(fl)) != EOF &&
@@ -529,7 +541,7 @@ static void scandrain(struct fld *fl)
  * state before n, which is what makes n == 0 work).
  *
  * Returns 0, or -1 for an encoding error ([EILSEQ]). */
-static int wide_put(int c, wchar_t *ws, int *nn, mbstate_t *st, int assign) __attribute__((nonnull(3)));
+static int wide_put(int c, wchar_t *ws, int *nn, mbstate_t *st, int assign) __attribute__((nonnull(3, 4)));
 static int wide_put(int c, wchar_t *ws, int *nn, mbstate_t *st, int assign)
 {
 	char ch = (char)c;
@@ -679,7 +691,7 @@ static int wset_has(const char *b, size_t blen, size_t st, unsigned c) // NOLINT
 /* fmt is nonnull (dereferenced by the main loop's own gf()); f is left
  * unmarked -- this function only stores it via sc_init(), never
  * dereferences it directly. */
-static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st) __attribute__((nonnull(2)));
+static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st) __attribute__((nonnull(1, 2)));
 static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 {
 	int nmatched = 0, gotEOF = 0, ilseq = 0, oom = 0;
@@ -850,6 +862,9 @@ static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 				 * naming where to leave the allocated buffer -- so
 				 * `arg` and `dst` differ from here on. */
 				void *arg = assign ? va_arg(ap, void *) : 0;
+				/* A NULL destination is undefined (C 7.21.6.2p10); stop
+				 * matching here rather than store through it. */
+				if (assign && !arg) goto done;
 				int wout = lm == LM_l;
 				int alc = alloc && assign;
 				struct abuf ab;
@@ -873,6 +888,7 @@ static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 				 * too: there are no more units that could complete it */
 				if (!mbsinit(&mbs)) { ilseq = 1; ab_free(&ab); goto done; }
 				if (nu == 0) { ab_free(&ab); goto done; }
+				if (alc && !ab.p) { oom = 1; goto done; }
 				if (alc) { store_term(ab.p, nn, wout); ab_give(&ab, arg, nn + 1); nmatched++; }
 				else if (assign) { store_term(dst, nn, wout); nmatched++; }
 				break;
@@ -885,6 +901,9 @@ static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 				 * this suite audits against POSIX.)  No null is added,
 				 * so an 'm' buffer is sized to exactly what was stored. */
 				void *arg = assign ? va_arg(ap, void *) : 0;
+				/* A NULL destination is undefined (C 7.21.6.2p10); stop
+				 * matching here rather than store through it. */
+				if (assign && !arg) goto done;
 				int wout = lm == LM_l;
 				int alc = alloc && assign;
 				struct abuf ab;
@@ -916,6 +935,9 @@ static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 				 * point of use, with a further indirection when 'm' is
 				 * present. */
 				void *arg = assign ? va_arg(ap, void *) : 0;
+				/* A NULL destination is undefined (C 7.21.6.2p10); stop
+				 * matching here rather than store through it. */
+				if (assign && !arg) goto done;
 				int wout = lm == LM_l;
 				int alc = alloc && assign;
 				struct abuf ab;
@@ -961,6 +983,7 @@ static int vfscanf_st(FILE *f, const char *fmt, va_list ap, size_t st)
 				unrd(&sc, c);
 				if (!mbsinit(&mbs)) { ilseq = 1; ab_free(&ab); goto done; }
 				if (nu == 0) { ab_free(&ab); if (c == EOF) gotEOF = 1; goto done; }
+				if (alc && !ab.p) { oom = 1; goto done; }
 				if (alc) { store_term(ab.p, nn, wout); ab_give(&ab, arg, nn + 1); nmatched++; }
 				else if (assign) { store_term(dst, nn, wout); nmatched++; }
 				break;

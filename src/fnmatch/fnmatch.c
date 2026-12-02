@@ -26,13 +26,17 @@
 #include <ctype.h>
 #include <string.h>
 
-static int class_match(const char *name withtok(readable_span(len)), size_t len,
+struct class_name {
+	char text[sizeof "xdigit"];
+};
+
+static int class_match(const struct class_name *name, size_t len,
 	unsigned char c)
-	__attribute__((pure));
-static int class_match(const char *name withtok(readable_span(len)),
+	__attribute__((nonnull(1), pure));
+static int class_match(const struct class_name *name,
 	size_t len, unsigned char c) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
-#define CLS(s) (len == sizeof(s) - 1 && !memcmp(name, s, len))
+#define CLS(s) (len == sizeof(s) - 1 && !memcmp(name->text, s, sizeof(s) - 1))
 	if (CLS("alpha")) return isalpha(c) != 0;
 	if (CLS("digit")) return isdigit(c) != 0;
 	if (CLS("alnum")) return isalnum(c) != 0;
@@ -50,7 +54,7 @@ static int class_match(const char *name withtok(readable_span(len)),
 }
 
 struct bracket_result {
-	const char *next;
+	const char *never_null next;
 	int match;
 };
 
@@ -89,16 +93,15 @@ static struct bracket_result bracket_match(const char *p, unsigned char c)
 	while (*p && (first || *p != ']')) {
 		first = 0;
 		if (p[0] == '[' && p[1] == ':') {
-			const char *q = strstr(p + 2, ":]");
-			if (q) {
-				const char *name = p + 2;
-				size_t name_tail = strlen(name);
-				size_t delimiter_tail = strlen(q);
-				if (delimiter_tail > name_tail) {
-					result.match = -2;
-					return result;
-				}
-				if (class_match(name, name_tail - delimiter_tail, c))
+			struct class_name name;
+			const char *q = p + 2;
+			size_t len = 0;
+			while (*q && !(q[0] == ':' && q[1] == ']')) {
+				if (len < sizeof name.text) name.text[len++] = *q;
+				q++;
+			}
+			if (*q) {
+				if (len < sizeof name.text && class_match(&name, len, c))
 					matched = 1;
 				p = q + 2;
 				continue;
@@ -145,56 +148,38 @@ static struct bracket_result bracket_match(const char *p, unsigned char c)
 	return result;
 }
 
-/* s is required: `s[-1]` (reached whenever s != start and
- * FNM_PATHNAME is set) is the only real dereference in this function,
- * and there is no documented "s may be invalid" case. start is
- * deliberately NOT marked -- it is only ever compared by pointer
- * equality (`s == start`), never dereferenced anywhere in this
- * function's own body. */
-static int leading(const char *start, const char *s, int flags)
-	__attribute__((nonnull(2), pure));
-static int leading(const char *start, const char *s, int flags)
-{
-	if (s == start) return 1;
-	if ((flags & FNM_PATHNAME) && s[-1] == '/') return 1;
-	return 0;
-}
-
-/* pat is dereferenced unconditionally by the main loop's own `while
- * (*pat)`; s is required too -- every path through this function
- * dereferences it somewhere, whether inside the loop (`*pat != *s`,
- * the first comparison an empty-pattern-free call reaches) or, for an
- * already-empty pattern, the final `return *s ? ... : 0;`. start is
- * left unmarked, the same "only ever compared, never dereferenced"
- * reasoning as leading() above (it is forwarded into leading() itself,
- * which only compares it too). */
+/* Leading is true at the start of the input and, in pathname mode, just
+ * after a slash. Each recursive match begins at the current position. */
 // NOLINTNEXTLINE(misc-no-recursion) -- recursive wildcard matching follows pattern/text suffixes and is input-depth bounded
-static int fnm_match(const char *pat, const char *s, const char *start, int flags)
+static int fnm_match(const char *pat, const char *s, int leading, int flags)
     __attribute__((nonnull(1, 2), pure));
 // NOLINTNEXTLINE(misc-no-recursion) -- recursive wildcard matching follows pattern/text suffixes and is input-depth bounded
-static int fnm_match(const char *pat, const char *s, const char *start, int flags)
+static int fnm_match(const char *pat, const char *s, int leading, int flags)
 {
 	while (*pat) {
 		if (*pat == '*') {
 			while (*pat == '*') pat++;
 			if (!*pat) {
-				if ((flags & FNM_PATHNAME) && strchr(s, '/')) return FNM_NOMATCH;
-				if ((flags & FNM_PERIOD) && *s == '.' && leading(start, s, flags)) return FNM_NOMATCH;
+				if ((flags & FNM_PERIOD) && *s == '.' && leading) return FNM_NOMATCH;
+				if (flags & FNM_PATHNAME) {
+					for (; *s; s++)
+						if (*s == '/') return FNM_NOMATCH;
+				}
 				return 0;
 			}
 			for (;;) {
-				if (fnm_match(pat, s, start, flags) == 0) return 0;
+				if (fnm_match(pat, s, leading, flags) == 0) return 0;
 				if (!*s) return FNM_NOMATCH;
 				if ((flags & FNM_PATHNAME) && *s == '/') return FNM_NOMATCH;
-				if ((flags & FNM_PERIOD) && *s == '.' && leading(start, s, flags)) return FNM_NOMATCH;
+				if ((flags & FNM_PERIOD) && *s == '.' && leading) return FNM_NOMATCH;
 				s++;
+				leading = 0;
 			}
 		} else if (*pat == '?') {
 			if (!*s) return FNM_NOMATCH;
 			if ((flags & FNM_PATHNAME) && *s == '/') return FNM_NOMATCH;
-			if ((flags & FNM_PERIOD) && *s == '.' && leading(start, s, flags)) return FNM_NOMATCH;
+			if ((flags & FNM_PERIOD) && *s == '.' && leading) return FNM_NOMATCH;
 			pat++;
-			s++;
 		} else if (*pat == '[') {
 			unsigned char c = (unsigned char)*s;
 			struct bracket_result probe = { pat, -1 };
@@ -210,31 +195,28 @@ static int fnm_match(const char *pat, const char *s, const char *start, int flag
 				/* not a bracket expression: a literal '[' */
 				if (*s != '[') return FNM_NOMATCH;
 				pat++;
-				s++;
-				continue;
+			} else {
+				if ((flags & FNM_PATHNAME) && c == '/') return FNM_NOMATCH;
+				if ((flags & FNM_PERIOD) && c == '.' && leading) return FNM_NOMATCH;
+				if (!r) return FNM_NOMATCH;
+				pat = probe.next;
 			}
-			if (!*s) return FNM_NOMATCH;
-			if ((flags & FNM_PATHNAME) && c == '/') return FNM_NOMATCH;
-			if ((flags & FNM_PERIOD) && c == '.' && leading(start, s, flags)) return FNM_NOMATCH;
-			if (!r) return FNM_NOMATCH;
-			pat = probe.next;
-			s++;
 		} else if (*pat == '\\' && !(flags & FNM_NOESCAPE)) {
 			if (!pat[1]) return FNM_NOMATCH; /* trailing unescaped backslash: malformed */
 			pat++;
 			if (*pat != *s) return FNM_NOMATCH;
 			pat++;
-			s++;
 		} else {
 			if (*pat != *s) return FNM_NOMATCH;
 			pat++;
-			s++;
 		}
+		leading = (flags & FNM_PATHNAME) && *s == '/';
+		s++;
 	}
 	return *s ? FNM_NOMATCH : 0;
 }
 
 int fnmatch(const char *pattern, const char *string, int flags)
 {
-	return fnm_match(pattern, string, string, flags);
+	return fnm_match(pattern, string, 1, flags);
 }

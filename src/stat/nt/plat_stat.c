@@ -39,8 +39,9 @@ static unsigned getle32(const unsigned char *p)
 
 int __plat_lxmod_get(__plat_handle_t h, unsigned *mode)
 {
-	unsigned char request[12] = { 0 };
-	unsigned char reply[32] = { 0 };
+	/* NT requires the EA list and returned records to be ULONG-aligned. */
+	unsigned char request[12] __attribute__((aligned(4))) = { 0 };
+	unsigned char reply[32] __attribute__((aligned(4))) = { 0 };
 	__NT_FILE_GET_EA_INFORMATION *get = (__NT_FILE_GET_EA_INFORMATION *)request;
 	__NT_FILE_FULL_EA_INFORMATION *ea = (__NT_FILE_FULL_EA_INFORMATION *)reply;
 	IO_STATUS_BLOCK io;
@@ -66,7 +67,7 @@ int __plat_lxmod_set(__plat_handle_t h, unsigned mode)
 	 * callee, one translation unit away from this declaration -- proving
 	 * it here too costs nothing and does not depend on tracing into
 	 * another function's body. */
-	unsigned char buffer[LXMOD_EA_LEN] = {0};
+	unsigned char buffer[LXMOD_EA_LEN] __attribute__((aligned(4))) = {0};
 	IO_STATUS_BLOCK io;
 	NTSTATUS st;
 	unsigned len = __lxmod_create_buffer(buffer, mode);
@@ -131,7 +132,8 @@ int __plat_chmod(__plat_handle_t h, mode_t mode)
 		}
 		/* Wine versions without writable EAs can still represent a
 		 * write-bit-only change with FILE_ATTRIBUTE_READONLY. */
-		if (!have_before || (mode & 0111) != (before.st_mode & 0111))
+		if (!have_before ||
+		    (mode & 07777) != (before.st_mode & (07777 & ~0222)))
 			return -1;
 		st = NtSetInformationFile(h, &io, &set, sizeof set,
 		                          FileBasicInformation);
@@ -143,17 +145,21 @@ int __plat_chmod(__plat_handle_t h, mode_t mode)
 		if (!NT_SUCCESS(st)) return __set_errno_status(st);
 	}
 	if (__plat_lxmod_set(h, lxmode) < 0) {
-		/* Wine through 10.x stubs NtSetEaFile as ACCESS_DENIED. Preserve
-		 * the historical readonly-only chmod when the requested execute
-		 * bits already match; an actual execute-bit change still fails
-		 * honestly. */
-		if (have_before && (mode & 0111) == (before.st_mode & 0111))
+		int saved = errno;
+		struct stat after;
+		/* A native attribute change can only substitute for the EA
+		 * write if it produces the exact requested mode. In particular,
+		 * an O_RDONLY handle may have denied the EA write and fchmod()
+		 * needs that error to reopen with metadata access. */
+		if (__plat_fstat(h, __FD_FILE, &after) == 0 &&
+		    (mode & 07777) == (after.st_mode & 07777))
 			return 0;
 		/* Do not leave the Windows read-only state changed after a mode
 		 * metadata failure. The old $LXMOD value, if any, was untouched
 		 * because NtSetEaFile replaces its single entry atomically. */
 		if (set.FileAttributes != bi.FileAttributes)
 			NtSetInformationFile(h, &io, &bi, sizeof bi, FileBasicInformation);
+		errno = saved;
 		return -1;
 	}
 	return 0;
@@ -207,7 +213,7 @@ int __plat_mkdir(int dirfd, const char *path, mode_t mode)
 	IO_STATUS_BLOCK io;
 	HANDLE h;
 	NTSTATUS st;
-	unsigned char mode_ea[32];
+	unsigned char mode_ea[32] __attribute__((aligned(4)));
 	unsigned ea_len;
 	int vfs = __vfs_resolve_at(dirfd, path);
 	if (vfs < 0) return -1;
@@ -283,17 +289,6 @@ int __plat_mknod(int dirfd, const char *path, mode_t mode, dev_t dev) // NOLINT(
 #define __STAT_DEV_PIPE ((dev_t)0xFFFFFFFF00000001ULL) // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- libc-internal name is intentionally reserved against application collision
 #define __STAT_DEV_CHAR ((dev_t)0xFFFFFFFF00000002ULL) // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- libc-internal name is intentionally reserved against application collision
 
-/* FNV-1a, a well-known 64-bit hash, used below to fold a variable-length
- * NT object name into a fixed 64-bit st_ino. */
-static ino_t fnv1a64(const void *data, size_t n) __attribute__((nonnull(1)));
-static ino_t fnv1a64(const void *data, size_t n)
-{
-	const unsigned char *p = data;
-	ino_t h = 0xcbf29ce484222325ULL;
-	size_t i;
-	for (i = 0; i < n; i++) { h ^= p[i]; h *= 0x100000001b3ULL; }
-	return h;
-}
 
 /* The identity source for a pipe/console/char/unknown handle, in order of
  * preference -- each candidate was checked, not assumed:
@@ -329,8 +324,8 @@ static ino_t __fstat_synthetic_ino(HANDLE h) // NOLINT(bugprone-reserved-identif
 		ULONG ret = 0;
 		OBJECT_NAME_INFORMATION *ni = (OBJECT_NAME_INFORMATION *)buf;
 		s = NtQueryObject(h, ObjectNameInformation, buf, sizeof buf, &ret);
-		if (NT_SUCCESS(s) && ni->Name.Length > 0)
-			return fnv1a64(ni->Name.Buffer, ni->Name.Length);
+		if (NT_SUCCESS(s) && ni->Name.Length > 0 && ni->Name.Buffer)
+			return (ino_t)__fnv1a64(ni->Name.Buffer, ni->Name.Length);
 	}
 
 	return (ino_t)(ULONG_PTR)h;
@@ -428,6 +423,15 @@ static mode_t mode_from_attrs(ULONG attrs, ULONG tag, int exe, // NOLINT(bugpron
 	 * older $LXMOD value immediately after the attribute transition. */
 	if (attrs & FILE_ATTRIBUTE_READONLY) m &= ~0222;
 	return m;
+}
+
+int __plat_fstat_pipe(unsigned long long ino, struct stat *st)
+{
+	memset(st, 0, sizeof *st);
+	st->st_dev = __STAT_DEV_PIPE;
+	st->st_ino = (ino_t)ino;
+	st->st_mode = S_IFIFO | 0600; st->st_nlink = 1; st->st_blksize = 4096;
+	return 0;
 }
 
 int __plat_fstat(__plat_handle_t h, int type, struct stat *st)

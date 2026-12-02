@@ -48,6 +48,8 @@ struct pv {
  * that have no comparable fact to offer (measured) -- left unannotated. */
 withtok(internal_heap_allocated)
 static char *xstrdup(const char *s)
+    __attribute__((nonnull(1)));
+static char *xstrdup(const char *s)
 {
 	size_t n = strlen(s) + 1;
 	char *p = __malloc(n);
@@ -82,12 +84,14 @@ static int pv_push(struct pv *p, char *s)
 		p->v = nv;
 		p->cap = nc;
 	}
-	p->v[p->n++] = s;
+	if (!p->v || p->n >= p->cap) { __free(s); errno = ENOMEM; return -1; }
+	p->v[p->n] = s;
+	p->n++;
 	return 0;
 }
 
-static void pv_free_from(struct pv *p, size_t from) __attribute__((nonnull(1)));
-static void pv_free_from(struct pv *p, size_t from)
+static void pv_free_from(struct pv *p consume(internal_heap_allocated), size_t from) __attribute__((nonnull(1)));
+static void pv_free_from(struct pv *p consume(internal_heap_allocated), size_t from)
 {
 	size_t i;
 	for (i = from; i < p->n; i++) __free(p->v[i]);
@@ -160,7 +164,9 @@ static char *unescape(const char *s, size_t len, int flags)
 static int cmpstrp(const void *a, const void *b) __attribute__((nonnull(1, 2)));
 static int cmpstrp(const void *a, const void *b)
 {
-	return strcmp(*(char *const *)a, *(char *const *)b);
+	const char *x = *(char *const *)a, *y = *(char *const *)b;
+	if (!x || !y) return (x != 0) - (y != 0);
+	return strcmp(x, y);
 }
 
 /* Join prefix (preflen bytes, already ending in '/' unless empty) with
@@ -171,7 +177,8 @@ static int join(char *out withtok(writable_span(outcap)), size_t outcap,
                 const char *prefix withtok(readable_span(preflen)),
                 size_t preflen,
                 const char *name withtok(readable_span(namelen)),
-                size_t namelen, int want_slash, size_t *outlen);
+                size_t namelen, int want_slash, size_t *outlen)
+    __attribute__((nonnull(8)));
 static int join(char *out withtok(writable_span(outcap)), size_t outcap,
                 const char *prefix withtok(readable_span(preflen)),
                 size_t preflen,
@@ -218,7 +225,7 @@ static int do_glob(char *prefix withtok(readable_span(prefixcap)),
                     size_t prefixcap, size_t preflen,
                     const char *pat withtok(null_terminated), int flags,
                     int (*errfunc)(const char *, int), struct pv *out, size_t *steps)
-    __attribute__((nonnull(4, 8)));
+    __attribute__((nonnull(1, 4, 7, 8)));
 // NOLINTNEXTLINE(misc-no-recursion) -- component expansion mirrors the pathname hierarchy and is pattern/path-depth bounded; total call count is separately bounded by GLOB_STEP_LIMIT
 static int do_glob(char *prefix withtok(readable_span(prefixcap)),
                     size_t prefixcap, size_t preflen,
@@ -297,12 +304,8 @@ static int do_glob(char *prefix withtok(readable_span(prefixcap)),
 		}
 		if (stat(newprefix, &st) != 0) return 0;
 		isdir = S_ISDIR(st.st_mode);
-		if ((flags & GLOB_MARK) && isdir) {
-			if (newlen + 1 < PATH_MAX) {
-				newprefix[newlen++] = '/';
-				newprefix[newlen] = 0;
-			}
-		}
+		if ((flags & GLOB_MARK) && isdir && newlen < sizeof newprefix - 1)
+			memcpy(newprefix + newlen, "/", 2);
 		return pv_push(out, xstrdup(newprefix)) ? -1 : 0;
 	} else {
 		const char *dirpath = preflen ? prefix : ".";
@@ -364,17 +367,8 @@ static int do_glob(char *prefix withtok(readable_span(prefixcap)),
 			} else {
 				int isdir = 0;
 				if ((flags & GLOB_MARK) && stat(newprefix, &st) == 0) isdir = S_ISDIR(st.st_mode);
-				if (isdir) {
-					if (newlen + 1 < PATH_MAX) {
-						/* The guard proves newlen+1 is valid here, but
-						 * inside this readdir() loop the checker's loop
-						 * widening forgets the per-iteration bound across
-						 * the back-edge; a manual span axiom doesn't help
-						 * (measured). Left open. */
-						newprefix[newlen++] = '/';
-						newprefix[newlen] = 0;
-					}
-				}
+				if (isdir && newlen < sizeof newprefix - 1)
+					memcpy(newprefix + newlen, "/", 2);
 				if (pv_push(out, xstrdup(newprefix))) { rc = -1; break; }
 			}
 			errno = 0;
@@ -389,8 +383,8 @@ static int do_glob(char *prefix withtok(readable_span(prefixcap)),
 	}
 }
 
-static int finish(struct pv *out, int flags, glob_t *pglob) __attribute__((nonnull(1, 3)));
-static int finish(struct pv *out, int flags, glob_t *pglob)
+static int finish(struct pv *out consume(internal_heap_allocated), int flags, glob_t *pglob) __attribute__((nonnull(1, 3)));
+static int finish(struct pv *out consume(internal_heap_allocated), int flags, glob_t *pglob)
 {
 	size_t offs = (flags & GLOB_DOOFFS) ? pglob->gl_offs : 0;
 	size_t i, total;
@@ -469,7 +463,7 @@ nospace:
 enum comp_kind { CK_LIT, CK_WILD, CK_DOT, CK_DOTDOT };
 
 struct comp {
-	const char *start withtok(readable_span(len));
+	const char *never_null start withtok(readable_span(len));
 	size_t len;
 	enum comp_kind kind;
 };
@@ -485,7 +479,7 @@ struct comp_list {
 };
 
 static int comp_push(struct comp_list *cl, const char *start, size_t len,
-                      enum comp_kind kind) __attribute__((nonnull(1)));
+                      enum comp_kind kind) __attribute__((nonnull(1, 2)));
 static int comp_push(struct comp_list *cl, const char *start, size_t len,
                       enum comp_kind kind)
 {
@@ -507,6 +501,7 @@ static int comp_push(struct comp_list *cl, const char *start, size_t len,
 		cl->v = nv;
 		cl->cap = nc;
 	}
+	if (!cl->v || cl->n >= cl->cap) { errno = ENOMEM; return -1; }
 	cl->v[cl->n].start = start;
 	cl->v[cl->n].len = len;
 	cl->v[cl->n].kind = kind;
@@ -649,7 +644,7 @@ static char *collapse_dotdot(const char *pat withtok(null_terminated), int flags
 {
 	struct comp_list src, stk;
 	size_t i, total, pos;
-	char *out;
+	char *out = 0;
 	int ok = 1;
 
 	/* Conservative pre-filter: unescaping only removes bytes, so if ".."
@@ -659,7 +654,7 @@ static char *collapse_dotdot(const char *pat withtok(null_terminated), int flags
 	 * backstops it). */
 	if (!strstr(pat, "..")) return xstrdup(pat);
 
-	if (split_components(pat, flags, &src)) return 0;
+	if (split_components(pat, flags, &src)) { __free((void *)src.v); return 0; }
 
 	stk.v = 0;
 	stk.n = stk.cap = 0;
@@ -696,26 +691,34 @@ static char *collapse_dotdot(const char *pat withtok(null_terminated), int flags
 		return xstrdup("");
 	}
 
-	for (i = 0, total = 1; i < stk.n; i++) total += stk.v[i].len + 1;
-	out = __malloc(total);
-	if (!out) { __free((void *)stk.v); stk.v = 0; stk.n = stk.cap = 0; return 0; }
-	for (i = 0, pos = 0; i < stk.n; i++) {
-		if (stk.v[i].len > INT_MAX ||
-		    snprintf(out + pos, total - pos, "%.*s", (int)stk.v[i].len,
-		    stk.v[i].start) != (int)stk.v[i].len) {
-			__free(out);
-			__free((void *)stk.v);
-			stk.v = 0; stk.n = stk.cap = 0;
-			return 0;
-		}
-		pos += stk.v[i].len;
-		if (i + 1 < stk.n) out[pos++] = '/';
+	for (i = 0, total = 1; i < stk.n; i++) {
+		if (!__size_add_checked(total, stk.v[i].len, &total) ||
+		    !__size_add_checked(total, 1, &total)) goto fail;
 	}
-	if (stk.trailing_slash) out[pos++] = '/';
-	out[pos] = 0;
+	out = __malloc(total);
+	if (!out) goto fail;
+	for (i = 0, pos = 0; i < stk.n; i++) {
+		if (pos >= total || stk.v[i].len >= total - pos ||
+		    stk.v[i].len > INT_MAX ||
+		    snprintf(out + pos, total - pos, "%.*s", (int)stk.v[i].len,
+		    stk.v[i].start) != (int)stk.v[i].len) goto fail;
+		pos += stk.v[i].len;
+		if (i + 1 < stk.n || stk.trailing_slash) {
+			if (pos >= total - 1) goto fail;
+			unsafe_assume_writable_span(out + pos, 2);
+			memcpy(out + pos, "/", 2);
+			pos++;
+		}
+	}
 	__free((void *)stk.v);
 	stk.v = 0; stk.n = stk.cap = 0;
 	return out;
+
+fail:
+	__free(out);
+	__free((void *)stk.v);
+	stk.v = 0; stk.n = stk.cap = 0;
+	return 0;
 }
 
 int glob(const char *pattern withtok(null_terminated), int flags,
@@ -732,7 +735,7 @@ int glob(const char *pattern withtok(null_terminated), int flags,
 
 	if (flags & GLOB_APPEND) {
 		out.n = out.cap = pglob->gl_pathc;
-		if (out.n) {
+		if (out.n && pglob->gl_pathv) {
 			char *const *old = pglob->gl_pathv + pglob->gl_offs;
 			size_t bytes;
 			/* out.n/out.cap are set from gl_pathc before out.v exists
@@ -824,7 +827,7 @@ int glob(const char *pattern withtok(null_terminated), int flags,
 	return finish(&out, flags, pglob);
 }
 
-void globfree(glob_t *pglob)
+void globfree(glob_t *pglob consume(internal_heap_allocated))
 {
 	size_t i, offs;
 

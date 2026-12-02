@@ -128,12 +128,20 @@ int main(int argc, char **argv)
 
 	for (i = 0; i < NCHILD; i++) {
 		char num[16];
+		if (i % 64 == 0) {
+			printf("waitpid-overflow: spawned %d of %d children\n", i, NCHILD);
+			fflush(stdout);
+		}
 		sprintf(num, "%d", i % 250 + 1);
 		pids[i] = spawn_role("--child", num);
 		if (pids[i] <= 0) { printf("FAIL: spawn %d: errno %d\n", i, errno); return 1; }
 	}
 
 	for (i = 0; i < NCHILD; i++) {
+		if (i % 64 == 0) {
+			printf("waitpid-overflow: reaped %d of %d children\n", i, NCHILD);
+			fflush(stdout);
+		}
 		status = -1;
 		CHECK(waitpid(pids[i], &status, 0) == pids[i]);
 		CHECK(WIFEXITED(status) && WEXITSTATUS(status) == i % 250 + 1);

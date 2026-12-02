@@ -209,7 +209,7 @@ static int read_name(const char **pp, char *buf)
  * marked -- it is only written on the success return (`*out = v;
  * return 1;`), never on any of the several syntax-failure returns
  * above it, so there is no path on which every call writes it. */
-static int parse_int_const(const char *s, long *out) __attribute__((nonnull(1)));
+static int parse_int_const(const char *s, long *out) __attribute__((nonnull(1, 2)));
 static int parse_int_const(const char *s, long *out)
 {
 	char *end;
@@ -239,7 +239,7 @@ static int parse_int_const(const char *s, long *out)
  * include/stdlib.h) -- the same "nothing left in this function's own
  * body for the attribute to describe" reasoning 9be895e's own
  * feholdexcept/feupdateenv already established. */
-static long read_var(struct arith *a, const char *name) __attribute__((nonnull(1)));
+static long read_var(struct arith *a, const char *name) __attribute__((nonnull(1, 2)));
 static long read_var(struct arith *a, const char *name)
 {
 	const char *val = getenv(name);
@@ -298,6 +298,7 @@ static int match_assign_op(const char **pp)
 	static const char *const three[] = { "<<=", ">>=", 0 };
 	static const char *const two[] = { "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=", 0 };
 	int i;
+	if (!*pp) return 0;
 	for (i = 0; three[i]; i++)
 		if (!strncmp(*pp, three[i], 3)) { *pp += 3; return three[i][0] == '<' ? 'L' : 'R'; }
 	for (i = 0; two[i]; i++)
@@ -341,6 +342,8 @@ __wraps static long negate(long v)
 
 /* __wraps for the same reason as negate() above: '+', '-' and '*' below
  * are deliberately modular. */
+__wraps static long apply_binop(struct arith *a, int op, long cur, long rhs)
+    __attribute__((nonnull(1)));
 __wraps static long apply_binop(struct arith *a, int op, long cur, long rhs) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	switch (op) {

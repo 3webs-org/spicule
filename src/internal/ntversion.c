@@ -154,3 +154,23 @@ int __nt_version_at_least(unsigned major, unsigned minor) // NOLINT(bugprone-eas
 	if (maj != major) return maj > major;
 	return min >= minor;
 }
+
+/* Private Wine requests are meaningful only to Wine's drivers. */
+int __nt_running_under_wine(void)
+{
+#ifdef _WIN32
+	static __thread int detected;
+	if (!detected) {
+		UNICODE_STRING module;
+		char name[] = "wine_get_version";
+		ANSI_STRING symbol = {sizeof name - 1, sizeof name, name};
+		PVOID ntdll, address;
+		RtlInitUnicodeString(&module, L"ntdll.dll");
+		detected = NT_SUCCESS(LdrGetDllHandle(0, 0, &module, &ntdll)) &&
+			NT_SUCCESS(LdrGetProcedureAddress(ntdll, &symbol, 0, &address)) ? 1 : -1;
+	}
+	return detected > 0;
+#else
+	return 0;
+#endif
+}

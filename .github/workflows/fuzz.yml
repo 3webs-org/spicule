@@ -47,7 +47,7 @@ concurrency:
 
 jobs:
   fuzz:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -169,7 +169,7 @@ jobs:
   # kept separate so a libFuzzer-only finding and an AFL++-only finding
   # never collide.
   afl-fuzz:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7

@@ -64,6 +64,7 @@ $INC -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL -Wall -Wno-unused-fun
 FILES="
 	src/thread/pthread_mutex.c
 	src/thread/pthread_cond.c
+	src/thread/pthread_sync.c
 	src/thread/pthread.c
 	src/thread/pthread_cancel.c
 	src/thread/linux/plat_thread.c

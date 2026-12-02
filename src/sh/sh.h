@@ -88,7 +88,7 @@ tokdef child_environment_allocated
  * routines factored out of src/wordexp/wordexp.c (see __sh_expand.h) --
  * the parser's only job is to find word boundaries correctly. */
 struct sh_word {
-	char *text;
+	char *never_null text;
 	struct sh_word *next;
 };
 
@@ -107,7 +107,7 @@ enum sh_redir_op {
 struct sh_redir {
 	enum sh_redir_op op;
 	int fd;              /* explicit io_number, or -1 for the operator's default */
-	char *word;           /* target word / heredoc delimiter, raw text */
+	char *never_null word; /* target word / heredoc delimiter, raw text */
 	char *heredoc;         /* SH_R_DLESS(DASH) only: the literal body text */
 	char *heredoc_delim;   /* SH_R_DLESS(DASH) only: quote-removed delimiter */
 	int heredoc_quoted;     /* SH_R_DLESS(DASH) only: delimiter was quoted -> body gets no expansion */
@@ -165,7 +165,7 @@ struct sh_command {
 		} loop;
 
 		struct {
-			char *name;              /* the NAME between `for` and `in` */
+			char *never_null name;   /* the NAME between `for` and `in` */
 			/* the `in` word list, raw and unexpanded -- 2.9.4 says "the
 			 * list of words following in shall be expanded to generate a
 			 * list of items", i.e. at execution time, exactly like a
@@ -179,7 +179,7 @@ struct sh_command {
 		} forloop;
 
 		struct {
-			char *name;              /* the fname being defined */
+			char *never_null name;   /* the fname being defined */
 			/* the function body, kept as its *raw source text* -- the
 			 * compound-command (and any trailing io-redirect) exactly as
 			 * written, from src/sh/parse.c's captured extent.
@@ -201,7 +201,7 @@ struct sh_command {
 			 * cannot fall out of sync with anything.  Re-parsing per
 			 * call is the cost; a call already costs an expansion of
 			 * every word in the body. */
-			char *func_text;
+			char *never_null func_text;
 
 			/* the body's AST, kept ONLY when the body contained a
 			 * here-document -- see parse_funcdef() in src/sh/parse.c,
@@ -241,7 +241,7 @@ struct sh_command {
 
 struct sh_pipeline {
 	int bang;                     /* leading '!' */
-	struct sh_command *commands;  /* array of ncommands */
+	struct sh_command *never_null commands; /* array of ncommands */
 	size_t ncommands;
 };
 
@@ -263,7 +263,7 @@ enum sh_sep {
 };
 
 struct sh_list_item {
-	struct sh_andor *andor;   /* linked list of pipelines, see sh_andor */
+	struct sh_andor *never_null andor; /* linked list of pipelines, see sh_andor */
 	enum sh_sep sep;
 	struct sh_list_item *next;
 };
@@ -300,7 +300,8 @@ void __sh_free_command_contents(struct sh_command *c) __attribute__((nonnull(1))
  * parse-and-print tests and (harmlessly) available to anything that
  * wants to log a parsed command. Returns 0 for a complete print, -1 for
  * an allocation or stream-write failure. */
-int __sh_print_list(FILE *f, const struct sh_list *list);
+int __sh_print_list(FILE *f, const struct sh_list *list)
+    __attribute__((nonnull(1)));
 
 /* ---- execution (stage 2 on -- see src/sh/execute.c) --------------------
  *
@@ -324,7 +325,7 @@ int __sh_print_list(FILE *f, const struct sh_list *list);
  * an honest "command not found". */
 struct sh_builtin_ctx {
 	int argc;             /* expanded argv count, argv[0] is the name */
-	char **argv;
+	char **never_null argv;
 	int env_mutate;       /* 0: this invocation's effect on the shell
 	                       * execution environment (XCU 2.12) is going
 	                       * to be discarded -- e.g. one stage of a
@@ -343,7 +344,8 @@ struct sh_builtin {
 	int (*fn)(struct sh_builtin_ctx *ctx);
 };
 
-const struct sh_builtin *__sh_builtin_lookup(const char *name);
+const struct sh_builtin *__sh_builtin_lookup(const char *name)
+    __attribute__((nonnull(1)));
 
 /* ---- shell functions (XCU 2.9.5) ------------------------------------
  *
@@ -363,8 +365,10 @@ const struct sh_builtin *__sh_builtin_lookup(const char *name);
 struct sh_fn;
 struct sh_funcs { struct sh_fn *head; };
 
-int __sh_func_define(const char *name, const char *body);
-const char *__sh_func_lookup(const char *name);
+int __sh_func_define(const char *name, const char *body)
+    __attribute__((nonnull(1, 2)));
+const char *__sh_func_lookup(const char *name)
+    __attribute__((nonnull(1)));
 /* out/src/in/f are each required: func.c's own body dereferences the
  * struct sh_funcs * directly and unconditionally on entry to every one
  * of these four (`out->head = table;`, `for (f = src->head; ...)`,
@@ -396,8 +400,9 @@ struct sh_params {
 	int n;      /* $# */
 };
 
-const char *__sh_param_zero(void);
-int __sh_param_set_zero(const char *s);
+const char *__sh_param_zero(void) __attribute__((returns_nonnull));
+int __sh_param_set_zero(const char *s)
+    __attribute__((nonnull(1)));
 int __sh_param_count(void);
 const char *__sh_param_get(int n);            /* 1-based; NULL if unset */
 /* argv is deliberately left unmarked: param.c's own `for (i = 0; i < n;
@@ -484,7 +489,7 @@ int __sh_last_status(void);
  * execute.c's own `if (!list) return 0;` is the real, working check for
  * it). */
 int __sh_exec_command(const struct sh_command *cmd, int *status)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 int __sh_exec_pipeline(const struct sh_pipeline *pl, int *status)
     __attribute__((nonnull(1, 2)));
 int __sh_exec_andor(const struct sh_andor *a, int *status)

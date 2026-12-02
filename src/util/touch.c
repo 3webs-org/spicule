@@ -47,6 +47,8 @@
 
 /* Every numeric field in -t is exactly two decimal digits. */
 static int read_two_digits(const char *s, int *out)
+    __attribute__((nonnull(1, 2)));
+static int read_two_digits(const char *s, int *out)
 {
 	if (s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9') return -1;
 	*out = (s[0] - '0') * 10 + (s[1] - '0');
@@ -56,6 +58,8 @@ static int read_two_digits(const char *s, int *out)
 /* touch(1p) -t: "[[CC]YY]MMDDhhmm[.SS]". out is never NULL at its one
  * call site (the address of a stack local). */
 __attribute__((nonnull(2)))
+static int parse_touch_t(const char *spec, struct timespec *out)
+    __attribute__((nonnull(1)));
 static int parse_touch_t(const char *spec, struct timespec *out)
 {
 	size_t mainlen = strcspn(spec, ".");

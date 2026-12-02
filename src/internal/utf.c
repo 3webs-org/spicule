@@ -115,6 +115,9 @@ static int utf8_to_utf16n(WCHAR *dst, ULONG dstbytes, ULONG *written,
  * RtlUnicodeToUTF8N's, is a byte count over src, not a unit count. */
 static int utf16_to_utf8n(char *dst, ULONG dstbytes, ULONG *written,
                            const WCHAR *src, ULONG srcbytes)
+    __attribute__((nonnull(4)));
+static int utf16_to_utf8n(char *dst, ULONG dstbytes, ULONG *written,
+                           const WCHAR *src, ULONG srcbytes)
 {
 	ULONG i, n = srcbytes / sizeof(WCHAR), out = 0;
 

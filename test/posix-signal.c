@@ -1890,8 +1890,14 @@ int main(int argc, char **argv)
 		_Exit(42);   /* must not be reached: abort() never returns */
 	}
 	if (argc > 1 && !strcmp(argv[1], "--fault-segv")) {
-		int *p = NULL;
-		*p = 1;
+		/* A C store through a literal NULL has undefined behavior.
+		 * Emit the faulting instruction so the child cannot fall
+		 * through into the test driver and spawn itself again. */
+#if defined(__aarch64__)
+		__asm__ volatile("str wzr, [%0]" : : "r"((void *)0) : "memory");
+#elif defined(__i386__) || defined(__x86_64__)
+		__asm__ volatile("movl $0, (%0)" : : "r"((void *)0) : "memory");
+#endif
 		_Exit(90);   /* must not be reached */
 	}
 	if (argc > 1 && !strcmp(argv[1], "--fault-segv-siginfo")) {

@@ -22,9 +22,10 @@
 int pipe2(int fds[2], int flags)
 {
 	__plat_handle_t r, w;
+	unsigned long long ino;
 	int rfd, wfd;
 
-	if (__plat_pipe(&r, &w, !(flags & O_CLOEXEC)) < 0) return -1;
+	if (__plat_pipe(&r, &w, !(flags & O_CLOEXEC), &ino) < 0) return -1;
 
 	rfd = __fd_install(r, O_RDONLY | (flags & (O_CLOEXEC | O_NONBLOCK)), __FD_PIPE);
 	if (rfd < 0) { __plat_close(r); __plat_close(w); return -1; }
@@ -36,6 +37,8 @@ int pipe2(int fds[2], int flags)
 		errno = saved;
 		return -1;
 	}
+	__fds[rfd].pipe_ino = ino;
+	__fds[wfd].pipe_ino = ino;
 	fds[0] = rfd;
 	fds[1] = wfd;
 	return 0;

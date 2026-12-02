@@ -43,6 +43,8 @@ static char *g_se_aliases[SERV_MAX_ALIASES + 1];
  * malformed -- e.g. no '/proto' suffix, or a non-numeric/out-of-range
  * port) -- every caller's per-line loop just continues past a 0. */
 static int parse_serv_line(char *line)
+    __attribute__((nonnull(1)));
+static int parse_serv_line(char *line)
 {
 	char *hash = strchr(line, '#');
 	char *p = line, *nametok, *portproto, *proto, *slash, *end;

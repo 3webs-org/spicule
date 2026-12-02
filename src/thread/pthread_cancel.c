@@ -121,6 +121,8 @@ void __pthread_cancel_defer_leave(void)
  * waits (the conformance test intentionally uses a tight loop), so redirect
  * the suspended target to an arch trampoline which cannot return. */
 static int redirect_async_cancel(struct __pthread *thread)
+    __attribute__((nonnull(1)));
+static int redirect_async_cancel(struct __pthread *thread)
 {
 	int handled = 0;
 	int unsafe = 0;
@@ -216,6 +218,15 @@ static void __PLAT_APC_CALL cancel_apc(void *argument, void *unused1, void *unus
 	int cancel = 0;
 	(void)unused1;
 	(void)unused2;
+	/* See signal_apc(): this may run before the thread has TLS. The
+	 * request stays pending and the thread acts on it at its first
+	 * cancellation point. */
+	if (!__plat_thread_tls_ready()) {
+		__plat_fast_lock();
+		self->cancel_queued = 0;
+		__plat_fast_unlock();
+		return;
+	}
 	__plat_fast_lock();
 	self->cancel_queued = 0;
 	if (self->cancel_state == PTHREAD_CANCEL_ENABLE && self->cancel_pending &&

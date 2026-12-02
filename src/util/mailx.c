@@ -157,27 +157,38 @@ static int write_all(int fd, const char *buf withtok(readable_span(len)),
 
 /* Reads all of fd into a NUL-terminated heap buffer (the NUL is beyond
  * *outlen, never counted in it -- callers that want a body treat this
- * purely as a byte span). Returns 0/-1; on success *outbuf and *outlen
+ * purely as a byte span). Returns 0 or the error number that stopped
+ * the read. On success *outbuf and *outlen
  * are always valid (an empty stream yields a 0-length, non-NULL buffer). */
-static int slurp_fd(int fd, char **outbuf withtok(heap_allocated), size_t *outlen)
+out_on_success
+static int slurp_fd(int fd, char **outbuf withtok(heap_allocated) out_only, size_t *outlen)
+    __attribute__((nonnull(2, 3)));
+out_on_success
+static int slurp_fd(int fd, char **outbuf withtok(heap_allocated) out_only, size_t *outlen)
 {
 	size_t cap = 65536, len = 0;
 	char *buf = malloc(cap);
-	if (!buf) { errno = ENOMEM; return -1; }
+	*outbuf = NULL;
+	*outlen = 0;
+	if (!buf) return ENOMEM;
 	for (;;) {
 		ssize_t n;
-		if (len + 4096 > cap) {
+		if (cap - len < 4096) {
 			size_t ncap;
 			char *nb;
-			if (!__util_size_mul(cap, 2, &ncap)) { free(buf); errno = ENOMEM; return -1; }
+			if (!__util_size_mul(cap, 2, &ncap)) { free(buf); return ENOMEM; }
 			nb = realloc(buf, ncap);
-			if (!nb) { free(buf); errno = ENOMEM; return -1; }
+			if (!nb) { free(buf); return ENOMEM; }
 			buf = nb;
 			cap = ncap;
 		}
 		unsafe_assume_writable_span(buf + len, cap - len - 1);
 		n = read(fd, buf + len, cap - len - 1);
-		if (n < 0) { free(buf); return -1; }
+		if (n < 0) {
+			int err = errno;
+			free(buf);
+			return err ? err : EIO;
+		}
 		if (n == 0) break;
 		len += (size_t)n;
 	}
@@ -221,6 +232,8 @@ static struct passwd *current_user(void)
  * before an optional "@host" (there is no host to resolve against, so
  * the host part, if any, is simply not examined) against pw->pw_name. */
 static int addr_is_current_user(const struct passwd *pw, const char *addr)
+    __attribute__((nonnull(1, 2)));
+static int addr_is_current_user(const struct passwd *pw, const char *addr)
 {
 	const char *at = strchr(addr, '@');
 	size_t namelen = at ? (size_t)(at - addr) : strlen(addr);
@@ -237,6 +250,8 @@ static int addr_is_current_user(const struct passwd *pw, const char *addr)
  * message. addr_is_current_user() only inspects the substring before an
  * '@', so bytes after it (e.g. "realname@host\nBcc: x") would otherwise
  * reach the header block unchecked. */
+static int has_header_injection(const char *s)
+    __attribute__((nonnull(1)));
 static int has_header_injection(const char *s)
 {
 	return strpbrk(s, "\r\n") != 0;
@@ -287,6 +302,9 @@ static int secondary_mailbox_path(const struct passwd *pw, char *out, size_t out
  * whenever it is appended, is unambiguously "preceded by an empty
  * line" once ensure_blank_terminated() adds the separating blank line
  * -- see that function). Returns 0/-1 (malloc failure only). */
+static int append_escaped_body(char **out withtok(heap_allocated), size_t *outlen, size_t *outcap,
+	const char *restrict body, size_t bodylen)
+    __attribute__((nonnull(2, 4)));
 static int append_escaped_body(char **out withtok(heap_allocated), size_t *outlen, size_t *outcap,
 	const char *restrict body, size_t bodylen)
 {
@@ -370,6 +388,9 @@ static int ensure_blank_terminated(int fd, const char *label)
  * once are fully serialized rather than merely usually-fine. */
 static int deliver_message(const char *path, const char *login, const char *to_hdr,
 	const char *subject, const char *body, size_t bodylen)
+    __attribute__((nonnull(5)));
+static int deliver_message(const char *path, const char *login, const char *to_hdr,
+	const char *subject, const char *body, size_t bodylen)
 {
 	int fd, rc = -1;
 	time_t now = time(0);
@@ -444,13 +465,15 @@ static int deliver_message(const char *path, const char *login, const char *to_h
 }
 
 static int do_send(const struct passwd *me, const char *subject, char **rcpts, int nrcpt)
+    __attribute__((nonnull(1, 3)));
+static int do_send(const struct passwd *me, const char *subject, char **rcpts, int nrcpt)
 {
 	char to_hdr[1024];
 	char mbpath[1024];
 	char *body;
 	size_t bodylen;
 	size_t pos = 0;
-	int i, r;
+	int i, r, rc;
 	char subjbuf[512];
 
 	if (subject && has_header_injection(subject)) {
@@ -492,8 +515,9 @@ static int do_send(const struct passwd *me, const char *subject, char **rcpts, i
 		}
 	}
 
-	if (slurp_fd(STDIN_FILENO, &body, &bodylen) < 0) {
-		__util_diagf("mailx: standard input: %s\n", strerror(errno));
+	rc = slurp_fd(STDIN_FILENO, &body, &bodylen);
+	if (rc) {
+		__util_diagf("mailx: standard input: %s\n", strerror(rc));
 		return 1;
 	}
 
@@ -564,11 +588,13 @@ static void find_header(const char *buf, size_t from, size_t to,
  * rather than guessed at, per this file's own header comment. */
 /* buf is always do_receive()'s own slurp_fd()-filled buffer -- see
  * find_header()'s own comment above for why that is never NULL. */
+out_on_success
 static int parse_mbox(const char *buf, size_t len, const char *label,
-	struct mbox_msg **out withtok(heap_allocated), size_t *nmsg)
-	__attribute__((nonnull(1)));
+	struct mbox_msg **out withtok(heap_allocated) out_only, size_t *nmsg)
+	__attribute__((nonnull(1, 4, 5)));
+out_on_success
 static int parse_mbox(const char *buf, size_t len, const char *label,
-	struct mbox_msg **out withtok(heap_allocated), size_t *nmsg)
+	struct mbox_msg **out withtok(heap_allocated) out_only, size_t *nmsg)
 {
 	size_t *bounds = 0, nb = 0, cap = 0;
 	size_t i = 0;
@@ -576,6 +602,8 @@ static int parse_mbox(const char *buf, size_t len, const char *label,
 	struct mbox_msg *msgs;
 	size_t k;
 
+	*out = NULL;
+	*nmsg = 0;
 	while (i < len) {
 		size_t linestart = i, j = i;
 		while (j < len && buf[j] != '\n') j++;
@@ -728,6 +756,9 @@ static int rewrite_mailbox(int fd, const char *label, const char *buf, const str
  * accepted form. */
 static int cmd_is(const char *cmd, int cmdlen,
 	const char *a withtok(null_terminated), const char *b)
+    __attribute__((nonnull(1)));
+static int cmd_is(const char *cmd, int cmdlen,
+	const char *a withtok(null_terminated), const char *b)
 {
 	if (cmdlen == (int)strlen(a) && !strncmp(cmd, a, (size_t)cmdlen)) return 1;
 	if (!b) return 0;
@@ -843,6 +874,8 @@ static int interactive_loop(int fd, const char *label, char *buf, size_t len, st
 }
 
 static int do_receive(const struct passwd *me, const char *path, int headers_only, int no_summary)
+    __attribute__((nonnull(1)));
+static int do_receive(const struct passwd *me, const char *path, int headers_only, int no_summary)
 {
 	int fd, want_write;
 	char *buf;
@@ -865,8 +898,9 @@ static int do_receive(const struct passwd *me, const char *path, int headers_onl
 		return 1;
 	}
 
-	if (slurp_fd(fd, &buf, &len) < 0) {
-		__util_diagf("mailx: %s: %s\n", path, strerror(errno));
+	rc = slurp_fd(fd, &buf, &len);
+	if (rc) {
+		__util_diagf("mailx: %s: %s\n", path, strerror(rc));
 		flock(fd, LOCK_UN);
 		(void)close(fd);
 		return 1;
@@ -878,7 +912,7 @@ static int do_receive(const struct passwd *me, const char *path, int headers_onl
 		return 1;
 	}
 
-	if (n == 0) {
+	if (n == 0 || !msgs) {
 		printf("No mail for %s\n", me->pw_name);
 		free(buf);
 		free(msgs);
@@ -888,11 +922,6 @@ static int do_receive(const struct passwd *me, const char *path, int headers_onl
 	}
 	if (!no_summary) {
 		size_t i;
-		/* parse_mbox() always allocates at least one element (its own
-		 * `nb ? nb : 1` reallocarray() count) whenever it returns
-		 * success, so msgs is unconditionally non-NULL here -- a fact
-		 * that does not survive that call's own out-parameter return. */
-		unsafe_assume_pointer_nonnull(msgs);
 		printf("Mailbox %s: %zu message%s\n", path, n, n == 1 ? "" : "s");
 		for (i = 1; i <= n; i++) print_summary_line(buf, &msgs[i - 1], i, 1);
 	}
@@ -913,6 +942,8 @@ static int do_receive(const struct passwd *me, const char *path, int headers_onl
 	return rc;
 }
 
+static int do_test_for_mail(const struct passwd *me)
+    __attribute__((nonnull(1)));
 static int do_test_for_mail(const struct passwd *me)
 {
 	char path[1024];
@@ -994,7 +1025,7 @@ int __util_mailx_main(
 	{
 		char path[1024];
 		if (opt_f) {
-			if (i < argc) {
+			if (i < argc && argv[i]) {
 				if (strlen(argv[i]) >= sizeof path) { __util_diagf("mailx: pathname too long\n"); return 1; }
 				strcpy(path, argv[i]);
 			} else if (secondary_mailbox_path(me, path, sizeof path) < 0) {

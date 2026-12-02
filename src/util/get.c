@@ -83,7 +83,9 @@ struct sfile {
  * and preferred here over a seek-to-find-the-size approach because it
  * works uniformly regardless of whether the underlying stream supports
  * seeking at all. */
-static int read_whole_file(const char *path, struct sfile *out)
+/* 0, or the error number that stopped the read. */
+out_on_success
+static int read_whole_file(const char *path, struct sfile *out out_only)
 {
 	size_t cap = 65536, len = 0;
 	char *buf;
@@ -91,45 +93,36 @@ static int read_whole_file(const char *path, struct sfile *out)
 
 	unsafe_assume_string_terminated(path); /* real C string by this function's own contract */
 	f = fopen(path, "rb");
-	if (!f) return -1;
+	if (!f) return errno ? errno : EIO;
 	buf = malloc(cap);
 	if (!buf) {
-		/* fclose(f) is cleanup for the malloc() failure just diagnosed
-		 * (errno == ENOMEM); if it fails too, its own errno must not
-		 * overwrite that reason. */
-		int saved_errno = errno;
 		(void)fclose(f);
-		errno = saved_errno;
-		return -1;
+		return ENOMEM;
 	}
 	for (;;) {
 		size_t got;
 		if (len + 1 >= cap) {
 			size_t newcap;
 			char *g;
-			if (!__util_array_capacity(cap, cap, 1, 65536, 1, &newcap)) { free(buf); (void)fclose(f); return -1; }
+			if (!__util_array_capacity(cap, cap, 1, 65536, 1, &newcap)) { free(buf); (void)fclose(f); return EFBIG; }
 			g = realloc(buf, newcap);
 			if (!g) {
-				int saved_errno = errno;
 				(void)fclose(f);
-				errno = saved_errno;
 				free(buf);
-				return -1;
+				return ENOMEM;
 			}
 			buf = g; cap = newcap;
 		}
 		unsafe_assume_writable_span(buf + len, cap - len - 1);
 		got = fread(buf + len, 1, cap - len - 1, f);
+		if (ferror(f)) {
+			int err = errno;
+			free(buf);
+			(void)fclose(f);
+			return err ? err : EIO;
+		}
 		len += got;
 		if (got == 0) break;
-	}
-	if (ferror(f)) {
-		/* same fclose-after-diagnosed-failure convention as above */
-		int saved_errno = errno;
-		free(buf);
-		(void)fclose(f);
-		errno = saved_errno;
-		return -1;
 	}
 	(void)fclose(f);
 	/* len < cap holds here by the same grow-then-read loop invariant as
@@ -151,6 +144,8 @@ static int read_whole_file(const char *path, struct sfile *out)
  * this file was written (sccsfile(5): "the sum of all characters,
  * except those contained in the first line"). */
 static int verify_checksum(const struct sfile *s, const char **rest_out, size_t *restlen_out)
+    __attribute__((nonnull(1, 2, 3)));
+static int verify_checksum(const struct sfile *s, const char **rest_out, size_t *restlen_out)
 {
 	const char *nl;
 	unsigned long expect;
@@ -161,9 +156,9 @@ static int verify_checksum(const struct sfile *s, const char **rest_out, size_t 
 	 * NUL-terminated buffer -- both facts genuinely true by
 	 * construction, not visible to the checker across the struct
 	 * field. */
-	unsafe_assume_pointer_nonnull(s->buf);
+	if (!s->buf || s->len < 3) return -1;
 	unsafe_assume_string_terminated(s->buf);
-	if (s->len < 3 || s->buf[0] != '\001' || s->buf[1] != 'h') return -1;
+	if (s->buf[0] != '\001' || s->buf[1] != 'h') return -1;
 	expect = strtoul(s->buf + 2, &end, 10);
 	nl = strchr(s->buf, '\n');
 	if (!nl || end == s->buf + 2 || end > nl) return -1;
@@ -221,6 +216,8 @@ struct line_ref {
  * pointers *into* `rest` (not copies) plus each line's length; the
  * caller must not use them past `rest`'s own lifetime. */
 static int find_body(const char *rest, size_t restlen, struct line_ref **out, size_t *nout)
+    __attribute__((nonnull(3, 4)));
+static int find_body(const char *rest, size_t restlen, struct line_ref **out, size_t *nout)
 {
 	const char *p = rest, *end = rest + restlen;
 	int in_body = 0;
@@ -237,7 +234,6 @@ static int find_body(const char *rest, size_t restlen, struct line_ref **out, si
 		} else {
 		if (linelen == 4 && p[0] == '\001' && p[1] == 'E' &&
 		    p[2] == ' ' && p[3] == '1') {
-			p = nl ? nl + 1 : end;
 			goto done;
 		}
 			if (n >= cap) {
@@ -263,8 +259,11 @@ done:
 }
 
 static int write_body(FILE *out, struct line_ref *lines, size_t n)
+    __attribute__((nonnull(1)));
+static int write_body(FILE *out, struct line_ref *lines, size_t n)
 {
 	size_t i;
+	if (!lines && n) { errno = EINVAL; return -1; }
 	/* lines/n is a plain pointer-plus-count parameter pair (no
 	 * per-element token connects them), the same open checker-vocabulary
 	 * gap already documented for struct sh_pipeline.commands in
@@ -280,7 +279,7 @@ static int write_body(FILE *out, struct line_ref *lines, size_t n)
 
 static int get_one(const char *path, int pflag, const char *rflag)
 {
-	struct sfile s;
+	struct sfile s = {0};
 	const char *rest;
 	size_t restlen;
 	char sid[64];
@@ -288,8 +287,9 @@ static int get_one(const char *path, int pflag, const char *rflag)
 	size_t nlines = 0;
 	int rc = 0;
 
-	if (read_whole_file(path, &s) != 0) {
-		__util_diagf("get: %s: %s\n", path, strerror(errno));
+	rc = read_whole_file(path, &s);
+	if (rc) {
+		__util_diagf("get: %s: %s\n", path, strerror(rc));
 		return 1;
 	}
 	if (verify_checksum(&s, &rest, &restlen) != 0) {

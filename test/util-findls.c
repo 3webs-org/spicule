@@ -427,8 +427,9 @@ static void test_find_nonexistent_path_is_error(void)
  * *second* round of shell parsing. */
 static void test_find_exec_builtin_matches_standalone(void)
 {
-	char cmd[1024];
-	char *sh_argv[4];
+	char *sh_argv[] = { (char *)"sh", (char *)"-c",
+		(char *)"find scratch/t -name a.txt -exec \"$1\" HIT \"{}\" \\;",
+		(char *)"sh", echo_path, 0 };
 	int standalone_status, builtin_status;
 	char standalone_out[512], builtin_out[512];
 
@@ -439,8 +440,6 @@ static void test_find_exec_builtin_matches_standalone(void)
 		slurp_into(OUTFILE, standalone_out, sizeof standalone_out);
 	}
 
-	snprintf(cmd, sizeof cmd, "find scratch/t -name a.txt -exec %s HIT \"{}\" \\;", echo_path);
-	sh_argv[0] = (char *)"sh"; sh_argv[1] = (char *)"-c"; sh_argv[2] = cmd; sh_argv[3] = 0;
 	builtin_status = run(sh_path, sh_argv);
 	slurp_into(OUTFILE, builtin_out, sizeof builtin_out);
 
@@ -499,8 +498,8 @@ static void test_xargs_empty_input_is_a_no_op(void)
  * inside the script by echo, not fed from outside it). */
 static void test_xargs_matches_between_builtin_and_standalone(void)
 {
-	char cmd[1024];
-	char *sh_argv[4];
+	char *sh_argv[] = { (char *)"sh", (char *)"-c",
+		(char *)"echo one two | xargs -n 1 \"$1\"", (char *)"sh", echo_path, 0 };
 	int standalone_status, builtin_status;
 	char standalone_out[512], builtin_out[512];
 
@@ -510,8 +509,6 @@ static void test_xargs_matches_between_builtin_and_standalone(void)
 		slurp_into(OUTFILE, standalone_out, sizeof standalone_out);
 	}
 
-	snprintf(cmd, sizeof cmd, "echo one two | xargs -n 1 %s", echo_path);
-	sh_argv[0] = (char *)"sh"; sh_argv[1] = (char *)"-c"; sh_argv[2] = cmd; sh_argv[3] = 0;
 	builtin_status = run(sh_path, sh_argv);
 	slurp_into(OUTFILE, builtin_out, sizeof builtin_out);
 
@@ -660,6 +657,8 @@ int main(int argc, char **argv)
 	test_xargs_dash_I();
 	test_xargs_nonzero_utility_exit();
 	test_xargs_empty_input_is_a_no_op();
+	CHECK(run_sh_c("xargs echo < scratch") != 0);
+	CHECK(out_equals(""));
 	test_xargs_matches_between_builtin_and_standalone();
 
 	test_ls_default();

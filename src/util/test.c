@@ -83,7 +83,7 @@ static void terr(struct texpr *t, const char *msg, const char *arg)
  * this function never touches it directly, only forwards it to terr(),
  * which already states its own contract. */
 static int to_int(struct texpr *t, const char *s, long *out)
-    __attribute__((nonnull(2, 3)));
+    __attribute__((nonnull(1, 2, 3)));
 static int to_int(struct texpr *t, const char *s, long *out)
 {
 	char *end;
@@ -207,7 +207,8 @@ static int do_binary(struct texpr *t, const char *a, const char *op, const char 
  * *before* it tests for a unary one: with the checks the other way
  * round, `test -n = -n -o x` would consume "-n" as a unary primary and
  * never see the "=" it is the left operand of. */
-static int t_oexpr(struct texpr *t);
+static int t_oexpr(struct texpr *t)
+    __attribute__((nonnull(1)));
 
 static int t_primary(struct texpr *t) __attribute__((nonnull(1)));
 // NOLINTNEXTLINE(misc-no-recursion) -- recursive descent mirrors nested test-expression grammar
@@ -269,6 +270,8 @@ static int t_nexpr(struct texpr *t)
 }
 
 // NOLINTNEXTLINE(misc-no-recursion) -- recursive descent mirrors nested test-expression grammar
+static int t_aexpr(struct texpr *t)
+    __attribute__((nonnull(1)));
 static int t_aexpr(struct texpr *t)
 {
 	int r = t_nexpr(t);

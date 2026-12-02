@@ -18,10 +18,13 @@
 // NOLINTBEGIN(misc-include-cleaner)
 #include <time.h>
 #include <signal.h>
+#include <pthread.h>
+#include <stdlib.h>
 #include <limits.h>
 #include <string.h>
 #include <errno.h>
 #include "libc.h"
+#include "plat_thread.h"
 #include "plat_time.h"
 #include "unsafe_pointer.h"
 
@@ -29,10 +32,21 @@ struct posix_timer {
 	int active;
 	clockid_t clock;
 	struct sigevent event;
+	pthread_attr_t thread_attr;
 	long long due;
 	long long interval;
 	int overrun;
 	int notification_pending;
+};
+
+struct timer_callback {
+	void (*function)(union sigval);
+	union sigval value;
+};
+
+struct timer_notification {
+	struct timer_callback callback;
+	pthread_attr_t attr;
 };
 
 static struct posix_timer timers[TIMER_MAX];
@@ -100,6 +114,8 @@ static struct posix_timer *timer_lookup(timer_t id)
 }
 
 static void timer_signal(struct posix_timer *timer, long long expirations)
+    __attribute__((nonnull(1)));
+static void timer_signal(struct posix_timer *timer, long long expirations)
 {
 	siginfo_t si;
 	long long overrun;
@@ -141,10 +157,12 @@ static void timer_signal(struct posix_timer *timer, long long expirations)
 	timer->notification_pending = __sig_pending_member(si.si_signo);
 }
 
-static void timer_expire(struct posix_timer *timer, long long now)
+static long long timer_expire(struct posix_timer *timer, long long now)
+    __attribute__((nonnull(1)));
+static long long timer_expire(struct posix_timer *timer, long long now)
 {
 	long long expirations, elapsed, base;
-	if (!timer->due || now < timer->due) return;
+	if (!timer->due || now < timer->due) return 0;
 	expirations = 1;
 	if (timer->interval) {
 		elapsed = now - timer->due;
@@ -157,22 +175,54 @@ static void timer_expire(struct posix_timer *timer, long long now)
 	} else {
 		timer->due = 0;
 	}
-	timer_signal(timer, expirations);
+	return expirations;
+}
+
+static void *timer_callback_entry(void *argument) __attribute__((nonnull(1)));
+static void *timer_callback_entry(void *argument)
+{
+	struct timer_callback callback = *(struct timer_callback *)argument;
+	free(argument);
+	callback.function(callback.value);
+	return 0;
+}
+
+static void timer_notify_thread(const struct timer_notification *notification)
+    __attribute__((nonnull(1)));
+static void timer_notify_thread(const struct timer_notification *notification)
+{
+	struct timer_callback *callback = malloc(sizeof *callback);
+	pthread_t thread;
+	if (!callback) return;
+	*callback = notification->callback;
+	if (pthread_create(&thread, &notification->attr, timer_callback_entry, callback))
+		free(callback);
 }
 
 static void timer_manager(void)
 {
+	struct timer_notification notifications[TIMER_MAX];
+	__plat_thread_tls_fixup();
 	for (;;) {
 		long long nearest = 0;
-		int i;
+		int i, count = 0;
 
 		__sig_lock();
 		for (i = 0; i < TIMER_MAX; i++) {
 			struct posix_timer *timer = &timers[i];
-			long long now, left;
+			long long now, left, expirations;
 			if (!timer->active || !timer->due) continue;
 			now = clock_ticks(timer->clock);
-			timer_expire(timer, now);
+			expirations = timer_expire(timer, now);
+			if (expirations && timer->event.sigev_notify == SIGEV_THREAD) {
+				struct timer_notification *notification = &notifications[count++];
+				notification->callback.function = timer->event.sigev_notify_function;
+				notification->callback.value = timer->event.sigev_value;
+				notification->attr = timer->thread_attr;
+				timer->overrun = expirations > INT_MAX ? INT_MAX : (int)(expirations - 1);
+			} else if (expirations) {
+				timer_signal(timer, expirations);
+			}
 			if (!timer->due) continue;
 			left = timer->due - now;
 			if (left < 0) left = 0;
@@ -185,6 +235,12 @@ static void timer_manager(void)
 			if (!nearest || left < nearest) nearest = left;
 		}
 		__sig_unlock();
+		/* Creating a pthread can acquire the signal lock. Recheck deadlines
+		 * after dispatch, since spawning threads consumes time. */
+		if (count) {
+			for (i = 0; i < count; i++) timer_notify_thread(&notifications[i]);
+			continue;
+		}
 
 		__plat_timer_manager_wait(manager_wake, nearest, nearest != 0);
 	}
@@ -200,14 +256,48 @@ static int start_manager(void)
 	return 0;
 }
 
+static int timer_thread_attributes(pthread_attr_t *attr, const struct sigevent *event)
+    __attribute__((nonnull(1, 2)));
+static int timer_thread_attributes(pthread_attr_t *attr, const struct sigevent *event)
+{
+	struct sched_param param = {0};
+	int inherit, error;
+	if (event->sigev_notify_attributes)
+		*attr = *(const pthread_attr_t *)event->sigev_notify_attributes;
+	else {
+		error = pthread_attr_init(attr);
+		if (error) return error;
+	}
+	error = pthread_attr_setdetachstate(attr, PTHREAD_CREATE_DETACHED);
+	if (error) return error;
+	error = pthread_attr_getinheritsched(attr, &inherit);
+	if (error || inherit == PTHREAD_EXPLICIT_SCHED) return error;
+	/* Use the manager's default scheduling without registering the
+	 * permanent service thread in pthread's count of application threads. */
+	error = pthread_attr_setschedpolicy(attr, SCHED_OTHER);
+	if (error) return error;
+	error = pthread_attr_setschedparam(attr, &param);
+	if (error) return error;
+	return pthread_attr_setinheritsched(attr, PTHREAD_EXPLICIT_SCHED);
+}
+
 int timer_create(clockid_t clock, struct sigevent *event, timer_t *id)
 {
 	struct posix_timer *timer = 0;
+	pthread_attr_t thread_attr;
 	int i;
 
 	if (!clock_supported(clock)) { errno = EINVAL; return -1; }
 	if (event && event->sigev_notify != SIGEV_SIGNAL &&
-	    event->sigev_notify != SIGEV_NONE) { errno = EINVAL; return -1; }
+	    event->sigev_notify != SIGEV_NONE && event->sigev_notify != SIGEV_THREAD) {
+		errno = EINVAL;
+		return -1;
+	}
+	if (event && event->sigev_notify == SIGEV_THREAD) {
+		if (!event->sigev_notify_function) { errno = EINVAL; return -1; }
+		i = timer_thread_attributes(&thread_attr, event);
+		if (i) { errno = i; return -1; }
+	}
 	if (event && event->sigev_notify == SIGEV_SIGNAL &&
 	    (event->sigev_signo <= 0 || event->sigev_signo >= _NSIG)) {
 		errno = EINVAL;
@@ -217,12 +307,18 @@ int timer_create(clockid_t clock, struct sigevent *event, timer_t *id)
 	for (i = 0; i < TIMER_MAX; i++)
 		if (!timers[i].active) { timer = &timers[i]; break; }
 	if (!timer) { __sig_unlock(); errno = EAGAIN; return -1; }
-	if ((!event || event->sigev_notify == SIGEV_SIGNAL) &&
+	if ((!event || event->sigev_notify != SIGEV_NONE) &&
 	    start_manager() < 0) { __sig_unlock(); return -1; }
 	memset(timer, 0, sizeof *timer);
 	timer->active = 1;
 	timer->clock = clock;
-	if (event) timer->event = *event;
+	if (event) {
+		timer->event = *event;
+		if (event->sigev_notify == SIGEV_THREAD) {
+			timer->thread_attr = thread_attr;
+			timer->event.sigev_notify_attributes = 0;
+		}
+	}
 	else {
 		timer->event.sigev_notify = SIGEV_SIGNAL;
 		timer->event.sigev_signo = SIGALRM;
@@ -299,6 +395,7 @@ int timer_gettime(timer_t id, struct itimerspec *value)
 int timer_getoverrun(timer_t id)
 {
 	struct posix_timer *timer;
+	long long expirations;
 	int result;
 	__sig_lock();
 	timer = timer_lookup(id);
@@ -306,7 +403,10 @@ int timer_getoverrun(timer_t id)
 	/* Account for sub-millisecond intervals even when the manager thread
 	 * has not yet received a scheduling slice.  Expirations are a clock
 	 * property, not a count of manager wakeups. */
-	timer_expire(timer, clock_ticks(timer->clock));
+	if (timer->event.sigev_notify != SIGEV_THREAD) {
+		expirations = timer_expire(timer, clock_ticks(timer->clock));
+		if (expirations) timer_signal(timer, expirations);
+	}
 	result = timer->overrun;
 	timer->notification_pending = 0;
 	__sig_unlock();

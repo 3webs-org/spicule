@@ -881,57 +881,91 @@
 
 /* ==== growable byte buffer (src/util/m4.c's strbuf_append() idiom) ===== */
 
-struct man_buf { char *data withtok(heap_allocated); size_t len, cap; };
+/* data is NULL until the first append, and NUL-terminated after it. */
+struct man_buf { char *data withtok(heap_allocated) withtok(null_terminated); size_t len, cap; };
 
 static int mbuf_append(struct man_buf *restrict b,
-	const char *restrict data, size_t n)
+	const char *restrict data withtok(readable_span(n)), size_t n)
+	__attribute__((nonnull(1, 2)));
+static int mbuf_append(struct man_buf *restrict b,
+	const char *restrict data withtok(readable_span(n)), size_t n)
 {
-	if (!n) {
-		if (!b->data) {
-			b->data = malloc(1);
-			if (!b->data) return 0;
-			b->data[0] = 0;
-			b->cap = 1;
-		}
-		return 1;
-	}
+	size_t newcap;
+	char *g;
 	/* __util_array_capacity() folds the overflow-checked "is b->cap
-	 * already big enough?" test into its own return -- unlike the raw
-	 * `b->len + n + 1 > b->cap` comparison this replaced, which could
-	 * wrap around for an adversarial n and wrongly skip growing b->data
-	 * (still NULL for a never-appended-to b). */
-	{
-		size_t newcap;
-		if (!__util_array_capacity(b->cap, b->len, n + 1, 256, 1, &newcap)) return 0;
-		if (newcap != b->cap) {
-			char *g = __util_reallocarray(b->data, newcap, 1);
-			if (!g) return 0;
-			b->data = g; b->cap = newcap;
-		}
+	 * already big enough?" test into its own return -- unlike a raw
+	 * `b->len + n + 1 > b->cap` comparison, which could wrap around for
+	 * an adversarial n and wrongly skip growing b->data. */
+	if (!__util_array_capacity(b->cap, b->len, n + 1, 256, 1, &newcap)) return 0;
+	g = b->data;
+	if (!g || newcap != b->cap) {
+		g = __util_reallocarray(b->data, newcap, 1);
+		if (!g) return 0;
+		b->cap = newcap;
 	}
-	/* __util_array_capacity() above left room for n more bytes plus the
-	 * terminator, so data is only NULL here if the buffer was never
-	 * allocated; data[0..n) is this function's contract with callers. */
-	if (!b->data) return 0;
-	{
-		char *dst = b->data + b->len;
-		unsafe_assume_writable_span(dst, n);
-		unsafe_assume_readable_span(data, n);
-		memcpy(dst, data, n);
-	}
+	/* __util_array_capacity() left room for n more bytes plus the
+	 * terminator. */
+	unsafe_assume_writable_span(g + b->len, n + 1);
+	memcpy(g + b->len, data, n);
 	b->len += n;
-	b->data[b->len] = 0;
+	g[b->len] = 0;
+	unsafe_assume_string_terminated(g);
+	b->data = g;
 	return 1;
 }
 
+/* Moves b's text out as an owned string ("" if b is still empty), leaving
+ * b empty. NULL only on allocation failure. */
+static char *mbuf_take(struct man_buf *b consume(heap_allocated))
+    __attribute__((nonnull(1)));
+withtok(heap_allocated)
+withtok(null_terminated)
+static char *mbuf_take(struct man_buf *b consume(heap_allocated))
+{
+	char *text withtok(heap_allocated) withtok(null_terminated);
+	if (!b->data) return strdup("");
+	text = b->data;
+	b->data = 0;
+	b->len = b->cap = 0;
+	return text;
+}
+
+/* b's text, or "" before the first append. */
+withtok(null_terminated)
+static const char *mbuf_cstr(const struct man_buf *b)
+    __attribute__((nonnull(1), returns_nonnull));
+static const char *mbuf_cstr(const struct man_buf *b)
+{
+	if (b->data) return b->data;
+	return "";
+}
+
+/* Appends src's text to dst; an empty src (no data yet) appends nothing. */
+static int mbuf_append_buf(struct man_buf *dst, const struct man_buf *src) __attribute__((nonnull(1, 2)));
+static int mbuf_append_buf(struct man_buf *dst, const struct man_buf *src)
+{
+	if (!src->data) return 1;
+	return mbuf_append(dst, src->data, src->len);
+}
+
+static int mbuf_appendc(struct man_buf *b, char c)
+    __attribute__((nonnull(1)));
 static int mbuf_appendc(struct man_buf *b, char c) { return mbuf_append(b, &c, 1); }
-static int mbuf_appendstr(struct man_buf *b, const char *s) { return mbuf_append(b, s, strlen(s)); }
+static int mbuf_appendstr(struct man_buf *b, const char *s withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static int mbuf_appendstr(struct man_buf *b, const char *s withtok(null_terminated)) { return mbuf_append(b, s, strlen(s)); }
+static int mbuf_appendn(struct man_buf *b, int n, char c)
+    __attribute__((nonnull(1)));
 static int mbuf_appendn(struct man_buf *b, int n, char c)
 {
 	while (n-- > 0) if (!mbuf_appendc(b, c)) return 0;
 	return 1;
 }
-static void mbuf_free(struct man_buf *b) { free(b->data); b->data = 0; b->len = b->cap = 0; }
+static void mbuf_free(struct man_buf *b consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void mbuf_free(struct man_buf *b consume(heap_allocated)) { free(b->data); b->data = 0; b->len = b->cap = 0; }
+static void mbuf_reset(struct man_buf *b)
+    __attribute__((nonnull(1)));
 static void mbuf_reset(struct man_buf *b) { b->len = 0; if (b->data) b->data[0] = 0; }
 
 /* ==== \(xx named-glyph table: the commonest subset, ASCII source only == */
@@ -957,6 +991,7 @@ static const struct { char name[2]; const char *rep; } man_specials[] = {
 	{ { 't', 'i' }, "~" },                /* tilde */
 };
 
+withtok(null_terminated)
 static const char *man_lookup_special(char c1, char c2)
 {
 	size_t i;
@@ -971,6 +1006,7 @@ static const char *man_lookup_special(char c1, char c2)
  * file's own header comment ("motion/size requests") for why these
  * are recognised-and-dropped rather than implemented. Returns the new
  * index. */
+static size_t man_skip_delim_arg(const char *s, size_t n, size_t i) __attribute__((nonnull(1)));
 static size_t man_skip_delim_arg(const char *s, size_t n, size_t i)
 {
 	if (i < n && s[i] == '\'') {
@@ -996,16 +1032,18 @@ static size_t man_skip_delim_arg(const char *s, size_t n, size_t i)
 enum man_reg_kind { MAN_REG_STRING, MAN_REG_NUMBER };
 
 struct man_reg {
-	char *name withtok(heap_allocated);             /* malloc'd */
+	char *name withtok(heap_allocated) withtok(null_terminated); /* malloc'd */
 	enum man_reg_kind kind;
-	char *str withtok(heap_allocated);               /* MAN_REG_STRING: malloc'd value */
+	char *str withtok(heap_allocated) withtok(null_terminated); /* MAN_REG_STRING: malloc'd value */
 	long num;                /* MAN_REG_NUMBER: current value */
 	long incr;                /* MAN_REG_NUMBER: \n+xx/\n-xx step, from .nr's optional third argument */
 };
 
-struct man_regtab { struct man_reg *v withtok(heap_allocated); size_t n, cap; };
+struct man_regtab { struct man_reg *v withtok(heap_allocated)
+	withtok(readable_elements(n)) withtok(writable_elements(cap)); size_t n, cap; };
 
-static void man_regtab_free(struct man_regtab *t)
+static void man_regtab_free(struct man_regtab *t consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_regtab_free(struct man_regtab *t consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < t->n; i++) { free(t->v[i].name); free(t->v[i].str); }
@@ -1013,24 +1051,27 @@ static void man_regtab_free(struct man_regtab *t)
 	t->v = 0; t->n = t->cap = 0;
 }
 
-static struct man_reg *man_reg_find(struct man_regtab *t, const char *name)
+static struct man_reg *man_reg_find(struct man_regtab *t, const char *name withtok(null_terminated)) __attribute__((nonnull(1)));
+static struct man_reg *man_reg_find(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	size_t i;
 	for (i = 0; i < t->n; i++)
-		if (!strcmp(t->v[i].name, name)) return &t->v[i];
+		if (t->v[i].name && !strcmp(t->v[i].name, name)) return &t->v[i];
 	return 0;
 }
 
 /* Finds `name`'s existing slot, or grows the table and creates a
  * fresh (zeroed) one. Returns NULL only on allocation failure. */
-static struct man_reg *man_reg_get_or_create(struct man_regtab *t, const char *name)
+static struct man_reg *man_reg_get_or_create(struct man_regtab *t, const char *name withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static struct man_reg *man_reg_get_or_create(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	struct man_reg *r = man_reg_find(t, name);
-	char *dup;
+	char *dup withtok(heap_allocated) withtok(null_terminated);
 
 	if (r) return r;
 
-	if (t->n + 1 > t->cap) {
+	if (t->n >= t->cap) {
 		size_t newcap;
 		struct man_reg *g;
 		if (!__util_array_capacity(t->cap, t->n, 1, 8, sizeof *t->v, &newcap)) return 0;
@@ -1046,10 +1087,12 @@ static struct man_reg *man_reg_get_or_create(struct man_regtab *t, const char *n
 	return r;
 }
 
-static int man_reg_set_string(struct man_regtab *t, const char *name, const char *value)
+static int man_reg_set_string(struct man_regtab *t, const char *name withtok(null_terminated), const char *value withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static int man_reg_set_string(struct man_regtab *t, const char *name withtok(null_terminated), const char *value withtok(null_terminated))
 {
 	struct man_reg *r = man_reg_get_or_create(t, name);
-	char *dup;
+	char *dup withtok(heap_allocated) withtok(null_terminated);
 	if (!r) return 0;
 	dup = strdup(value);
 	if (!dup) return 0;
@@ -1062,7 +1105,9 @@ static int man_reg_set_string(struct man_regtab *t, const char *name, const char
 /* set_incr false leaves an existing register's auto-increment step
  * untouched (real troff's own .nr: the increment argument is
  * optional, and omitting it does not reset a previously-set step). */
-static int man_reg_set_number(struct man_regtab *t, const char *name, long value, long incr, int set_incr)
+static int man_reg_set_number(struct man_regtab *t, const char *name withtok(null_terminated), long value, long incr, int set_incr)
+    __attribute__((nonnull(1)));
+static int man_reg_set_number(struct man_regtab *t, const char *name withtok(null_terminated), long value, long incr, int set_incr)
 {
 	struct man_reg *r = man_reg_get_or_create(t, name);
 	if (!r) return 0;
@@ -1076,11 +1121,12 @@ static int man_reg_set_number(struct man_regtab *t, const char *name, long value
 /* Removes the register named `name`, if any (silent no-op if not
  * found) -- used by man_do_rn() so renaming onto an existing name
  * overwrites it, matching real troff's own .rn behaviour. */
-static void man_reg_remove(struct man_regtab *t, const char *name)
+static void man_reg_remove(struct man_regtab *t, const char *name withtok(null_terminated)) __attribute__((nonnull(1)));
+static void man_reg_remove(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	size_t i, j;
 	for (i = 0; i < t->n; i++) {
-		if (strcmp(t->v[i].name, name) != 0) continue;
+		if (!t->v[i].name || strcmp(t->v[i].name, name) != 0) continue;
 		free(t->v[i].name);
 		free(t->v[i].str);
 		for (j = i; j + 1 < t->n; j++) t->v[j] = t->v[j + 1];
@@ -1093,7 +1139,9 @@ static void man_reg_remove(struct man_regtab *t, const char *name)
  * see this file's own header comment for exactly which ones and why
  * each value was chosen. Returns 1 and sets *out if `name` is one of
  * them, 0 otherwise (falls through to the user-defined table). */
-static int man_builtin_number(const char *name, long *out)
+static int man_builtin_number(const char *name withtok(null_terminated), long *out)
+    __attribute__((nonnull(2)));
+static int man_builtin_number(const char *name withtok(null_terminated), long *out)
 {
 	if (!strcmp(name, ".g")) { *out = 1; return 1; }
 	if (!strcmp(name, ".s")) { *out = 10; return 1; }
@@ -1110,7 +1158,9 @@ static int man_builtin_number(const char *name, long *out)
 	return 0;
 }
 
-static long man_lookup_number(struct man_regtab *t, const char *name)
+static long man_lookup_number(struct man_regtab *t, const char *name withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static long man_lookup_number(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	long v;
 	struct man_reg *r;
@@ -1120,10 +1170,13 @@ static long man_lookup_number(struct man_regtab *t, const char *name)
 	return r->num;
 }
 
-static const char *man_lookup_string(struct man_regtab *t, const char *name)
+static const char *man_lookup_string(struct man_regtab *t, const char *name withtok(null_terminated))
+    __attribute__((nonnull(1)));
+withtok(null_terminated)
+static const char *man_lookup_string(struct man_regtab *t, const char *name withtok(null_terminated))
 {
 	struct man_reg *r = man_reg_find(t, name);
-	if (!r || r->kind != MAN_REG_STRING) return 0; /* undefined, or defined as the other kind: empty, same as real troff's undefined-register default */
+	if (!r || r->kind != MAN_REG_STRING || !r->str) return ""; /* undefined, or defined as the other kind: empty, same as real troff's undefined-register default */
 	return r->str;
 }
 
@@ -1134,9 +1187,10 @@ static const char *man_lookup_string(struct man_regtab *t, const char *name)
  * this long do not occur in practice), or a single bare character.
  * Writes the NUL-terminated name into `name` and returns the new
  * index. */
-static size_t man_read_reg_name(const char *s, size_t n, size_t i, char *name, size_t namesz)
+static void man_read_reg_name(const char *s withtok(readable_span(n)), size_t n, size_t *at, char *name grant(null_terminated), size_t namesz) __attribute__((nonnull(1, 3, 4)));
+static void man_read_reg_name(const char *s withtok(readable_span(n)), size_t n, size_t *at, char *name grant(null_terminated), size_t namesz)
 {
-	size_t k = 0;
+	size_t i = *at, k = 0;
 
 	if (i < n && s[i] == '(') {
 		i++;
@@ -1151,7 +1205,8 @@ static size_t man_read_reg_name(const char *s, size_t n, size_t i, char *name, s
 		i++;
 	}
 	name[k] = 0;
-	return i;
+	unsafe_assume_string_terminated(name);
+	*at = i;
 }
 
 /* ==== macro table: .de/.de1/.am/.am1/.ig, .rm/.als ===================== *
@@ -1162,48 +1217,98 @@ static size_t man_read_reg_name(const char *s, size_t n, size_t i, char *name, s
  * so a page can never shadow a built-in by defining a same-named
  * macro. */
 
-struct man_macro {
-	char *name withtok(heap_allocated);   /* malloc'd */
-	char **lines withtok(heap_allocated); /* malloc'd array of malloc'd raw body lines */
+/* A growable list of raw source lines: a macro's body, and the lines a
+ * conditional block, table or equation collects before it is replayed. */
+struct man_lines {
+	char **v withtok(heap_allocated) elements_withtok(null_terminated, n) /* malloc'd array of malloc'd raw lines */
+		withtok(readable_elements(n)) withtok(writable_elements(cap));
 	size_t n, cap;
 };
 
-struct man_mactab { struct man_macro *v withtok(heap_allocated); size_t n, cap; };
-
-static void man_macro_free_lines(struct man_macro *m)
+static void man_lines_free(struct man_lines *l consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void man_lines_free(struct man_lines *l consume(heap_allocated))
 {
 	size_t i;
-	for (i = 0; i < m->n; i++) free(m->lines[i]);
-	free(m->lines);
-	m->lines = 0; m->n = m->cap = 0;
+	for (i = 0; i < l->n; i++) free(l->v[i]);
+	free(l->v);
+	l->v = 0; l->n = l->cap = 0;
 }
 
-static void man_mactab_free(struct man_mactab *t)
+static int man_lines_add(struct man_lines *l, const char *line withtok(null_terminated)) __attribute__((nonnull(1, 2)));
+static int man_lines_add(struct man_lines *l, const char *line withtok(null_terminated))
+{
+	char *dup withtok(heap_allocated) withtok(null_terminated);
+	if (l->n >= l->cap) {
+		size_t newcap;
+		char **g;
+		if (!__util_array_capacity(l->cap, l->n, 1, 16, sizeof *l->v, &newcap)) return 0;
+		g = __util_reallocarray(l->v, newcap, sizeof *l->v);
+		if (!g) return 0;
+		l->v = g; l->cap = newcap;
+	}
+	dup = strdup(line);
+	if (!dup) return 0;
+	l->v[l->n++] = dup;
+	return 1;
+}
+
+/* An independent copy of src, appended to dst. */
+static int man_lines_copy(struct man_lines *dst, const struct man_lines *src) __attribute__((nonnull(1, 2)));
+static int man_lines_copy(struct man_lines *dst, const struct man_lines *src)
 {
 	size_t i;
-	for (i = 0; i < t->n; i++) { free(t->v[i].name); man_macro_free_lines(&t->v[i]); }
+	for (i = 0; i < src->n; i++)
+		if (!man_lines_add(dst, src->v[i])) return 0;
+	return 1;
+}
+
+struct man_macro {
+	char *name withtok(heap_allocated) withtok(null_terminated); /* malloc'd */
+	struct man_lines body;
+};
+
+static void man_macro_free(struct man_macro *m consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_macro_free(struct man_macro *m consume(heap_allocated))
+{
+	free(m->name);
+	m->name = 0;
+	man_lines_free(&m->body);
+}
+
+struct man_mactab { struct man_macro *v withtok(heap_allocated)
+	withtok(readable_elements(n)) withtok(writable_elements(cap)); size_t n, cap; };
+
+static void man_mactab_free(struct man_mactab *t consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_mactab_free(struct man_mactab *t consume(heap_allocated))
+{
+	size_t i;
+	for (i = 0; i < t->n; i++) man_macro_free(&t->v[i]);
 	free(t->v);
 	t->v = 0; t->n = t->cap = 0;
 }
 
-static struct man_macro *man_mac_find(struct man_mactab *t, const char *name)
+static struct man_macro *man_mac_find(struct man_mactab *t, const char *name withtok(null_terminated)) __attribute__((nonnull(1)));
+static struct man_macro *man_mac_find(struct man_mactab *t, const char *name withtok(null_terminated))
 {
 	size_t i;
 	for (i = 0; i < t->n; i++)
-		if (!strcmp(t->v[i].name, name)) return &t->v[i];
+		if (t->v[i].name && !strcmp(t->v[i].name, name)) return &t->v[i];
 	return 0;
 }
 
 /* Finds `name`'s existing macro slot, or grows the table and creates a
  * fresh (empty-bodied) one. Returns NULL only on allocation failure. */
-static struct man_macro *man_mac_get_or_create(struct man_mactab *t, const char *name)
+static struct man_macro *man_mac_get_or_create(struct man_mactab *t, const char *name withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static struct man_macro *man_mac_get_or_create(struct man_mactab *t, const char *name withtok(null_terminated))
 {
 	struct man_macro *m = man_mac_find(t, name);
-	char *dup;
+	char *dup withtok(heap_allocated) withtok(null_terminated);
 
 	if (m) return m;
 
-	if (t->n + 1 > t->cap) {
+	if (t->n >= t->cap) {
 		size_t newcap;
 		struct man_macro *g;
 		if (!__util_array_capacity(t->cap, t->n, 1, 8, sizeof *t->v, &newcap)) return 0;
@@ -1219,34 +1324,18 @@ static struct man_macro *man_mac_get_or_create(struct man_mactab *t, const char 
 	return m;
 }
 
-static int man_macro_add_line(struct man_macro *m, const char *line)
-{
-	char *dup;
-	if (m->n + 1 > m->cap) {
-		size_t newcap;
-		char **g;
-		if (!__util_array_capacity(m->cap, m->n, 1, 16, sizeof *m->lines, &newcap)) return 0;
-		g = __util_reallocarray(m->lines, newcap, sizeof *m->lines);
-		if (!g) return 0;
-		m->lines = g; m->cap = newcap;
-	}
-	dup = strdup(line);
-	if (!dup) return 0;
-	m->lines[m->n++] = dup;
-	return 1;
-}
-
 /* Removes the macro named `name`, if any (silent no-op if not found) --
  * used by man_do_rm() and man_do_rn()'s own macro-rename overwrite,
  * same shape as man_reg_remove() above. */
-static void man_mac_remove(struct man_mactab *t, const char *name)
+static void man_mac_remove(struct man_mactab *t, const char *name withtok(null_terminated)) __attribute__((nonnull(1)));
+static void man_mac_remove(struct man_mactab *t, const char *name withtok(null_terminated))
 {
 	size_t i, j;
 	for (i = 0; i < t->n; i++) {
-		if (strcmp(t->v[i].name, name) != 0) continue;
-		free(t->v[i].name);
-		man_macro_free_lines(&t->v[i]);
+		if (!t->v[i].name || strcmp(t->v[i].name, name) != 0) continue;
+		man_macro_free(&t->v[i]);
 		for (j = i; j + 1 < t->n; j++) t->v[j] = t->v[j + 1];
+		memset(&t->v[t->n - 1], 0, sizeof t->v[t->n - 1]);
 		t->n--;
 		return;
 	}
@@ -1278,7 +1367,8 @@ static long man_wrap_mul(long a, long b) { return (long)((unsigned long)a * (uns
  * consecutive accumulated fragments pass a real pointer; callers that
  * don't care (register values, headings, and the like never
  * participate in that join logic) pass NULL. */
-static int decode_text(struct man_regtab *regs, struct man_buf *out, const char *s, size_t n, int *trailing_c)
+static int decode_text(struct man_regtab *regs, struct man_buf *out, const char *s withtok(readable_span(n)), size_t n, int *trailing_c) __attribute__((nonnull(1, 2, 3)));
+static int decode_text(struct man_regtab *regs, struct man_buf *out, const char *s withtok(readable_span(n)), size_t n, int *trailing_c)
 {
 	size_t i = 0;
 
@@ -1328,7 +1418,7 @@ static int decode_text(struct man_regtab *regs, struct man_buf *out, const char 
 			break;
 		case '(': {
 			char c1 = 0, c2 = 0;
-			const char *rep;
+			const char *rep withtok(null_terminated);
 			i++;
 			if (i < n) { c1 = s[i]; i++; }
 			if (i < n) { c2 = s[i]; i++; }
@@ -1338,11 +1428,11 @@ static int decode_text(struct man_regtab *regs, struct man_buf *out, const char 
 		}
 		case '*': { /* string register interpolation: \*(xx / \*x / \*[...] */
 			char regname[64];
-			const char *val;
+			const char *val withtok(null_terminated);
 			i++;
-			i = man_read_reg_name(s, n, i, regname, sizeof regname);
+			man_read_reg_name(s, n, &i, regname, sizeof regname);
 			val = man_lookup_string(regs, regname);
-			if (val && !mbuf_appendstr(out, val)) return 0;
+			if (!mbuf_appendstr(out, val)) return 0;
 			break;
 		}
 		case 'n': { /* number register interpolation: \n(xx / \nx / \n[...] / \n+xx / \n-xx */
@@ -1352,7 +1442,7 @@ static int decode_text(struct man_regtab *regs, struct man_buf *out, const char 
 			long v;
 			i++;
 			if (i < n && (s[i] == '+' || s[i] == '-')) { autoincr = 1; decr = (s[i] == '-'); i++; }
-			i = man_read_reg_name(s, n, i, regname, sizeof regname);
+			man_read_reg_name(s, n, &i, regname, sizeof regname);
 			if (autoincr) {
 				struct man_reg *r = man_reg_find(regs, regname);
 				/* Auto-incrementing an undefined (or wrong-kind)
@@ -1435,7 +1525,8 @@ static int decode_text(struct man_regtab *regs, struct man_buf *out, const char 
  * each numeric atom is scanned, by calling the same man_lookup_number()/
  * man_reg_find() this file's \n escape-decoding already uses. */
 
-static size_t man_cond_skip_ws(const char *s, size_t n, size_t i)
+static size_t man_cond_skip_ws(const char *s withtok(readable_span(n)), size_t n, size_t i) __attribute__((nonnull(1)));
+static size_t man_cond_skip_ws(const char *s withtok(readable_span(n)), size_t n, size_t i)
 {
 	while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
 	return i;
@@ -1452,7 +1543,8 @@ static size_t man_cond_skip_ws(const char *s, size_t n, size_t i)
  * own delimiter (`\w@...@` is exactly what real groff tmac sources use
  * -- see GREP1_EXCERPT's own `\w@\*(lq@` in test/util-man.c), so this
  * is a separate, more general helper rather than reusing that one. */
-static size_t man_cond_skip_delim(const char *s, size_t n, size_t i)
+static size_t man_cond_skip_delim(const char *s withtok(readable_span(n)), size_t n, size_t i) __attribute__((nonnull(1)));
+static size_t man_cond_skip_delim(const char *s withtok(readable_span(n)), size_t n, size_t i)
 {
 	char delim, close;
 	if (i >= n) return i;
@@ -1463,14 +1555,16 @@ static size_t man_cond_skip_delim(const char *s, size_t n, size_t i)
 	return i;
 }
 
-static long man_cond_parse_expr(struct man_regtab *regs, const char *s, size_t n, size_t *i);
+static long man_cond_parse_expr(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i)
+    __attribute__((nonnull(1, 2, 4)));
 
 /* One numeric primary: a parenthesized sub-expression, `\n` register
  * interpolation (including the `\n+xx`/`\n-xx` auto-increment forms,
  * same semantics as decode_text()'s own `\n` case), an unsupported
  * escape contributing 0 (see man_cond_skip_delim()'s own comment), or a
  * plain signed decimal literal. */
-static long man_cond_parse_atom(struct man_regtab *regs, const char *s, size_t n, size_t *i)
+static long man_cond_parse_atom(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i) __attribute__((nonnull(1, 2, 4)));
+static long man_cond_parse_atom(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i)
 {
 	size_t k = man_cond_skip_ws(s, n, *i);
 
@@ -1506,7 +1600,7 @@ static long man_cond_parse_atom(struct man_regtab *regs, const char *s, size_t n
 			long v;
 			k += 2;
 			if (k < n && (s[k] == '+' || s[k] == '-')) { autoincr = 1; decr = (s[k] == '-'); k++; }
-			k = man_read_reg_name(s, n, k, regname, sizeof regname);
+			man_read_reg_name(s, n, &k, regname, sizeof regname);
 			if (autoincr) {
 				struct man_reg *r = man_reg_find(regs, regname);
 				if (r && r->kind == MAN_REG_NUMBER) {
@@ -1523,7 +1617,7 @@ static long man_cond_parse_atom(struct man_regtab *regs, const char *s, size_t n
 		if (ec == '*') { /* string register in numeric context: not a real number, 0 */
 			char regname[64];
 			k += 2;
-			k = man_read_reg_name(s, n, k, regname, sizeof regname);
+			man_read_reg_name(s, n, &k, regname, sizeof regname);
 			*i = k;
 			return 0;
 		}
@@ -1562,7 +1656,8 @@ static long man_cond_parse_atom(struct man_regtab *regs, const char *s, size_t n
  * a sign before a parenthesized sub-expression too (`-(\n(x+1)`), not
  * just before a bare literal, so this is its own grammar level rather
  * than folded into strtol()'s own sign handling. */
-static long man_cond_parse_factor(struct man_regtab *regs, const char *s, size_t n, size_t *i)
+static long man_cond_parse_factor(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i) __attribute__((nonnull(1, 2, 4)));
+static long man_cond_parse_factor(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i)
 {
 	size_t k = man_cond_skip_ws(s, n, *i);
 	if (k < n && (s[k] == '+' || s[k] == '-')) {
@@ -1577,7 +1672,9 @@ static long man_cond_parse_factor(struct man_regtab *regs, const char *s, size_t
 	return man_cond_parse_atom(regs, s, n, i);
 }
 
-static long man_cond_parse_term(struct man_regtab *regs, const char *s, size_t n, size_t *i)
+static long man_cond_parse_term(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i)
+    __attribute__((nonnull(1, 2, 4)));
+static long man_cond_parse_term(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i)
 {
 	long v = man_cond_parse_factor(regs, s, n, i);
 	for (;;) {
@@ -1608,7 +1705,7 @@ static long man_cond_parse_term(struct man_regtab *regs, const char *s, size_t n
 	return v;
 }
 
-static long man_cond_parse_expr(struct man_regtab *regs, const char *s, size_t n, size_t *i)
+static long man_cond_parse_expr(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i)
 {
 	long v = man_cond_parse_term(regs, s, n, i);
 	for (;;) {
@@ -1628,6 +1725,8 @@ static long man_cond_parse_expr(struct man_regtab *regs, const char *s, size_t n
 /* A numeric expression, optionally followed by one relational operator
  * and a second numeric expression -- true if the comparison holds, or
  * (no relop present) if the expression alone is nonzero. */
+static int man_cond_parse_relation(struct man_regtab *regs, const char *s, size_t n, size_t *i)
+    __attribute__((nonnull(1, 2, 4)));
 static int man_cond_parse_relation(struct man_regtab *regs, const char *s, size_t n, size_t *i)
 {
 	long lhs = man_cond_parse_expr(regs, s, n, i);
@@ -1653,7 +1752,8 @@ static int man_cond_parse_relation(struct man_regtab *regs, const char *s, size_
  * page-parity tests, a delimiter-quoted string-equality test, or (the
  * default) a numeric relation. See this file's own header comment
  * ("CONDITIONALS") for why n/t/o/e answer the way they do. */
-static int man_eval_condition(struct man_regtab *regs, const char *s, size_t n, size_t *i)
+static int man_eval_condition(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i) __attribute__((nonnull(1, 2, 4)));
+static int man_eval_condition(struct man_regtab *regs, const char *s withtok(readable_span(n)), size_t n, size_t *i)
 {
 	size_t k = man_cond_skip_ws(s, n, *i);
 
@@ -1694,7 +1794,7 @@ static int man_eval_condition(struct man_regtab *regs, const char *s, size_t n, 
 		while (k < n && s[k] != delim) k++;
 		decode_text(regs, &s2, s + start, k - start, 0);
 		if (k < n) k++;
-		result = !strcmp(s1.data ? s1.data : "", s2.data ? s2.data : "");
+		result = !strcmp(mbuf_cstr(&s1), mbuf_cstr(&s2));
 		mbuf_free(&s1); mbuf_free(&s2);
 		*i = k;
 		return result;
@@ -1710,6 +1810,7 @@ static int man_eval_condition(struct man_regtab *regs, const char *s, size_t n, 
  * backslash is troff's own line-continuation escape; this file never
  * joins lines across a physical newline anywhere, so it is treated
  * identically to the plain `\{` form, a documented simplification). */
+static int man_line_ends_block_open(const char *s, size_t n) __attribute__((nonnull(1)));
 static int man_line_ends_block_open(const char *s, size_t n)
 {
 	if (n >= 3 && s[n - 3] == '\\' && s[n - 2] == '{' && s[n - 1] == '\\') return 1;
@@ -1723,6 +1824,7 @@ static int man_line_ends_block_open(const char *s, size_t n)
  * its own, optionally indented and/or preceded by a null `.` control
  * character; requiring the whole (trimmed) line to be exactly `\}` is
  * an honest, documented simplification of that general rule. */
+static int man_line_is_block_close(const char *line) __attribute__((nonnull(1)));
 static int man_line_is_block_close(const char *line)
 {
 	const char *p = line;
@@ -1733,9 +1835,15 @@ static int man_line_is_block_close(const char *line)
 
 /* ==== macro-argument tokenizer: whitespace-separated, "quoted strings" == */
 
-struct man_argv { char **v withtok(heap_allocated); size_t n, cap; };
+struct man_argv {
+	char **v withtok(heap_allocated) elements_withtok(null_terminated, n)
+		withtok(readable_elements(n)) withtok(writable_elements(cap));
+	size_t n, cap;
+};
 
-static void man_argv_free(struct man_argv *a)
+static void man_argv_free(struct man_argv *a consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void man_argv_free(struct man_argv *a consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < a->n; i++) free(a->v[i]);
@@ -1743,10 +1851,11 @@ static void man_argv_free(struct man_argv *a)
 	a->v = 0; a->n = a->cap = 0;
 }
 
+static int man_argv_push(struct man_argv *a, const char *tok, size_t len) __attribute__((nonnull(1, 2)));
 static int man_argv_push(struct man_argv *a, const char *tok, size_t len)
 {
-	char *dup;
-	if (a->n + 1 > a->cap) {
+	char *dup withtok(heap_allocated) withtok(null_terminated);
+	if (a->n >= a->cap) {
 		size_t newcap;
 		char **g;
 		if (!__util_array_capacity(a->cap, a->n, 1, 8, sizeof *a->v, &newcap)) return 0;
@@ -1754,14 +1863,8 @@ static int man_argv_push(struct man_argv *a, const char *tok, size_t len)
 		if (!g) return 0;
 		a->v = g; a->cap = newcap;
 	}
-	{
-		size_t bytes;
-		if (!__util_size_add(len, 1, &bytes)) return 0;
-		dup = malloc(bytes);
-	}
+	dup = strndup(tok, len);
 	if (!dup) return 0;
-	for (size_t i = 0; i < len; i++) dup[i] = tok[i];
-	dup[len] = 0;
 	a->v[a->n++] = dup;
 	return 1;
 }
@@ -1771,7 +1874,9 @@ static int man_argv_push(struct man_argv *a, const char *tok, size_t len)
  * any, applies) tokens. A token beginning with `"` runs to the next
  * `"` or end of line -- doubled `""`-inside-a-quote escaping is not
  * implemented, a small, honest simplification. */
-static int man_tokenize(const char *s, struct man_argv *out)
+static int man_tokenize(const char *s withtok(null_terminated), struct man_argv *out out_only)
+    __attribute__((nonnull(1, 2)));
+static int man_tokenize(const char *s withtok(null_terminated), struct man_argv *out out_only)
 {
 	size_t i = 0, n = strlen(s);
 	memset(out, 0, sizeof *out);
@@ -1808,7 +1913,9 @@ static int man_tokenize(const char *s, struct man_argv *out)
 
 /* ==== visible-column counting (UTF-8-codepoint-aware, marker-aware) ==== */
 
-static size_t man_vislen(const char *s, size_t n)
+static size_t man_vislen(const char *s withtok(readable_span(n)), size_t n)
+    __attribute__((nonnull(1)));
+static size_t man_vislen(const char *s withtok(readable_span(n)), size_t n)
 {
 	size_t i, cols = 0;
 	for (i = 0; i < n; i++) {
@@ -1838,7 +1945,7 @@ struct man_ctx {
 	int extra_indent;       /* active .TP/.IP tag-body indent bump */
 	int pending_tag;        /* next content chunk becomes a .TP tag */
 	int tag_width;
-	char *pending_prefix withtok(heap_allocated);   /* deferred short-tag first-line prefix, styled */
+	char *pending_prefix withtok(heap_allocated) withtok(null_terminated); /* deferred short-tag first-line prefix, styled */
 	int just_emitted_tag;   /* suppress the next flush's leading blank line
 	                          * -- set after a .TP/.IP tag (its body is a
 	                          * continuation, not a new block), after .br
@@ -1851,43 +1958,37 @@ struct man_ctx {
 	struct man_mactab macros; /* .de/.am/.ig/.rm/.als macro table -- see "MACROS" */
 	int def_active;          /* collecting a .de/.am/.ig body right now */
 	int def_discard;         /* def_active's body is .ig's: discard, don't store */
-	char *def_end withtok(heap_allocated);            /* malloc'd custom end-macro name, or NULL for the default ".." */
+	char *def_end withtok(heap_allocated) withtok(null_terminated); /* malloc'd custom end-macro name, or NULL for the default ".." */
 	struct man_macro *def_target; /* macro def_active is writing lines into (NULL if def_discard) */
 	int macro_depth;         /* current user-macro invocation nesting, bounded by MAN_MAX_MACRO_DEPTH */
 	int suppress_join;       /* \c seen: skip the next join-space between accumulated fragments */
 	int cond_active;          /* collecting a .if/.ie \{ ... \} block body right now */
 	int cond_depth;            /* nested \{ \} opens seen while collecting, below our own -- see "CONDITIONALS" */
 	int cond_result;           /* the block's already-evaluated condition, applied once collection finishes */
-	struct man_macro cond_body; /* raw lines collected for that block (struct man_macro reused as a plain growable line list -- .name is never set) */
+	struct man_lines cond_body; /* raw lines collected for that block */
 	int last_ie_result;        /* most recent .ie's outcome, for a following .el -- see "CONDITIONALS" */
 	int have_last_ie;          /* 0 until the first .ie runs, and after each .el consumes it */
 	int tbl_active;             /* collecting a .TS/.TE table body right now -- see "TABLES" */
-	struct man_macro tbl_body;  /* raw lines collected for that table (struct man_macro reused as a plain growable line list, same as cond_body above) */
+	struct man_lines tbl_body;  /* raw lines collected for that table */
 	int eqn_active;             /* collecting a .EQ/.EN equation body right now -- see "EQN" */
-	struct man_macro eqn_body;  /* raw lines collected for that equation (struct man_macro reused as a plain growable line list, same as tbl_body above) */
+	struct man_lines eqn_body;  /* raw lines collected for that equation */
 };
 
-static int man_ctx_init(struct man_ctx *c, int width)
-{
-	memset(c, 0, sizeof *c);
-	c->width = width;
-	c->fill = 1;
-	c->adjust = MAN_ADJ_LEFT;
-	c->rs_indent = MAN_BASE_INDENT;
-	return 1;
-}
-
-static void man_ctx_free(struct man_ctx *c)
+static void man_ctx_free(struct man_ctx *c consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void man_ctx_free(struct man_ctx *c consume(heap_allocated))
 {
 	mbuf_free(&c->doc);
 	mbuf_free(&c->acc);
 	free(c->pending_prefix);
+	c->pending_prefix = NULL;
 	man_regtab_free(&c->regs);
 	man_mactab_free(&c->macros);
 	free(c->def_end);
-	man_macro_free_lines(&c->cond_body);
-	man_macro_free_lines(&c->tbl_body);
-	man_macro_free_lines(&c->eqn_body);
+	c->def_end = NULL;
+	man_lines_free(&c->cond_body);
+	man_lines_free(&c->tbl_body);
+	man_lines_free(&c->eqn_body);
 }
 
 /* ==== HYPHENATION: a small, hand-curated Knuth-Liang pattern table =====
@@ -1957,6 +2058,8 @@ static const char *const man_hyph_patterns[] = {
  * strlen(pat)+1 entries (a pattern with a leading digit still has that
  * many letters at most). */
 static void man_hyph_parse_pattern(const char *pat, char *letters, int *vals, int *nletters)
+    __attribute__((nonnull(1, 2, 3, 4)));
+static void man_hyph_parse_pattern(const char *pat, char *letters, int *vals, int *nletters)
 {
 	int li = 0;
 	vals[0] = 0;
@@ -1978,6 +2081,7 @@ static void man_hyph_parse_pattern(const char *pat, char *letters, int *vals, in
  * non-ASCII word is simply never split rather than risking a break
  * inside a marker or a multi-byte sequence) and long enough that SOME
  * break satisfying MAN_HYPH_LEFT_MIN/MAN_HYPH_RIGHT_MIN could even exist. */
+static int man_hyph_word_ok(const char *word, size_t wlen) __attribute__((nonnull(1)));
 static int man_hyph_word_ok(const char *word, size_t wlen)
 {
 	size_t i;
@@ -1996,6 +2100,7 @@ static int man_hyph_word_ok(const char *word, size_t wlen)
  * breaking between word[p-1] and word[p] (prefix word[0..p), suffix
  * word[p..wlen)) is legal -- ascending order, up to `max_points` of
  * them, actual count returned. */
+static int man_hyph_find_points(const char *word, size_t wlen, int *points, int max_points) __attribute__((nonnull(1, 3)));
 static int man_hyph_find_points(const char *word, size_t wlen, int *points, int max_points)
 {
 	char dotted[MAN_HYPH_MAX_WORD];
@@ -2050,6 +2155,7 @@ static int man_hyph_find_points(const char *word, size_t wlen, int *points, int 
  * wider than `max_prefix` columns (the caller has already reserved room
  * for the hyphen itself), or 0 if the word isn't eligible or no legal
  * break fits. */
+static int man_hyph_best_split(const char *word, size_t wlen, int max_prefix) __attribute__((nonnull(1)));
 static int man_hyph_best_split(const char *word, size_t wlen, int max_prefix)
 {
 	int points[MAN_HYPH_MAX_WORD];
@@ -2068,6 +2174,7 @@ static int man_hyph_best_split(const char *word, size_t wlen, int max_prefix)
  * before the very first block, and none between a .TP/.IP tag and its
  * own immediately-following body -- see this file's header comment's
  * "just_emitted_tag" discussion for why that last case matters. */
+static int man_block_start(struct man_ctx *c) __attribute__((nonnull(1)));
 static int man_block_start(struct man_ctx *c)
 {
 	if (c->had_output && !c->just_emitted_tag) {
@@ -2088,10 +2195,13 @@ static int man_block_start(struct man_ctx *c)
  * math needs no separate case for it. */
 struct man_wrapword { size_t start, len; int wcols; int hyphen; };
 
-static int man_wrapword_push(struct man_wrapword **v, size_t *n, size_t *cap,
+static int man_wrapword_push(struct man_wrapword **v withtok(heap_allocated), size_t *n, size_t *cap,
+                              size_t start, size_t len, int wcols, int hyphen)
+    __attribute__((nonnull(1, 2, 3)));
+static int man_wrapword_push(struct man_wrapword **v withtok(heap_allocated), size_t *n, size_t *cap,
                               size_t start, size_t len, int wcols, int hyphen)
 {
-	if (*n + 1 > *cap) {
+	if (*n >= *cap) {
 		size_t newcap;
 		struct man_wrapword *g;
 		if (!__util_array_capacity(*cap, *n, 1, 16, sizeof **v, &newcap)) return 0;
@@ -2119,14 +2229,19 @@ static int man_wrapword_push(struct man_wrapword **v, size_t *n, size_t *cap,
 static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
                                 const struct man_wrapword *words, size_t wn,
                                 int indent, int cols, int is_last, int adjust,
-                                const char *prefix)
+                                const char *prefix withtok(null_terminated))
+    __attribute__((nonnull(1, 2, 9)));
+static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
+                                const struct man_wrapword *words, size_t wn,
+                                int indent, int cols, int is_last, int adjust,
+                                const char *prefix withtok(null_terminated))
 {
 	size_t i;
 	int content_cols;
 	int gap_base = 1, gap_extra = 0;
 
 	if (wn == 0) {
-		if (prefix) {
+		if (prefix[0]) {
 			size_t l = strlen(prefix);
 			while (l > 0 && prefix[l - 1] == ' ') l--;
 			if (!mbuf_append(&c->doc, prefix, l)) return 0;
@@ -2136,10 +2251,11 @@ static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
 		return mbuf_appendc(&c->doc, '\n');
 	}
 
+	if (!words) return 0;
 	content_cols = (int)wn - 1;
 	for (i = 0; i < wn; i++) content_cols += words[i].wcols;
 
-	if (prefix) { if (!mbuf_appendstr(&c->doc, prefix)) return 0; }
+	if (prefix[0]) { if (!mbuf_appendstr(&c->doc, prefix)) return 0; }
 	else { if (!mbuf_appendn(&c->doc, indent, ' ')) return 0; }
 
 	if (adjust == MAN_ADJ_RIGHT || adjust == MAN_ADJ_CENTER) {
@@ -2194,7 +2310,9 @@ static int man_wrap_flush_line(struct man_ctx *c, const char *styled,
  * header comment): a leftover remainder that still doesn't fit a whole
  * fresh line just falls through to the pre-existing "any_word first-
  * word-always-placed" overflow carve-out below, unhyphenated. */
-static int man_wrap_emit(struct man_ctx *c, const char *styled, int indent, const char *first_prefix)
+static int man_wrap_emit(struct man_ctx *c, const char *styled withtok(null_terminated), int indent, const char *first_prefix withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static int man_wrap_emit(struct man_ctx *c, const char *styled withtok(null_terminated), int indent, const char *first_prefix withtok(null_terminated))
 {
 	size_t n = strlen(styled);
 	size_t i = 0;
@@ -2232,26 +2350,24 @@ static int man_wrap_emit(struct man_ctx *c, const char *styled, int indent, cons
 						result = 0; break;
 					}
 					if (!man_wrap_flush_line(c, styled, words, wn, indent, cols, 0,
-					                          c->adjust, first_line ? first_prefix : 0)) {
+					                          c->adjust, first_line ? first_prefix : "")) {
 						result = 0; break;
 					}
 					first_line = 0;
 					wn = 0;
 					line_cols = 0;
-					any_word = 0;
 					sep = 0;
 					wstart += (size_t)p;
 					wlen -= (size_t)p;
 					wcols = wlen; /* man_hyph_best_split() only accepts plain ASCII letters */
 				} else {
 					if (!man_wrap_flush_line(c, styled, words, wn, indent, cols, 0,
-					                          c->adjust, first_line ? first_prefix : 0)) {
+					                          c->adjust, first_line ? first_prefix : "")) {
 						result = 0; break;
 					}
 					first_line = 0;
 					wn = 0;
 					line_cols = 0;
-					any_word = 0;
 					sep = 0;
 				}
 			}
@@ -2262,7 +2378,7 @@ static int man_wrap_emit(struct man_ctx *c, const char *styled, int indent, cons
 	}
 	if (result && (wn > 0 || first_line)) {
 		result = man_wrap_flush_line(c, styled, words, wn, indent, cols, 1,
-		                              c->adjust, first_line ? first_prefix : 0);
+		                              c->adjust, first_line ? first_prefix : "");
 	}
 	free(words);
 	return result;
@@ -2272,6 +2388,8 @@ static int man_wrap_emit(struct man_ctx *c, const char *styled, int indent, cons
  * outstanding deferred short tag with no body at all. Always safe to
  * call with nothing pending (no-op). */
 static int man_flush_paragraph(struct man_ctx *c)
+    __attribute__((nonnull(1)));
+static int man_flush_paragraph(struct man_ctx *c)
 {
 	if (c->acc.len == 0 && !c->pending_prefix) return 1;
 
@@ -2280,14 +2398,14 @@ static int man_flush_paragraph(struct man_ctx *c)
 
 	if (c->acc.len == 0) {
 		/* Deferred tag, never followed by a body: emit it alone. */
-		char *p = c->pending_prefix;
-		size_t l = strlen(p);
+		size_t l = strlen(c->pending_prefix);
+		const char *p = c->pending_prefix;
 		while (l > 0 && p[l - 1] == ' ') l--;
 		if (!mbuf_append(&c->doc, p, l)) return 0;
 		if (!mbuf_appendc(&c->doc, '\n')) return 0;
 	} else {
 		int indent = c->rs_indent + c->extra_indent;
-		if (!man_wrap_emit(c, c->acc.data, indent, c->pending_prefix)) return 0;
+		if (!man_wrap_emit(c, mbuf_cstr(&c->acc), indent, c->pending_prefix ? c->pending_prefix : "")) return 0;
 	}
 	free(c->pending_prefix);
 	c->pending_prefix = 0;
@@ -2300,6 +2418,8 @@ static int man_flush_paragraph(struct man_ctx *c)
  * man_flush_paragraph() once the body text is known) or emitted
  * immediately on its own line (too long to share). */
 static int man_flush_as_tag(struct man_ctx *c, int width)
+    __attribute__((nonnull(1)));
+static int man_flush_as_tag(struct man_ctx *c, int width)
 {
 	size_t tag_vis;
 	if (!man_block_start(c)) return 0;
@@ -2309,13 +2429,14 @@ static int man_flush_as_tag(struct man_ctx *c, int width)
 		struct man_buf p;
 		memset(&p, 0, sizeof p);
 		if (!mbuf_appendn(&p, c->rs_indent, ' ')) { mbuf_free(&p); return 0; }
-		if (!mbuf_append(&p, c->acc.data, c->acc.len)) { mbuf_free(&p); return 0; }
+		if (!mbuf_append_buf(&p, &c->acc)) { mbuf_free(&p); return 0; }
 		if (!mbuf_appendn(&p, width - (int)tag_vis, ' ')) { mbuf_free(&p); return 0; }
 		free(c->pending_prefix);
-		c->pending_prefix = p.data; /* transfer ownership */
+		c->pending_prefix = mbuf_take(&p);
+		if (!c->pending_prefix) return 0;
 	} else {
 		if (!mbuf_appendn(&c->doc, c->rs_indent, ' ')) return 0;
-		if (!mbuf_append(&c->doc, c->acc.data, c->acc.len)) return 0;
+		if (!mbuf_append_buf(&c->doc, &c->acc)) return 0;
 		if (!mbuf_appendc(&c->doc, '\n')) return 0;
 	}
 	mbuf_reset(&c->acc);
@@ -2329,7 +2450,8 @@ static int man_flush_as_tag(struct man_ctx *c, int width)
  * (single-font, space-joined-with-args) shape. A trailing \c in `text`
  * (real troff's own "no break here" escape) suppresses that join-space
  * for whatever gets appended next instead, via c->suppress_join. */
-static int man_acc_add_font(struct man_ctx *c, const char *text, int font)
+static int man_acc_add_font(struct man_ctx *c, const char *text withtok(null_terminated), int font) __attribute__((nonnull(1, 2)));
+static int man_acc_add_font(struct man_ctx *c, const char *text withtok(null_terminated), int font)
 {
 	int had_c = 0;
 	if (c->acc.len > 0 && !c->suppress_join) { if (!mbuf_appendc(&c->acc, ' ')) return 0; }
@@ -2343,6 +2465,7 @@ static int man_acc_add_font(struct man_ctx *c, const char *text, int font)
 /* If a .TP tag is pending, whatever content the caller just appended
  * to the (until-now-empty) accumulator becomes that tag. Call after
  * any content-appending line (text, .B/.I/.BI/.BR/.IR/.IB/.RB/.RI). */
+static int man_maybe_consume_tag(struct man_ctx *c) __attribute__((nonnull(1)));
 static int man_maybe_consume_tag(struct man_ctx *c)
 {
 	if (!c->pending_tag) return 1;
@@ -2369,6 +2492,9 @@ struct man_render {
 
 static void man_th(struct man_ctx *c, struct man_argv *a,
                     struct man_buf *title, struct man_buf *section,
+                    struct man_buf *date, struct man_buf *source, struct man_buf *manual) __attribute__((nonnull(1, 2, 3, 4, 5, 6, 7)));
+static void man_th(struct man_ctx *c, struct man_argv *a,
+                    struct man_buf *title, struct man_buf *section,
                     struct man_buf *date, struct man_buf *source, struct man_buf *manual)
 {
 	size_t i;
@@ -2386,7 +2512,9 @@ static void man_th(struct man_ctx *c, struct man_argv *a,
 		if (!decode_text(&c->regs, slots[i], a->v[i], strlen(a->v[i]), 0)) return;
 }
 
-static int man_center3(struct man_buf *doc, int width, const char *l, const char *ctr, const char *r)
+static int man_center3(struct man_buf *doc, int width, const char *l withtok(null_terminated), const char *ctr withtok(null_terminated), const char *r withtok(null_terminated))
+    __attribute__((nonnull(1)));
+static int man_center3(struct man_buf *doc, int width, const char *l withtok(null_terminated), const char *ctr withtok(null_terminated), const char *r withtok(null_terminated))
 {
 	int ll = (int)strlen(l), cl = (int)strlen(ctr), rl = (int)strlen(r);
 	int pad1, pad2;
@@ -2407,26 +2535,34 @@ static int man_center3(struct man_buf *doc, int width, const char *l, const char
 
 /* Splits one physical input line into a (possibly empty) macro name
  * and the raw remainder, for lines whose first byte is '.'. */
-static void man_split_request(const char *line, char *name, size_t namesz, const char **rest)
+withtok(null_terminated)
+static const char *man_split_request(const char *line withtok(null_terminated),
+                                     char *name grant(null_terminated),
+                                     size_t namesz) __attribute__((nonnull(1, 2), returns_nonnull));
+static const char *man_split_request(const char *line withtok(null_terminated),
+                                     char *name grant(null_terminated),
+                                     size_t namesz)
 {
 	size_t i = 1, k = 0;
 	while (line[i] && line[i] != ' ' && line[i] != '\t' && k + 1 < namesz)
 		name[k++] = line[i++];
 	name[k] = 0;
+	unsafe_assume_string_terminated(name);
 	while (line[i] == ' ' || line[i] == '\t') i++;
-	*rest = line + i;
+	return __util_str_from(line, i);
 }
 
 /* Truncates `line` (in place) at the first unescaped `\"` sequence
  * (troff's "comment to end of line", valid anywhere, not just at the
  * start of a `.\"` request line). */
-static void man_strip_comment(char *line)
+static void man_strip_comment(char *line withtok(null_terminated))
 {
-	char *p = line;
-	while ((p = strchr(p, '\\')) != 0) {
-		if (p[1] == '"') { *p = 0; return; }
-		if (p[1] == 0) return;
-		p += 2;
+	size_t i = 0;
+	while (line[i]) {
+		if (line[i] != '\\') { i++; continue; }
+		if (line[i + 1] == '"') { line[i] = 0; return; }
+		if (line[i + 1] == 0) return;
+		i += 2;
 	}
 }
 
@@ -2435,6 +2571,7 @@ static void man_strip_comment(char *line)
  * space -- the same "join what man_tokenize split, add a single space
  * back" approach the .SH/.SS heading construction above already
  * uses. */
+static int man_do_ds(struct man_ctx *c, struct man_argv *a) __attribute__((nonnull(1, 2)));
 static int man_do_ds(struct man_ctx *c, struct man_argv *a)
 {
 	struct man_buf val;
@@ -2449,7 +2586,7 @@ static int man_do_ds(struct man_ctx *c, struct man_argv *a)
 		if (i > 1 && !mbuf_appendc(&val, ' ')) ok = 0;
 		if (ok && !decode_text(&c->regs, &val, a->v[i], strlen(a->v[i]), 0)) ok = 0;
 	}
-	if (ok) ok = man_reg_set_string(&c->regs, a->v[0], val.data ? val.data : "");
+	if (ok) ok = man_reg_set_string(&c->regs, a->v[0], mbuf_cstr(&val));
 	mbuf_free(&val);
 	return ok;
 }
@@ -2461,6 +2598,7 @@ static int man_do_ds(struct man_ctx *c, struct man_argv *a)
  * that shared evaluator is out of scope here (see this file's header
  * comment, "REGISTERS"), so an expression this simple form can't
  * parse is rejected rather than guessed at. */
+static int man_parse_plain_number(const char *s, long *out) __attribute__((nonnull(2)));
 static int man_parse_plain_number(const char *s, long *out)
 {
 	char *end;
@@ -2481,6 +2619,7 @@ static int man_parse_plain_number(const char *s, long *out)
  * setting it outright, real troff's own distinction; the sign is read
  * straight off the decoded text, so no separate relative/absolute
  * flag is needed. */
+static int man_do_nr(struct man_ctx *c, struct man_argv *a) __attribute__((nonnull(1, 2)));
 static int man_do_nr(struct man_ctx *c, struct man_argv *a)
 {
 	struct man_buf val, incrbuf;
@@ -2520,11 +2659,12 @@ static int man_do_nr(struct man_ctx *c, struct man_argv *a)
  * renamed). OLD not existing as either is a silent no-op; NEW already
  * existing is silently overwritten; both match real troff's own .rn
  * behaviour. */
+static int man_do_rn(struct man_ctx *c, struct man_argv *a) __attribute__((nonnull(1, 2)));
 static int man_do_rn(struct man_ctx *c, struct man_argv *a)
 {
 	struct man_reg *old;
 	struct man_macro *oldm;
-	char *newname;
+	char *newname withtok(heap_allocated) withtok(null_terminated);
 
 	if (a->n < 2 || !strcmp(a->v[0], a->v[1])) return 1;
 
@@ -2532,10 +2672,11 @@ static int man_do_rn(struct man_ctx *c, struct man_argv *a)
 		/* Overwrite any existing NEW first, then re-find OLD by name --
 		 * man_reg_remove() can shift the table, invalidating any
 		 * pointer taken before it ran. */
-		man_reg_remove(&c->regs, a->v[1]);
-		old = man_reg_find(&c->regs, a->v[0]);
 		newname = strdup(a->v[1]);
 		if (!newname) return 0;
+		man_reg_remove(&c->regs, a->v[1]);
+		old = man_reg_find(&c->regs, a->v[0]);
+		if (!old) { free(newname); return 1; }
 		free(old->name);
 		old->name = newname;
 		return 1;
@@ -2543,10 +2684,11 @@ static int man_do_rn(struct man_ctx *c, struct man_argv *a)
 
 	oldm = man_mac_find(&c->macros, a->v[0]);
 	if (oldm) {
-		man_mac_remove(&c->macros, a->v[1]);
-		oldm = man_mac_find(&c->macros, a->v[0]);
 		newname = strdup(a->v[1]);
 		if (!newname) return 0;
+		man_mac_remove(&c->macros, a->v[1]);
+		oldm = man_mac_find(&c->macros, a->v[0]);
+		if (!oldm) { free(newname); return 1; }
 		free(oldm->name);
 		oldm->name = newname;
 		return 1;
@@ -2557,6 +2699,7 @@ static int man_do_rn(struct man_ctx *c, struct man_argv *a)
 
 /* .rm NAME: deletes macro NAME; not existing is a silent no-op,
  * matching real troff's own .rm behaviour. */
+static int man_do_rm(struct man_ctx *c, struct man_argv *a) __attribute__((nonnull(1, 2)));
 static int man_do_rm(struct man_ctx *c, struct man_argv *a)
 {
 	if (a->n < 1) return 1;
@@ -2570,20 +2713,29 @@ static int man_do_rm(struct man_ctx *c, struct man_argv *a)
  * a silent no-op, the same honest-no-op precedent this file's other
  * register/macro-management requests already follow for a missing
  * source name. */
+static int man_do_als(struct man_ctx *c, struct man_argv *a) __attribute__((nonnull(1, 2)));
 static int man_do_als(struct man_ctx *c, struct man_argv *a)
 {
 	struct man_macro *old, *new;
-	size_t i;
+	struct man_lines copy;
+	int ok;
 
-	if (a->n < 2) return 1;
+	if (a->n < 2 || !strcmp(a->v[0], a->v[1])) return 1;
 	old = man_mac_find(&c->macros, a->v[1]);
 	if (!old) return 1;
+	/* Copied before NEW is created: creating it can grow the table and
+	 * move OLD. */
+	memset(&copy, 0, sizeof copy);
+	if (!man_lines_copy(&copy, &old->body)) { man_lines_free(&copy); return 0; }
 	new = man_mac_get_or_create(&c->macros, a->v[0]);
-	if (!new) return 0;
-	man_macro_free_lines(new);
-	for (i = 0; i < old->n; i++)
-		if (!man_macro_add_line(new, old->lines[i])) return 0;
-	return 1;
+	ok = new != 0;
+	if (ok) {
+		man_lines_free(&new->body);
+		new->body = copy;
+		memset(&copy, 0, sizeof copy);
+	}
+	man_lines_free(&copy);
+	return ok;
 }
 
 /* Argument-substitution escapes real troff recognises inside a macro
@@ -2592,7 +2744,9 @@ static int man_do_als(struct man_ctx *c, struct man_argv *a)
  * that line is tokenized/decoded like any other source line -- \$1
  * substitutes with `args`' raw (undecoded) text, decoded normally once
  * the whole substituted line is processed downstream. */
-static int man_macro_subst_args(const char *body, const char *macroname,
+static int man_macro_subst_args(const char *body withtok(null_terminated), const char *macroname withtok(null_terminated),
+    struct man_argv *args, struct man_buf *out) __attribute__((nonnull(1, 2, 3, 4)));
+static int man_macro_subst_args(const char *body withtok(null_terminated), const char *macroname withtok(null_terminated),
     struct man_argv *args, struct man_buf *out)
 {
 	size_t n = strlen(body);
@@ -2633,7 +2787,8 @@ static int man_macro_subst_args(const char *body, const char *macroname,
  * default-vs-custom end-marker syntax. `.de`/`.am` replace/append to a
  * macro named by argv[0]; `.ig` has no macro-name argument at all
  * (argv[0], if present, is instead the custom end-marker). */
-static int man_begin_macro_def(struct man_ctx *c, const char *directive, struct man_argv *a)
+static int man_begin_macro_def(struct man_ctx *c, const char *directive withtok(null_terminated), struct man_argv *a) __attribute__((nonnull(1, 2, 3)));
+static int man_begin_macro_def(struct man_ctx *c, const char *directive withtok(null_terminated), struct man_argv *a)
 {
 	int append = !strcmp(directive, "am") || !strcmp(directive, "am1");
 	int discard = !strcmp(directive, "ig");
@@ -2648,7 +2803,7 @@ static int man_begin_macro_def(struct man_ctx *c, const char *directive, struct 
 		if (a->n < 1) return 1; /* .de/.am with no name: real troff errors; honest no-op here */
 		c->def_target = man_mac_get_or_create(&c->macros, a->v[0]);
 		if (!c->def_target) return 0;
-		if (!append) man_macro_free_lines(c->def_target);
+		if (!append) man_lines_free(&c->def_target->body);
 		if (a->n > 1) { c->def_end = strdup(a->v[1]); if (!c->def_end) return 0; }
 	}
 
@@ -2668,30 +2823,35 @@ enum man_tbl_align { MAN_TBL_LEFT, MAN_TBL_CENTER, MAN_TBL_RIGHT, MAN_TBL_NUMERI
 
 struct man_tbl_colspec { enum man_tbl_align align; int bold, ital; };
 
-struct man_tbl_fmtrow { struct man_tbl_colspec *v withtok(heap_allocated); size_t n, cap; };
+struct man_tbl_fmtrow { struct man_tbl_colspec *v withtok(heap_allocated)
+	withtok(readable_elements(n)) withtok(writable_elements(cap)); size_t n, cap; };
 
-struct man_tbl_fmt { struct man_tbl_fmtrow *v withtok(heap_allocated); size_t n, cap; };
+struct man_tbl_fmt { struct man_tbl_fmtrow *v withtok(heap_allocated)
+	withtok(readable_elements(n)) withtok(writable_elements(cap)); size_t n, cap; };
 
 /* kind: 0 = real text (cell.text is the decoded/styled content), 1 =
  * horizontal span (`s`: no field consumed, blank filler), 2 = vertical
  * span (`^`: no field consumed, blank filler), 3 = single-rule field
  * (`_`: fill this cell's own column width with `-`), 4 = double-rule
  * field (`=`: fill with `=`). */
-struct man_tbl_cell { int kind; char *text withtok(heap_allocated); };
+struct man_tbl_cell { int kind; char *text withtok(heap_allocated) withtok(null_terminated); };
 
 /* full_rule: 0 = an ordinary row of `cells`, 1 = a whole-table `_`
  * single-rule row, 2 = a whole-table `=` double-rule row (neither of
  * which has any cells, and neither of which consumes a format-line
  * slot -- see this file's header comment). */
-struct man_tbl_row { int full_rule; struct man_tbl_cell *cells withtok(heap_allocated); size_t ncells; };
+struct man_tbl_row { int full_rule; struct man_tbl_cell *cells withtok(heap_allocated) withtok(readable_elements(ncells)) withtok(writable_elements(ncells)); size_t ncells; };
 
-struct man_tbl_rows { struct man_tbl_row *v withtok(heap_allocated); size_t n, cap; };
+struct man_tbl_rows { struct man_tbl_row *v withtok(heap_allocated)
+	withtok(readable_elements(n)) withtok(writable_elements(cap)); size_t n, cap; };
 
-static void man_tbl_fmtrow_free(struct man_tbl_fmtrow *r) { free(r->v); r->v = 0; r->n = r->cap = 0; }
+static void man_tbl_fmtrow_free(struct man_tbl_fmtrow *r consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_tbl_fmtrow_free(struct man_tbl_fmtrow *r consume(heap_allocated)) { free(r->v); r->v = 0; r->n = r->cap = 0; }
 
+static int man_tbl_fmtrow_push(struct man_tbl_fmtrow *r, struct man_tbl_colspec cs) __attribute__((nonnull(1)));
 static int man_tbl_fmtrow_push(struct man_tbl_fmtrow *r, struct man_tbl_colspec cs)
 {
-	if (r->n + 1 > r->cap) {
+	if (r->n >= r->cap) {
 		size_t newcap;
 		struct man_tbl_colspec *g;
 		if (!__util_array_capacity(r->cap, r->n, 1, 8, sizeof *r->v, &newcap)) return 0;
@@ -2703,16 +2863,18 @@ static int man_tbl_fmtrow_push(struct man_tbl_fmtrow *r, struct man_tbl_colspec 
 	return 1;
 }
 
-static void man_tbl_fmt_free(struct man_tbl_fmt *f)
+static void man_tbl_fmt_free(struct man_tbl_fmt *f consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_tbl_fmt_free(struct man_tbl_fmt *f consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < f->n; i++) man_tbl_fmtrow_free(&f->v[i]);
 	free(f->v); f->v = 0; f->n = f->cap = 0;
 }
 
+static struct man_tbl_fmtrow *man_tbl_fmt_new_row(struct man_tbl_fmt *f) __attribute__((nonnull(1)));
 static struct man_tbl_fmtrow *man_tbl_fmt_new_row(struct man_tbl_fmt *f)
 {
-	if (f->n + 1 > f->cap) {
+	if (f->n >= f->cap) {
 		size_t newcap;
 		struct man_tbl_fmtrow *g;
 		if (!__util_array_capacity(f->cap, f->n, 1, 4, sizeof *f->v, &newcap)) return 0;
@@ -2724,24 +2886,29 @@ static struct man_tbl_fmtrow *man_tbl_fmt_new_row(struct man_tbl_fmt *f)
 	return &f->v[f->n++];
 }
 
-static void man_tbl_row_free(struct man_tbl_row *row)
+static void man_tbl_row_free(struct man_tbl_row *row consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_tbl_row_free(struct man_tbl_row *row consume(heap_allocated))
 {
 	size_t i;
-	for (i = 0; i < row->ncells; i++) free(row->cells[i].text);
-	free(row->cells);
+	if (row->cells) {
+		for (i = 0; i < row->ncells; i++) free(row->cells[i].text);
+		free(row->cells);
+	}
 	row->cells = 0; row->ncells = 0;
 }
 
-static void man_tbl_rows_free(struct man_tbl_rows *rs)
+static void man_tbl_rows_free(struct man_tbl_rows *rs consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_tbl_rows_free(struct man_tbl_rows *rs consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < rs->n; i++) man_tbl_row_free(&rs->v[i]);
 	free(rs->v); rs->v = 0; rs->n = rs->cap = 0;
 }
 
+static struct man_tbl_row *man_tbl_rows_new(struct man_tbl_rows *rs) __attribute__((nonnull(1)));
 static struct man_tbl_row *man_tbl_rows_new(struct man_tbl_rows *rs)
 {
-	if (rs->n + 1 > rs->cap) {
+	if (rs->n >= rs->cap) {
 		size_t newcap;
 		struct man_tbl_row *g;
 		if (!__util_array_capacity(rs->cap, rs->n, 1, 8, sizeof *rs->v, &newcap)) return 0;
@@ -2761,9 +2928,13 @@ static struct man_tbl_row *man_tbl_rows_new(struct man_tbl_rows *rs)
  * man_argv purely as a generic growable char* array, the same way
  * struct man_macro is reused as a plain line list for cond_body/
  * tbl_body above. */
-static int man_tbl_split(const char *s, struct man_argv *out)
+static int man_tbl_split(const char *s withtok(readable_span(n)), size_t n,
+                         struct man_argv *out out_only)
+    __attribute__((nonnull(1, 3)));
+static int man_tbl_split(const char *s withtok(readable_span(n)), size_t n,
+                         struct man_argv *out out_only)
 {
-	size_t i = 0, n = strlen(s);
+	size_t i = 0;
 	memset(out, 0, sizeof *out);
 	while (i < n) {
 		size_t start;
@@ -2780,7 +2951,8 @@ static int man_tbl_split(const char *s, struct man_argv *out)
  * with CRLF line endings) from `s`, returning the trimmed span as a
  * start offset + length rather than a copy -- every caller already
  * holds `s` alive for at least as long as it needs the span. */
-static void man_tbl_trim_span(const char *s, size_t *start, size_t *len)
+static void man_tbl_trim_span(const char *s withtok(null_terminated), size_t *start, size_t *len) __attribute__((nonnull(1, 2, 3)));
+static void man_tbl_trim_span(const char *s withtok(null_terminated), size_t *start, size_t *len)
 {
 	size_t n = strlen(s), a = 0, b = n;
 	while (a < b && (s[a] == ' ' || s[a] == '\t')) a++;
@@ -2793,7 +2965,9 @@ static void man_tbl_trim_span(const char *s, size_t *start, size_t *len)
  * exactly which modifier letters are recognised-and-applied (b/i) vs
  * recognised-and-consumed-only (everything else, including `(...)`
  * groups like `w(N)`). */
-static void man_tbl_parse_colspec(const char *tok, struct man_tbl_colspec *out)
+static void man_tbl_parse_colspec(const char *tok withtok(null_terminated), struct man_tbl_colspec *out)
+    __attribute__((nonnull(1, 2)));
+static void man_tbl_parse_colspec(const char *tok withtok(null_terminated), struct man_tbl_colspec *out)
 {
 	size_t i, n = strlen(tok);
 	memset(out, 0, sizeof *out);
@@ -2823,7 +2997,8 @@ static void man_tbl_parse_colspec(const char *tok, struct man_tbl_colspec *out)
  * A cell with no `.` is all left-side, matching plain-integer numeric
  * alignment. See this file's header comment ("TABLES", "COLUMN WIDTH
  * AND ALIGNMENT"). */
-static void man_tbl_decimal_split(const char *s, size_t *leftvis, size_t *rightvis)
+static void man_tbl_decimal_split(const char *s withtok(null_terminated), size_t *leftvis, size_t *rightvis) __attribute__((nonnull(1, 2, 3)));
+static void man_tbl_decimal_split(const char *s withtok(null_terminated), size_t *leftvis, size_t *rightvis)
 {
 	size_t i, n = strlen(s), dot = n;
 	*leftvis = 0; *rightvis = 0;
@@ -2843,6 +3018,7 @@ static void man_tbl_decimal_split(const char *s, size_t *leftvis, size_t *rightv
  * by a `_`/`=` whole-table rule row (see this file's header comment,
  * "TABLES"): a rule row IS exactly a border line, just with `ch`
  * chosen by which rule character the page used. */
+static int man_tbl_emit_border(struct man_buf *doc, int indent, const int *width, size_t ncols, char ch, int boxed) __attribute__((nonnull(1, 3)));
 static int man_tbl_emit_border(struct man_buf *doc, int indent, const int *width, size_t ncols, char ch, int boxed)
 {
 	size_t j;
@@ -2866,9 +3042,11 @@ static int man_tbl_emit_border(struct man_buf *doc, int indent, const int *width
  * comment ("TABLES", "COLUMN WIDTH AND ALIGNMENT") for the numeric
  * decimal-point math `numleft` feeds. */
 static int man_tbl_emit_cell(struct man_buf *doc, const struct man_tbl_cell *cell,
+    enum man_tbl_align align, int width, int numleft) __attribute__((nonnull(1, 2)));
+static int man_tbl_emit_cell(struct man_buf *doc, const struct man_tbl_cell *cell,
     enum man_tbl_align align, int width, int numleft)
 {
-	const char *text;
+	const char *text withtok(null_terminated);
 	size_t vv;
 	int pad;
 
@@ -2918,8 +3096,10 @@ static int man_tbl_emit_cell(struct man_buf *doc, const struct man_tbl_cell *cel
  * the same "silently skipped, rest of the page still renders"
  * precedent "UNKNOWN-MACRO DEGRADATION" documents elsewhere in this
  * file -- rather than a hard failure. */
-static int man_render_table(struct man_ctx *c, struct man_macro *body)
+static int man_render_table(struct man_ctx *c, const struct man_lines *body) __attribute__((nonnull(1, 2)));
+static int man_render_table(struct man_ctx *c, const struct man_lines *body)
 {
+	enum { max_table_spec_bytes = 511 };
 	size_t li = 0, i;
 	int have_box = 0, have_allbox = 0, have_center = 0;
 	char tabch = '\t';
@@ -2935,25 +3115,23 @@ static int man_render_table(struct man_ctx *c, struct man_macro *body)
 
 	while (li < body->n) {
 		size_t start, len;
-		man_tbl_trim_span(body->lines[li], &start, &len);
+		man_tbl_trim_span(body->v[li], &start, &len);
 		if (len > 0) break;
 		li++;
 	}
 
 	if (li < body->n) {
 		size_t start, len;
-		man_tbl_trim_span(body->lines[li], &start, &len);
-		if (len > 0 && body->lines[li][start + len - 1] == ';') {
+		man_tbl_trim_span(body->v[li], &start, &len);
+		if (len > 0 && body->v[li][start + len - 1] == ';') {
 			struct man_argv opts;
-			char optline[512];
-			size_t copylen = len - 1;
-			size_t k;
-			if (copylen >= sizeof optline) copylen = sizeof optline - 1;
-			for (k = 0; k < copylen; k++) optline[k] = body->lines[li][start + k];
-			optline[copylen] = 0;
-			if (!man_tbl_split(optline, &opts)) return 0;
+			size_t options_len = len - 1;
+			const char *options = body->v[li] + start;
+			if (options_len > max_table_spec_bytes) options_len = max_table_spec_bytes;
+			unsafe_assume_readable_span(options, options_len);
+			if (!man_tbl_split(options, options_len, &opts)) { man_argv_free(&opts); return 0; }
 			for (i = 0; i < opts.n; i++) {
-				const char *kw = opts.v[i];
+				const char *kw withtok(null_terminated) = opts.v[i];
 				if (!strncasecmp(kw, "tab(", 4) && strlen(kw) >= 6) tabch = kw[4];
 				else if (!strcasecmp(kw, "box") || !strcasecmp(kw, "frame")) have_box = 1;
 				else if (!strcasecmp(kw, "allbox")) { have_box = 1; have_allbox = 1; }
@@ -2971,28 +3149,25 @@ static int man_render_table(struct man_ctx *c, struct man_macro *body)
 		struct man_argv toks;
 		struct man_tbl_fmtrow *row;
 		int done_here = 0;
-		char tmp[512];
 		size_t clen;
+		const char *format;
 
-		man_tbl_trim_span(body->lines[li], &start, &len);
+		man_tbl_trim_span(body->v[li], &start, &len);
 		if (len == 0) { li++; continue; }
 
 		llen = len;
-		if (body->lines[li][start + llen - 1] == '.') {
+		if (body->v[li][start + llen - 1] == '.') {
 			done_here = 1;
 			llen--;
-			while (llen > 0 && (body->lines[li][start + llen - 1] == ' ' ||
-			    body->lines[li][start + llen - 1] == '\t')) llen--;
+			while (llen > 0 && (body->v[li][start + llen - 1] == ' ' ||
+			    body->v[li][start + llen - 1] == '\t')) llen--;
 		}
 
 		clen = llen;
-		if (clen >= sizeof tmp) clen = sizeof tmp - 1;
-		{
-			size_t k;
-			for (k = 0; k < clen; k++) tmp[k] = body->lines[li][start + k];
-		}
-		tmp[clen] = 0;
-		if (!man_tbl_split(tmp, &toks)) { man_tbl_fmt_free(&fmt); return 0; }
+		if (clen > max_table_spec_bytes) clen = max_table_spec_bytes;
+		format = body->v[li] + start;
+		unsafe_assume_readable_span(format, clen);
+		if (!man_tbl_split(format, clen, &toks)) { man_argv_free(&toks); man_tbl_fmt_free(&fmt); return 0; }
 
 		row = man_tbl_fmt_new_row(&fmt);
 		if (!row) { man_argv_free(&toks); man_tbl_fmt_free(&fmt); return 0; }
@@ -3025,14 +3200,14 @@ static int man_render_table(struct man_ctx *c, struct man_macro *body)
 		for (; li < body->n; li++) {
 			size_t start, len;
 			if (!ok) break;
-			man_tbl_trim_span(body->lines[li], &start, &len);
-			if (len == 1 && body->lines[li][start] == '_') {
+			man_tbl_trim_span(body->v[li], &start, &len);
+			if (len == 1 && body->v[li][start] == '_') {
 				struct man_tbl_row *rw = man_tbl_rows_new(&rows);
 				if (!rw) { ok = 0; break; }
 				rw->full_rule = 1;
 				continue;
 			}
-			if (len == 1 && body->lines[li][start] == '=') {
+			if (len == 1 && body->v[li][start] == '=') {
 				struct man_tbl_row *rw = man_tbl_rows_new(&rows);
 				if (!rw) { ok = 0; break; }
 				rw->full_rule = 2;
@@ -3043,7 +3218,7 @@ static int man_render_table(struct man_ctx *c, struct man_macro *body)
 			{
 				struct man_tbl_fmtrow *frow = &fmt.v[data_idx < fmt.n ? data_idx : fmt.n - 1];
 				struct man_tbl_row *rw = man_tbl_rows_new(&rows);
-				const char *raw = body->lines[li];
+				const char *raw = body->v[li];
 				size_t rn = strlen(raw), p = 0;
 
 				if (!rw) { ok = 0; break; }
@@ -3082,7 +3257,7 @@ static int man_render_table(struct man_ctx *c, struct man_macro *body)
 							if (ok && !decode_text(&c->regs, &cell, raw + tstart, tlen, 0)) ok = 0;
 							if (ok && font && !mbuf_appendc(&cell, MAN_M_ROMAN)) ok = 0;
 							if (ok) {
-								rw->cells[i].text = strdup(cell.data ? cell.data : "");
+								rw->cells[i].text = strdup(mbuf_cstr(&cell));
 								if (!rw->cells[i].text) ok = 0;
 							}
 							mbuf_free(&cell);
@@ -3199,11 +3374,12 @@ static const struct { const char *name; const char *rep; } man_eqn_greek[] = {
 	{ "PSI", "\xCE\xA8" }, { "OMEGA", "\xCE\xA9" },
 };
 
-static const char *man_eqn_lookup_greek(const char *name)
+withtok(null_terminated)
+static const char *man_eqn_lookup_greek(const char *name withtok(null_terminated))
 {
 	size_t i;
 	for (i = 0; i < sizeof man_eqn_greek / sizeof *man_eqn_greek; i++)
-		if (!strcmp(man_eqn_greek[i].name, name)) return man_eqn_greek[i].rep;
+		if (man_eqn_greek[i].name && !strcmp(man_eqn_greek[i].name, name)) return man_eqn_greek[i].rep;
 	return 0;
 }
 
@@ -3213,10 +3389,12 @@ static const char *man_eqn_lookup_greek(const char *name)
  * (`sub`/`sup`/`over`/`sqrt`) and Greek-letter-name recognition --
  * matching real eqn, where only a BARE word is ever looked up as a
  * keyword or a named letter. */
-struct man_eqn_tok { char *text withtok(heap_allocated); int quoted; };
-struct man_eqn_toks { struct man_eqn_tok *v withtok(heap_allocated); size_t n, cap; };
+struct man_eqn_tok { char *text withtok(heap_allocated) withtok(null_terminated); int quoted; };
+struct man_eqn_toks { struct man_eqn_tok *v withtok(heap_allocated)
+	withtok(readable_elements(n)) withtok(writable_elements(cap)); size_t n, cap; };
 
-static void man_eqn_toks_free(struct man_eqn_toks *t)
+static void man_eqn_toks_free(struct man_eqn_toks *t consume(heap_allocated)) __attribute__((nonnull(1)));
+static void man_eqn_toks_free(struct man_eqn_toks *t consume(heap_allocated))
 {
 	size_t i;
 	for (i = 0; i < t->n; i++) free(t->v[i].text);
@@ -3224,10 +3402,11 @@ static void man_eqn_toks_free(struct man_eqn_toks *t)
 	t->v = 0; t->n = t->cap = 0;
 }
 
+static int man_eqn_toks_push(struct man_eqn_toks *t, const char *s, size_t n, int quoted) __attribute__((nonnull(1, 2)));
 static int man_eqn_toks_push(struct man_eqn_toks *t, const char *s, size_t n, int quoted)
 {
-	char *dup;
-	if (t->n + 1 > t->cap) {
+	char *dup withtok(heap_allocated) withtok(null_terminated);
+	if (t->n >= t->cap) {
 		size_t newcap;
 		struct man_eqn_tok *g;
 		if (!__util_array_capacity(t->cap, t->n, 1, 16, sizeof *t->v, &newcap)) return 0;
@@ -3235,21 +3414,17 @@ static int man_eqn_toks_push(struct man_eqn_toks *t, const char *s, size_t n, in
 		if (!g) return 0;
 		t->v = g; t->cap = newcap;
 	}
-	{
-		size_t bytes;
-		if (!__util_size_add(n, 1, &bytes)) return 0;
-		dup = malloc(bytes);
-	}
+	dup = strndup(s, n);
 	if (!dup) return 0;
-	memcpy(dup, s, n);
-	dup[n] = 0;
 	t->v[t->n].text = dup;
 	t->v[t->n].quoted = quoted;
 	t->n++;
 	return 1;
 }
 
-static int man_eqn_tokenize(const char *s, struct man_eqn_toks *out)
+static int man_eqn_tokenize(const char *s withtok(null_terminated), struct man_eqn_toks *out out_only)
+    __attribute__((nonnull(1, 2)));
+static int man_eqn_tokenize(const char *s withtok(null_terminated), struct man_eqn_toks *out out_only)
 {
 	size_t i = 0, n = strlen(s);
 	memset(out, 0, sizeof *out);
@@ -3285,11 +3460,13 @@ static int man_eqn_tokenize(const char *s, struct man_eqn_toks *out)
  * sub/sup/over operand needs an extra disambiguating delimiter around
  * it, instead of always adding one (`x sub i` should read "x_i", not
  * the noisier "x_{i}"). */
-struct man_eqn_val { char *text withtok(heap_allocated); int compound; };
+struct man_eqn_val { char *text withtok(heap_allocated) withtok(null_terminated); int compound; };
 
-static void man_eqn_val_free(struct man_eqn_val *v) { free(v->text); v->text = 0; }
+static void man_eqn_val_free(struct man_eqn_val *v consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void man_eqn_val_free(struct man_eqn_val *v consume(heap_allocated)) { free(v->text); v->text = 0; }
 
-static int man_eqn_val_set(struct man_eqn_val *v, const char *text, int compound)
+static int man_eqn_val_set(struct man_eqn_val *v out_only, const char *text withtok(null_terminated), int compound)
 {
 	v->text = strdup(text);
 	v->compound = compound;
@@ -3299,44 +3476,48 @@ static int man_eqn_val_set(struct man_eqn_val *v, const char *text, int compound
 /* Wraps `v` in `open`/`close` only if v->compound -- an atomic value
  * (a single word, a single Greek letter, an already-self-delimited
  * `sqrt(...)`) is returned unwrapped. */
-static int man_eqn_wrap(const struct man_eqn_val *v, char open, char close, char **out)
+withtok(heap_allocated)
+withtok(null_terminated)
+static char *man_eqn_wrap(const struct man_eqn_val *v, char open, char close) __attribute__((nonnull(1)));
+static char *man_eqn_wrap(const struct man_eqn_val *v, char open, char close)
 {
-	size_t n;
-	char *s;
-	if (!v->compound) { *out = strdup(v->text ? v->text : ""); return *out != 0; }
-	n = strlen(v->text);
-	{
-		size_t bytes;
-		if (!__util_size_add(n, 3, &bytes)) return 0;
-		s = malloc(bytes);
-	}
+	size_t n, bytes;
+	char *s withtok(heap_allocated);
+	const char *text withtok(null_terminated) = v->text ? v->text : "";
+	if (!v->compound) return strdup(text);
+	n = strlen(text);
+	if (!__util_size_add(n, 3, &bytes)) return 0;
+	s = malloc(bytes);
 	if (!s) return 0;
 	s[0] = open;
-	memcpy(s + 1, v->text, n);
+	memcpy(s + 1, text, n);
 	s[1 + n] = close;
 	s[2 + n] = 0;
-	*out = s;
-	return 1;
+	unsafe_assume_string_terminated(s);
+	return s;
 }
 
-struct man_eqn_parser { struct man_eqn_toks *toks; size_t pos; int depth; };
+struct man_eqn_parser { struct man_eqn_toks toks; size_t pos; int depth; };
 
+static const struct man_eqn_tok *man_eqn_peek(struct man_eqn_parser *p) __attribute__((nonnull(1)));
 static const struct man_eqn_tok *man_eqn_peek(struct man_eqn_parser *p)
 {
-	return p->pos < p->toks->n ? &p->toks->v[p->pos] : 0;
+	return p->pos < p->toks.n ? &p->toks.v[p->pos] : 0;
 }
 
+static const struct man_eqn_tok *man_eqn_advance(struct man_eqn_parser *p) __attribute__((nonnull(1)));
 static const struct man_eqn_tok *man_eqn_advance(struct man_eqn_parser *p)
 {
-	return p->pos < p->toks->n ? &p->toks->v[p->pos++] : 0;
+	return p->pos < p->toks.n ? &p->toks.v[p->pos++] : 0;
 }
 
-static int man_eqn_is_kw(const struct man_eqn_tok *t, const char *kw)
+static int man_eqn_is_kw(const struct man_eqn_tok *t, const char *kw withtok(null_terminated)) __attribute__((nonnull(2)));
+static int man_eqn_is_kw(const struct man_eqn_tok *t, const char *kw withtok(null_terminated))
 {
-	return t && !t->quoted && !strcmp(t->text, kw);
+	return t && !t->quoted && t->text && !strcmp(t->text, kw);
 }
 
-static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out);
+static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out out_only) __attribute__((nonnull(1, 2)));
 
 /* primary := WORD | QUOTED-STRING | '{' expr '}' | 'sqrt' primary
  *
@@ -3350,10 +3531,13 @@ static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out)
  * ordinary literal text -- the same forgiving "malformed input degrades
  * honestly, never crashes" precedent this file gives elsewhere (see
  * e.g. "UNKNOWN-MACRO DEGRADATION" in this file's own header comment). */
-static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *out)
+static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *out out_only) __attribute__((nonnull(1, 2)));
+static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *out out_only)
 {
 	const struct man_eqn_tok *t = man_eqn_peek(p);
 
+	out->text = 0;
+	out->compound = 0;
 	if (!t) return man_eqn_val_set(out, "", 0);
 
 	if (man_eqn_is_kw(t, "{")) {
@@ -3371,7 +3555,7 @@ static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *o
 		p->depth++;
 		ok = man_eqn_parse_expr(p, &inner);
 		p->depth--;
-		if (!ok) return 0;
+		if (!ok) { man_eqn_val_free(&inner); return 0; }
 		t = man_eqn_peek(p);
 		if (man_eqn_is_kw(t, "}")) man_eqn_advance(p);
 		*out = inner;
@@ -3384,19 +3568,25 @@ static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *o
 		struct man_eqn_val operand;
 		struct man_buf b;
 		man_eqn_advance(p);
-		if (!man_eqn_parse_primary(p, &operand)) return 0;
+		if (!man_eqn_parse_primary(p, &operand)) { man_eqn_val_free(&operand); return 0; }
 		memset(&b, 0, sizeof b);
 		if (!mbuf_appendstr(&b, "sqrt(") || !mbuf_appendstr(&b, operand.text ? operand.text : "") ||
 		    !mbuf_appendc(&b, ')')) { mbuf_free(&b); man_eqn_val_free(&operand); return 0; }
 		man_eqn_val_free(&operand);
-		out->text = b.data ? b.data : strdup("");
+		out->text = mbuf_take(&b);
 		out->compound = 0;
 		return out->text != 0;
 	}
 
 	{
-		const char *rep = t->quoted ? 0 : man_eqn_lookup_greek(t->text);
-		int ok = man_eqn_val_set(out, rep ? rep : t->text, 0);
+		const char *word withtok(null_terminated) = t->text ? t->text : "";
+		const char *shown withtok(null_terminated) = word;
+		int ok;
+		if (!t->quoted) {
+			const char *greek withtok(null_terminated) = man_eqn_lookup_greek(word);
+			if (greek) shown = greek;
+		}
+		ok = man_eqn_val_set(out, shown, 0);
 		man_eqn_advance(p);
 		return ok;
 	}
@@ -3417,22 +3607,31 @@ static int man_eqn_parse_primary(struct man_eqn_parser *p, struct man_eqn_val *o
  * ATOMIC (compound = 0): `x sub i over y` should read "x_i/y", not the
  * noisier "{x_i}/y" -- a subscripted/superscripted quantity already
  * reads as one visual unit without an extra delimiter. */
-static int man_eqn_parse_postfix(struct man_eqn_parser *p, struct man_eqn_val *out)
+static int man_eqn_parse_postfix(struct man_eqn_parser *p, struct man_eqn_val *out out_only) __attribute__((nonnull(1, 2)));
+static int man_eqn_parse_postfix(struct man_eqn_parser *p, struct man_eqn_val *out out_only)
 {
 	struct man_eqn_val base, subv, supv;
 	int have_sub = 0, have_sup = 0, tries;
 
-	if (!man_eqn_parse_primary(p, &base)) return 0;
+	out->text = 0;
+	out->compound = 0;
+	if (!man_eqn_parse_primary(p, &base)) { man_eqn_val_free(&base); return 0; }
 
 	for (tries = 0; tries < 2; tries++) {
 		const struct man_eqn_tok *t = man_eqn_peek(p);
 		if (!have_sub && man_eqn_is_kw(t, "sub")) {
 			man_eqn_advance(p);
-			if (!man_eqn_parse_primary(p, &subv)) { man_eqn_val_free(&base); return 0; }
+			if (!man_eqn_parse_primary(p, &subv)) {
+				man_eqn_val_free(&subv);
+				man_eqn_val_free(&base);
+				if (have_sup) man_eqn_val_free(&supv);
+				return 0;
+			}
 			have_sub = 1;
 		} else if (!have_sup && man_eqn_is_kw(t, "sup")) {
 			man_eqn_advance(p);
 			if (!man_eqn_parse_primary(p, &supv)) {
+				man_eqn_val_free(&supv);
 				man_eqn_val_free(&base);
 				if (have_sub) man_eqn_val_free(&subv);
 				return 0;
@@ -3446,22 +3645,24 @@ static int man_eqn_parse_postfix(struct man_eqn_parser *p, struct man_eqn_val *o
 	{
 		struct man_buf b;
 		int ok;
-		char *piece;
+		char *piece withtok(heap_allocated) withtok(null_terminated);
 		memset(&b, 0, sizeof b);
 		ok = mbuf_appendstr(&b, base.text ? base.text : "");
 		if (ok && have_sub) {
-			ok = man_eqn_wrap(&subv, '{', '}', &piece);
-			if (ok) { ok = mbuf_appendc(&b, '_') && mbuf_appendstr(&b, piece); free(piece); }
+			piece = man_eqn_wrap(&subv, '{', '}');
+			ok = piece && mbuf_appendc(&b, '_') && mbuf_appendstr(&b, piece);
+			free(piece);
 		}
 		if (ok && have_sup) {
-			ok = man_eqn_wrap(&supv, '{', '}', &piece);
-			if (ok) { ok = mbuf_appendc(&b, '^') && mbuf_appendstr(&b, piece); free(piece); }
+			piece = man_eqn_wrap(&supv, '{', '}');
+			ok = piece && mbuf_appendc(&b, '^') && mbuf_appendstr(&b, piece);
+			free(piece);
 		}
 		man_eqn_val_free(&base);
 		if (have_sub) man_eqn_val_free(&subv);
 		if (have_sup) man_eqn_val_free(&supv);
 		if (!ok) { mbuf_free(&b); return 0; }
-		out->text = b.data ? b.data : strdup("");
+		out->text = mbuf_take(&b);
 		out->compound = 0;
 		return out->text != 0;
 	}
@@ -3482,33 +3683,37 @@ static int man_eqn_parse_postfix(struct man_eqn_parser *p, struct man_eqn_val *o
  * man_eqn_wrap() parenthesizes it when it becomes the next numerator,
  * exactly the disambiguation a human writing plain-text math by hand
  * would add. */
-static int man_eqn_parse_over(struct man_eqn_parser *p, struct man_eqn_val *out)
+static int man_eqn_parse_over(struct man_eqn_parser *p, struct man_eqn_val *out out_only) __attribute__((nonnull(1, 2)));
+static int man_eqn_parse_over(struct man_eqn_parser *p, struct man_eqn_val *out out_only)
 {
 	struct man_eqn_val val;
-	if (!man_eqn_parse_postfix(p, &val)) return 0;
+	out->text = 0;
+	out->compound = 0;
+	if (!man_eqn_parse_postfix(p, &val)) { man_eqn_val_free(&val); return 0; }
 
 	for (;;) {
 		const struct man_eqn_tok *t = man_eqn_peek(p);
 		struct man_eqn_val rhs;
 		struct man_buf b;
-		char *lp = 0, *rp = 0;
+		char *lp withtok(heap_allocated) withtok(null_terminated) = 0;
+		char *rp withtok(heap_allocated) withtok(null_terminated) = 0;
 		int ok;
 
 		if (!man_eqn_is_kw(t, "over")) break;
 		man_eqn_advance(p);
-		if (!man_eqn_parse_postfix(p, &rhs)) { man_eqn_val_free(&val); return 0; }
+		if (!man_eqn_parse_postfix(p, &rhs)) { man_eqn_val_free(&rhs); man_eqn_val_free(&val); return 0; }
 
-		ok = man_eqn_wrap(&val, '(', ')', &lp);
-		if (ok) ok = man_eqn_wrap(&rhs, '(', ')', &rp);
+		lp = man_eqn_wrap(&val, '(', ')');
+		rp = lp ? man_eqn_wrap(&rhs, '(', ')') : 0;
 		memset(&b, 0, sizeof b);
-		if (ok) ok = mbuf_appendstr(&b, lp) && mbuf_appendc(&b, '/') && mbuf_appendstr(&b, rp);
+		ok = lp && rp && mbuf_appendstr(&b, lp) && mbuf_appendc(&b, '/') && mbuf_appendstr(&b, rp);
 		free(lp);
 		free(rp);
 		man_eqn_val_free(&val);
 		man_eqn_val_free(&rhs);
 		if (!ok) { mbuf_free(&b); return 0; }
 
-		val.text = b.data ? b.data : strdup("");
+		val.text = mbuf_take(&b);
 		val.compound = 1;
 		if (!val.text) return 0;
 	}
@@ -3530,17 +3735,19 @@ static int man_eqn_parse_over(struct man_eqn_parser *p, struct man_eqn_val *out)
  * instance), and losing that flag here would drop the delimiter
  * man_eqn_wrap() needs to add around it later (`x sub {2 a}` must still
  * render "x_{2 a}", not the ambiguous "x_2 a"). */
-static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out)
+static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out out_only)
 {
 	struct man_buf b;
 	size_t count = 0;
 	int ok = 1, last_compound = 0;
+	out->text = 0;
+	out->compound = 0;
 	memset(&b, 0, sizeof b);
 	for (;;) {
 		const struct man_eqn_tok *t = man_eqn_peek(p);
 		struct man_eqn_val piece;
 		if (!t || man_eqn_is_kw(t, "}")) break;
-		if (!man_eqn_parse_over(p, &piece)) { ok = 0; break; }
+		if (!man_eqn_parse_over(p, &piece)) { man_eqn_val_free(&piece); ok = 0; break; }
 		if (count && !mbuf_appendc(&b, ' ')) { man_eqn_val_free(&piece); ok = 0; break; }
 		if (!mbuf_appendstr(&b, piece.text ? piece.text : "")) { man_eqn_val_free(&piece); ok = 0; break; }
 		last_compound = piece.compound;
@@ -3548,7 +3755,7 @@ static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out)
 		count++;
 	}
 	if (!ok) { mbuf_free(&b); return 0; }
-	out->text = b.data ? b.data : strdup("");
+	out->text = mbuf_take(&b);
 	out->compound = count > 1 ? 1 : (count == 1 && last_compound);
 	return out->text != 0;
 }
@@ -3557,21 +3764,23 @@ static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out)
  * linear-approximation text (malloc'd, caller frees). See this file's
  * own header comment ("EQN") for the grammar this implements and every
  * construct it does NOT. */
-static int man_eqn_render_line(const char *s, char **out)
+withtok(heap_allocated)
+withtok(null_terminated)
+static char *man_eqn_render_line(const char *s withtok(null_terminated)) __attribute__((nonnull(1)));
+withtok(heap_allocated)
+withtok(null_terminated)
+static char *man_eqn_render_line(const char *s withtok(null_terminated))
 {
-	struct man_eqn_toks toks;
 	struct man_eqn_parser parser;
 	struct man_eqn_val result;
 	int ok;
 
-	if (!man_eqn_tokenize(s, &toks)) return 0;
 	memset(&parser, 0, sizeof parser);
-	parser.toks = &toks;
+	if (!man_eqn_tokenize(s, &parser.toks)) { man_eqn_toks_free(&parser.toks); return NULL; }
 	ok = man_eqn_parse_expr(&parser, &result);
-	man_eqn_toks_free(&toks);
-	if (!ok) return 0;
-	*out = result.text;
-	return 1;
+	man_eqn_toks_free(&parser.toks);
+	if (!ok) { man_eqn_val_free(&result); return NULL; }
+	return result.text;
 }
 
 /* Parses and renders one already-collected `.EQ`...`.EN` block (`body`
@@ -3591,17 +3800,18 @@ static int man_eqn_render_line(const char *s, char **out)
  * NOT implemented) is recognised and consumed rather than parsed as
  * math -- otherwise its keyword and argument would render as
  * meaningless literal text, worse than a clean skip. */
-static int man_render_eqn(struct man_ctx *c, struct man_macro *body)
+static int man_render_eqn(struct man_ctx *c, const struct man_lines *body) __attribute__((nonnull(1, 2)));
+static int man_render_eqn(struct man_ctx *c, const struct man_lines *body)
 {
 	size_t li;
 	int ok = 1, started = 0;
 
 	for (li = 0; li < body->n; li++) {
 		size_t start, len;
-		char *rendered;
+		char *rendered withtok(heap_allocated) withtok(null_terminated);
 
 		if (!ok) break;
-		man_tbl_trim_span(body->lines[li], &start, &len); /* generic trim helper, not table-specific despite the name */
+		man_tbl_trim_span(body->v[li], &start, &len); /* generic trim helper, not table-specific despite the name */
 		if (len == 0) continue;
 
 		{
@@ -3615,7 +3825,7 @@ static int man_render_eqn(struct man_ctx *c, struct man_macro *body)
 				decoded_src = malloc(bytes);
 			}
 			if (!decoded_src) { ok = 0; break; }
-			memcpy(decoded_src, body->lines[li] + start, len);
+			memcpy(decoded_src, body->v[li] + start, len);
 			decoded_src[len] = 0;
 
 			is_directive =
@@ -3626,9 +3836,9 @@ static int man_render_eqn(struct man_ctx *c, struct man_macro *body)
 			memset(&decoded, 0, sizeof decoded);
 			if (!decode_text(&c->regs, &decoded, decoded_src, len, 0)) { mbuf_free(&decoded); free(decoded_src); ok = 0; break; }
 			free(decoded_src);
-			ok = man_eqn_render_line(decoded.data ? decoded.data : "", &rendered);
+			rendered = man_eqn_render_line(mbuf_cstr(&decoded));
 			mbuf_free(&decoded);
-			if (!ok) break;
+			if (!rendered) { ok = 0; break; }
 		}
 
 		if (rendered[0] == 0) { free(rendered); continue; }
@@ -3660,13 +3870,16 @@ static int man_render_eqn(struct man_ctx *c, struct man_macro *body)
  * line-processing function top-level source lines go through -- see
  * this file's own header comment ("MACROS") -- so man_invoke_macro()
  * below needs to call it before its own later definition. */
-static int man_process_line(struct man_ctx *c, struct man_render *r, char *line);
+static int man_process_line(struct man_ctx *c, struct man_render *r, char *line withtok(null_terminated)) __attribute__((nonnull(1, 2, 3)));
 
 static int man_invoke_macro(struct man_ctx *c, struct man_render *r,
-    struct man_macro *m, const char *macroname, struct man_argv *args)
+    struct man_macro *m, const char *macroname withtok(null_terminated), struct man_argv *args) __attribute__((nonnull(1, 2, 3, 4, 5)));
+static int man_invoke_macro(struct man_ctx *c, struct man_render *r,
+    struct man_macro *m, const char *macroname withtok(null_terminated), struct man_argv *args)
 {
 	size_t i;
 	int ok = 1;
+	struct man_lines body;
 
 	if (c->macro_depth >= MAN_MAX_MACRO_DEPTH) {
 		__util_diagf("man: macro '%s' nested too deeply (>%d), aborting expansion\n",
@@ -3674,15 +3887,19 @@ static int man_invoke_macro(struct man_ctx *c, struct man_render *r,
 		return 1; /* loud diagnostic, not a hard failure -- MAN_MAX_RS_DEPTH's own precedent */
 	}
 
+	/* Replays a copy: a line of the body can define, rename or remove
+	 * macros, which can move or free m. */
+	memset(&body, 0, sizeof body);
+	if (!man_lines_copy(&body, &m->body)) { man_lines_free(&body); return 0; }
 	c->macro_depth++;
-	for (i = 0; i < m->n; i++) {
+	for (i = 0; i < body.n; i++) {
 		struct man_buf expanded;
-		char *lc;
+		char *lc withtok(heap_allocated) withtok(null_terminated);
 		if (!ok) break;
 		memset(&expanded, 0, sizeof expanded);
-		ok = man_macro_subst_args(m->lines[i], macroname, args, &expanded);
+		ok = man_macro_subst_args(body.v[i], macroname, args, &expanded);
 		if (ok) {
-			lc = strdup(expanded.data ? expanded.data : "");
+			lc = strdup(mbuf_cstr(&expanded));
 			if (!lc) { ok = 0; }
 			else {
 				ok = man_process_line(c, r, lc);
@@ -3692,22 +3909,24 @@ static int man_invoke_macro(struct man_ctx *c, struct man_render *r,
 		mbuf_free(&expanded);
 	}
 	c->macro_depth--;
+	man_lines_free(&body);
 	return ok;
 }
 
-static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
+static int man_process_line(struct man_ctx *c, struct man_render *r, char *line withtok(null_terminated))
 {
 	man_strip_comment(line);
 
 	if (c->def_active) {
-		const char *p = line;
+		size_t lead = 0;
+		const char *p withtok(null_terminated);
 		int terminated = 0;
-		while (*p == ' ' || *p == '\t') p++;
+		while (line[lead] == ' ' || line[lead] == '\t') lead++;
+		p = __util_str_from(line, lead);
 		if (p[0] == '.') {
 			if (c->def_end) {
 				char ename[16] = { 0 };
-				const char *erest;
-				man_split_request(p, ename, sizeof ename, &erest);
+				man_split_request(p, ename, sizeof ename);
 				terminated = !strcmp(ename, c->def_end);
 			} else {
 				terminated = p[1] == '.' && (p[2] == 0 || p[2] == ' ' || p[2] == '\t');
@@ -3720,7 +3939,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			c->def_target = 0;
 			return 1;
 		}
-		if (!c->def_discard && c->def_target && !man_macro_add_line(c->def_target, line)) return 0;
+		if (!c->def_discard && c->def_target && !man_lines_add(&c->def_target->body, line)) return 0;
 		return 1;
 	}
 
@@ -3735,9 +3954,9 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			 * this shape) re-enters this same dispatch during replay
 			 * and reuses c->cond_body for ITS OWN collection -- iterating
 			 * the shared field directly here would have that nested
-			 * collection's man_macro_free_lines() clear the array out
+			 * collection's man_lines_free() clear the array out
 			 * from under this loop mid-replay, truncating it. */
-			struct man_macro body = c->cond_body;
+			struct man_lines body = c->cond_body;
 			int result = c->cond_result;
 			int ok = 1;
 			memset(&c->cond_body, 0, sizeof c->cond_body);
@@ -3745,20 +3964,20 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			if (result) {
 				size_t i;
 				for (i = 0; i < body.n; i++) {
-					char *lc;
+					char *lc withtok(heap_allocated) withtok(null_terminated);
 					if (!ok) break;
-					lc = strdup(body.lines[i]);
+					lc = strdup(body.v[i]);
 					if (!lc) { ok = 0; break; }
 					ok = man_process_line(c, r, lc);
 					free(lc);
 				}
 			}
-			man_macro_free_lines(&body);
+			man_lines_free(&body);
 			return ok;
 		}
 		if (closes) c->cond_depth--;
 		else if (opens) c->cond_depth++;
-		if (!man_macro_add_line(&c->cond_body, line)) return 0;
+		if (!man_lines_add(&c->cond_body, line)) return 0;
 		return 1;
 	}
 
@@ -3767,26 +3986,27 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 		 * above -- `.TE` (unlike `.de`'s `..`) is always the literal
 		 * terminator, never page-customisable, so there is no
 		 * equivalent of c->def_end here. */
-		const char *p = line;
+		size_t lead = 0;
+		const char *p withtok(null_terminated);
 		int terminated;
-		while (*p == ' ' || *p == '\t') p++;
+		while (line[lead] == ' ' || line[lead] == '\t') lead++;
+		p = __util_str_from(line, lead);
 		terminated = 0;
 		if (p[0] == '.') {
 			char ename[16] = { 0 };
-			const char *erest;
-			man_split_request(p, ename, sizeof ename, &erest);
+			man_split_request(p, ename, sizeof ename);
 			terminated = !strcmp(ename, "TE");
 		}
 		if (terminated) {
-			struct man_macro tbody = c->tbl_body;
+			struct man_lines tbody = c->tbl_body;
 			int ok;
 			memset(&c->tbl_body, 0, sizeof c->tbl_body);
 			c->tbl_active = 0;
 			ok = man_render_table(c, &tbody);
-			man_macro_free_lines(&tbody);
+			man_lines_free(&tbody);
 			return ok;
 		}
-		if (!man_macro_add_line(&c->tbl_body, line)) return 0;
+		if (!man_lines_add(&c->tbl_body, line)) return 0;
 		return 1;
 	}
 
@@ -3794,26 +4014,27 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 		/* Same shape as c->tbl_active's own collection above -- `.EN`
 		 * is likewise always the literal terminator, never page-
 		 * customisable. */
-		const char *p = line;
+		size_t lead = 0;
+		const char *p withtok(null_terminated);
 		int terminated;
-		while (*p == ' ' || *p == '\t') p++;
+		while (line[lead] == ' ' || line[lead] == '\t') lead++;
+		p = __util_str_from(line, lead);
 		terminated = 0;
 		if (p[0] == '.') {
 			char ename[16] = { 0 };
-			const char *erest;
-			man_split_request(p, ename, sizeof ename, &erest);
+			man_split_request(p, ename, sizeof ename);
 			terminated = !strcmp(ename, "EN");
 		}
 		if (terminated) {
-			struct man_macro ebody = c->eqn_body;
+			struct man_lines ebody = c->eqn_body;
 			int ok;
 			memset(&c->eqn_body, 0, sizeof c->eqn_body);
 			c->eqn_active = 0;
 			ok = man_render_eqn(c, &ebody);
-			man_macro_free_lines(&ebody);
+			man_lines_free(&ebody);
 			return ok;
 		}
-		if (!man_macro_add_line(&c->eqn_body, line)) return 0;
+		if (!man_lines_add(&c->eqn_body, line)) return 0;
 		return 1;
 	}
 
@@ -3832,7 +4053,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 					c->nf_started = 1;
 				}
 				if (ok) ok = mbuf_appendn(&c->doc, c->rs_indent + c->extra_indent, ' ');
-				if (ok) ok = mbuf_append(&c->doc, tmp.data, tmp.len);
+				if (ok) ok = mbuf_append_buf(&c->doc, &tmp);
 				if (ok) ok = mbuf_appendc(&c->doc, '\n');
 			}
 			mbuf_free(&tmp);
@@ -3856,16 +4077,16 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 		 * name's true length -- zero-initializing removes the
 		 * ambiguity for free rather than arguing with the tool. */
 		char name[16] = { 0 };
-		const char *rest;
+		const char *rest withtok(null_terminated);
 		struct man_argv a;
 		int ok = 1;
 
-		man_split_request(line, name, sizeof name, &rest);
+		rest = man_split_request(line, name, sizeof name);
 
 		if (!strcmp(name, "de") || !strcmp(name, "de1") ||
 		    !strcmp(name, "am") || !strcmp(name, "am1") || !strcmp(name, "ig")) {
 			struct man_argv da;
-			if (!man_tokenize(rest, &da)) return 0;
+			if (!man_tokenize(rest, &da)) { man_argv_free(&da); return 0; }
 			ok = man_begin_macro_def(c, name, &da);
 			man_argv_free(&da);
 			return ok;
@@ -3896,12 +4117,13 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 				c->cond_active = 1;
 				c->cond_depth = 0;
 				c->cond_result = result;
-				man_macro_free_lines(&c->cond_body);
+				man_lines_free(&c->cond_body);
 				return 1;
 			}
 
 			if (result && pos < rn) {
-				char *action = strdup(rest + pos);
+				char *action withtok(heap_allocated) withtok(null_terminated) =
+				    strndup(rest + pos, rn - pos);
 				if (!action) return 0;
 				ok = man_process_line(c, r, action);
 				free(action);
@@ -3917,7 +4139,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			 * breaks); ignored, same as \n(mo's neighbours -- no real
 			 * pagination exists here for it to act on. */
 			c->tbl_active = 1;
-			man_macro_free_lines(&c->tbl_body);
+			man_lines_free(&c->tbl_body);
 			return 1;
 		}
 
@@ -3931,11 +4153,11 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			 * argument, no real per-page effect" precedent `.TS`'s own
 			 * `H` argument sets above. */
 			c->eqn_active = 1;
-			man_macro_free_lines(&c->eqn_body);
+			man_lines_free(&c->eqn_body);
 			return 1;
 		}
 
-		if (!man_tokenize(rest, &a)) return 0;
+		if (!man_tokenize(rest, &a)) { man_argv_free(&a); return 0; }
 
 		if (!strcmp(name, "TH")) {
 			man_th(c, &a, &r->title, &r->section, &r->date, &r->source, &r->manual);
@@ -3954,7 +4176,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 				ok = man_block_start(c);
 				if (ok) ok = mbuf_appendn(&c->doc, is_sh ? 0 : MAN_SS_COL, ' ');
 				if (ok) ok = mbuf_appendc(&c->doc, MAN_M_BOLD);
-				if (ok) ok = mbuf_append(&c->doc, heading.data, heading.len);
+				if (ok) ok = mbuf_append_buf(&c->doc, &heading);
 				if (ok) ok = mbuf_appendc(&c->doc, MAN_M_ROMAN);
 				if (ok) ok = mbuf_appendc(&c->doc, '\n');
 				/* A heading's own immediately-following paragraph sits
@@ -4092,7 +4314,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 			 * wrongly run together into one flowed line. */
 			if (c->acc.len > 0) {
 				int indent = c->rs_indent + c->extra_indent;
-				ok = man_wrap_emit(c, c->acc.data, indent, c->pending_prefix);
+				ok = man_wrap_emit(c, mbuf_cstr(&c->acc), indent, c->pending_prefix ? c->pending_prefix : "");
 				free(c->pending_prefix);
 				c->pending_prefix = 0;
 				mbuf_reset(&c->acc);
@@ -4122,7 +4344,7 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
 				if (ok && tmp.len > 0) {
 					if (!c->nf_started) { ok = man_block_start(c); c->nf_started = 1; }
 					if (ok) ok = mbuf_appendn(&c->doc, c->rs_indent + c->extra_indent, ' ');
-					if (ok) ok = mbuf_append(&c->doc, tmp.data, tmp.len);
+					if (ok) ok = mbuf_append_buf(&c->doc, &tmp);
 					if (ok) ok = mbuf_appendc(&c->doc, '\n');
 				}
 				mbuf_free(&tmp);
@@ -4215,6 +4437,8 @@ static int man_process_line(struct man_ctx *c, struct man_render *r, char *line)
  * appending it). A page with no .TH (unusual but not fatal) leaves
  * `out` empty. */
 static int man_emit_header(struct man_buf *out, int width, struct man_render *r)
+    __attribute__((nonnull(1, 3)));
+static int man_emit_header(struct man_buf *out, int width, struct man_render *r)
 {
 	struct man_buf left;
 	int ok;
@@ -4222,19 +4446,20 @@ static int man_emit_header(struct man_buf *out, int width, struct man_render *r)
 	if (r->title.len == 0) return 1;
 
 	memset(&left, 0, sizeof left);
-	ok = mbuf_appendstr(&left, r->title.data);
-	if (ok && r->section.len) { ok = mbuf_appendc(&left, '('); if (ok) ok = mbuf_appendstr(&left, r->section.data); if (ok) ok = mbuf_appendc(&left, ')'); }
+	ok = mbuf_appendstr(&left, mbuf_cstr(&r->title));
+	if (ok && r->section.len) { ok = mbuf_appendc(&left, '('); if (ok) ok = mbuf_appendstr(&left, mbuf_cstr(&r->section)); if (ok) ok = mbuf_appendc(&left, ')'); }
 	if (ok) {
-		const char *ctr;
-		if (r->manual.len) ctr = r->manual.data;
-		else if (r->source.len) ctr = r->source.data;
-		else ctr = "";
-		ok = man_center3(out, width, left.data, ctr, left.data);
+		const char *ctr withtok(null_terminated) = "";
+		if (r->manual.len) ctr = mbuf_cstr(&r->manual);
+		else if (r->source.len) ctr = mbuf_cstr(&r->source);
+		ok = man_center3(out, width, mbuf_cstr(&left), ctr, mbuf_cstr(&left));
 	}
 	mbuf_free(&left);
 	return ok;
 }
 
+static int man_emit_footer(struct man_ctx *c, struct man_render *r)
+    __attribute__((nonnull(1, 2)));
 static int man_emit_footer(struct man_ctx *c, struct man_render *r)
 {
 	struct man_buf left;
@@ -4243,13 +4468,12 @@ static int man_emit_footer(struct man_ctx *c, struct man_render *r)
 	if (r->title.len == 0) return 1;
 
 	memset(&left, 0, sizeof left);
-	ok = mbuf_appendstr(&left, r->title.data);
-	if (ok && r->section.len) { ok = mbuf_appendc(&left, '('); if (ok) ok = mbuf_appendstr(&left, r->section.data); if (ok) ok = mbuf_appendc(&left, ')'); }
+	ok = mbuf_appendstr(&left, mbuf_cstr(&r->title));
+	if (ok && r->section.len) { ok = mbuf_appendc(&left, '('); if (ok) ok = mbuf_appendstr(&left, mbuf_cstr(&r->section)); if (ok) ok = mbuf_appendc(&left, ')'); }
 	if (ok) ok = mbuf_appendc(&c->doc, '\n');
 	if (ok) {
-		const char *l = r->date.len ? r->date.data : "";
-		const char *ctr = r->source.len ? r->source.data : "";
-		ok = man_center3(&c->doc, c->width, l, ctr, left.data);
+		ok = man_center3(&c->doc, c->width, mbuf_cstr(&r->date),
+		                 mbuf_cstr(&r->source), mbuf_cstr(&left));
 	}
 	mbuf_free(&left);
 	return ok;
@@ -4257,34 +4481,47 @@ static int man_emit_footer(struct man_ctx *c, struct man_render *r)
 
 /* ==== top-level: format one already-read page's text into c->doc ======= */
 
-static int man_format(const char *text, size_t len, int width, struct man_buf *out)
+out_on_success
+static int man_format(const char *text, size_t len, int width, struct man_buf *out out_only) __attribute__((nonnull(1, 4)));
+out_on_success
+static int man_format(const char *text, size_t len, int width, struct man_buf *out out_only)
 {
-	struct man_ctx c;
+	struct man_ctx c = {
+		.width = width, .fill = 1, .adjust = MAN_ADJ_LEFT, .rs_indent = MAN_BASE_INDENT,
+	};
 	struct man_render r;
 	char *copy;
-	char *line;
+	size_t at = 0;
 	int ok = 1;
 
-	if (!man_ctx_init(&c, width)) return 0;
+	out->data = NULL;
+	out->len = out->cap = 0;
 	memset(&r, 0, sizeof r);
 
 	{
 		size_t bytes;
-		if (!__util_size_add(len, 1, &bytes)) { man_ctx_free(&c); return 0; }
+		if (!__util_size_add(len, 1, &bytes)) return -1;
 		copy = malloc(bytes);
 	}
-	if (!copy) { man_ctx_free(&c); return 0; }
+	if (!copy) return -1;
 	for (size_t i = 0; i < len; i++) copy[i] = text[i];
 	copy[len] = 0;
 
-	line = copy;
-	while (line) {
-		char *nl;
-		if (!ok) break;
-		nl = strchr(line, '\n');
-		if (nl) *nl = 0;
+	/* Each line is terminated in place: its '\n' becomes the NUL, and the
+	 * last runs to copy[len], which the copy above set. */
+	while (ok) {
+		size_t end = at;
+		int more;
+		char *raw = copy + at;
+		char *line withtok(null_terminated);
+		while (copy[end] && copy[end] != '\n') end++;
+		more = copy[end] == '\n';
+		copy[end] = 0;
+		unsafe_assume_string_terminated(raw);
+		line = raw;
 		ok = man_process_line(&c, &r, line);
-		line = nl ? nl + 1 : 0;
+		if (!more) break;
+		at = end + 1;
 	}
 	if (ok) ok = man_flush_paragraph(&c);
 
@@ -4313,18 +4550,22 @@ static int man_format(const char *text, size_t len, int width, struct man_buf *o
 	}
 	if (ok) ok = man_emit_footer(&c, &r);
 
-	if (ok) { out->data = c.doc.data; out->len = c.doc.len; out->cap = c.doc.cap; c.doc.data = 0; }
+	if (ok && c.doc.data) {
+		out->len = c.doc.len;
+		out->cap = c.doc.cap;
+		out->data = mbuf_take(&c.doc);
+	}
 
 	free(copy);
 	mbuf_free(&r.title); mbuf_free(&r.section); mbuf_free(&r.date);
 	mbuf_free(&r.source); mbuf_free(&r.manual);
 	man_ctx_free(&c);
-	return ok;
+	return ok ? 0 : -1;
 }
 
 /* ==== terminal geometry ================================================ */
 
-static int man_env_positive(const char *name, int fallback)
+static int man_env_positive(const char *name withtok(null_terminated), int fallback)
 {
 	const char *v = getenv(name);
 	char *end;
@@ -4353,7 +4594,9 @@ static int man_term_height(void)
 
 enum man_render_mode { MAN_RENDER_ANSI, MAN_RENDER_OVERSTRIKE };
 
-static int man_render_write(FILE *out, const char *styled, size_t len, enum man_render_mode mode)
+static int man_render_write(FILE *out, const char *styled withtok(readable_span(len)), size_t len, enum man_render_mode mode)
+    __attribute__((nonnull(1, 2)));
+static int man_render_write(FILE *out, const char *styled withtok(readable_span(len)), size_t len, enum man_render_mode mode)
 {
 	size_t i;
 	int font = 0; /* 0 = roman, MAN_M_BOLD, MAN_M_ITAL */
@@ -4386,6 +4629,8 @@ static int man_render_write(FILE *out, const char *styled, size_t len, enum man_
 /* ==== built-in "--More--" pager ========================================= */
 
 static int man_builtin_pager(const char *styled, size_t len, int height)
+    __attribute__((nonnull(1)));
+static int man_builtin_pager(const char *styled, size_t len, int height)
 {
 	const char *p = styled, *end = styled + len;
 	int rows = 0;
@@ -4416,18 +4661,22 @@ static int man_builtin_pager(const char *styled, size_t len, int height)
 
 /* ==== external $PAGER via a real temp file ============================= */
 
+withtok(null_terminated)
+static const char *man_tmpdir(void) __attribute__((returns_nonnull));
 static const char *man_tmpdir(void)
 {
-	const char *d = getenv("TMPDIR");
+	const char *d withtok(null_terminated) = getenv("TMPDIR");
 	if (!d || !*d) d = getenv("TMP");
 	if (!d || !*d) d = getenv("TEMP");
 	if (!d || !*d) d = ".";
 	return d;
 }
 
-static int man_run_external_pager(const char *pager, const char *styled, size_t len)
+static int man_run_external_pager(const char *pager withtok(null_terminated), const char *styled, size_t len)
+    __attribute__((nonnull(2)));
+static int man_run_external_pager(const char *pager withtok(null_terminated), const char *styled, size_t len)
 {
-	const char *dir = man_tmpdir();
+	const char *dir withtok(null_terminated) = man_tmpdir();
 	char *tmpl;
 	size_t dn = strlen(dir);
 	int fd;
@@ -4479,21 +4728,23 @@ static int man_run_external_pager(const char *pager, const char *styled, size_t 
 
 /* Shows one already-formatted page, choosing direct/external-pager/
  * built-in-pager per this file's own header comment ("PAGING"). */
-static void man_display(struct man_buf *formatted)
+static void man_display(const struct man_buf *formatted)
+    __attribute__((nonnull(1)));
+static void man_display(const struct man_buf *formatted)
 {
 	int tty = isatty(STDOUT_FILENO);
-	const char *pager = tty ? getenv("PAGER") : 0;
+	const char *pager withtok(null_terminated) = tty ? getenv("PAGER") : 0;
 
 	if (!tty) {
-		(void)man_render_write(stdout, formatted->data ? formatted->data : "", formatted->len, MAN_RENDER_OVERSTRIKE);
+		(void)man_render_write(stdout, mbuf_cstr(formatted), formatted->len, MAN_RENDER_OVERSTRIKE);
 		return;
 	}
 	if (pager && *pager) {
-		if (man_run_external_pager(pager, formatted->data ? formatted->data : "", formatted->len) == 0) return;
+		if (man_run_external_pager(pager, mbuf_cstr(formatted), formatted->len) == 0) return;
 		/* $PAGER failed to run at all: fall back to the built-in one
 		 * rather than losing the page entirely. */
 	}
-	(void)man_builtin_pager(formatted->data ? formatted->data : "", formatted->len, man_term_height());
+	(void)man_builtin_pager(mbuf_cstr(formatted), formatted->len, man_term_height());
 }
 
 /* ==== finding a page on MANPATH ========================================= */
@@ -4501,6 +4752,8 @@ static void man_display(struct man_buf *formatted)
 #define MAN_DEFAULT_MANPATH "/usr/share/man:/usr/local/share/man"
 #define MAN_DEFAULT_SECTIONS "1:2:3:4:5:6:7:8:9"
 
+static int man_looks_like_section(const char *s)
+    __attribute__((nonnull(1)));
 static int man_looks_like_section(const char *s)
 {
 	if (!isdigit((unsigned char)s[0])) return 0;
@@ -4510,7 +4763,8 @@ static int man_looks_like_section(const char *s)
 
 /* Splits a colon-separated string into a NULL-terminated, malloc'd
  * array of malloc'd component strings. */
-static char **man_split_colon(const char *s)
+withtok(heap_allocated)
+static char **man_split_colon(const char *s withtok(null_terminated))
 {
 	struct man_argv a;
 	size_t i = 0, n = strlen(s);
@@ -4528,7 +4782,7 @@ static char **man_split_colon(const char *s)
 	return a.v;
 }
 
-static void man_free_strv(char **v)
+static void man_free_strv(char **v consume(heap_allocated))
 {
 	size_t i;
 	if (!v) return;
@@ -4542,7 +4796,11 @@ static void man_free_strv(char **v)
  * it, Tier 4 -- see this file's own header comment, "GZIP-COMPRESSED
  * (.gz) PAGES"). Returns a malloc'd path naming whichever one exists,
  * or NULL if neither does. */
+static char *man_find_one(char **manpath, const char *section, const char *name)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
+withtok(heap_allocated)
+withtok(null_terminated)
 static char *man_find_one(char **manpath, const char *section, const char *name)
 {
 	size_t i;
@@ -4562,13 +4820,17 @@ static char *man_find_one(char **manpath, const char *section, const char *name)
 	return 0;
 }
 
+static char *man_find_page(char **manpath, char **sections, const char *name, char **out_section)
+    __attribute__((nonnull(1, 2, 4)));
 withtok(heap_allocated)
+withtok(heap_allocated)
+withtok(null_terminated)
 static char *man_find_page(char **manpath, char **sections, const char *name, char **out_section)
 {
 	size_t i;
 
 	for (i = 0; sections[i]; i++) {
-		char *p = man_find_one(manpath, sections[i], name);
+		char *p withtok(heap_allocated) withtok(null_terminated) = man_find_one(manpath, sections[i], name);
 		if (p) { *out_section = sections[i]; return p; }
 	}
 	return 0;
@@ -4577,13 +4839,14 @@ static char *man_find_page(char **manpath, char **sections, const char *name, ch
 /* Reads a whole file into a malloc'd buffer (bounded, see
  * MAN_MAX_PAGE_SIZE). Returns 1/0; out and outlen are both valid on
  * success. */
-static int man_read_file(const char *path, char **out, size_t *outlen)
+static int man_read_file(const char *path withtok(null_terminated), char **out withtok(heap_allocated) out_only, size_t *outlen)
 {
 	FILE *f = fopen(path, "rb");
 	struct man_buf b;
 	char chunk[65536];
 	size_t r;
 
+	*out = 0;
 	if (!f) return 0;
 	memset(&b, 0, sizeof b);
 	while ((r = fread(chunk, 1, sizeof chunk, f)) > 0) {
@@ -4603,15 +4866,15 @@ static int man_read_file(const char *path, char **out, size_t *outlen)
 		}
 	}
 	(void)fclose(f);
-	*out = b.data ? b.data : strdup("");
 	*outlen = b.len;
+	*out = mbuf_take(&b);
 	return *out != 0;
 }
 
 /* True iff `path` itself ends in ".gz" (case-sensitive, matching real
  * gzip(1)'s own default suffix -- the only one this project's own
  * man_find_one() ever appends). */
-static int man_path_has_gz_suffix(const char *path)
+static int man_path_has_gz_suffix(const char *path withtok(null_terminated))
 {
 	size_t n = strlen(path);
 	return n >= 3 && !strcmp(path + n - 3, ".gz");
@@ -4630,13 +4893,15 @@ static int man_path_has_gz_suffix(const char *path)
  * both outcomes into one "diagnose here, caller just checks the
  * return" contract avoids the caller needing to know which kind of
  * failure it was. */
-static int man_read_page(const char *path, char **out, size_t *outlen)
+static int man_read_page(const char *path withtok(null_terminated), char **out withtok(heap_allocated) out_only, size_t *outlen)
 {
 	char *raw;
 	size_t rawlen;
 
+	*out = 0;
 	if (!man_read_file(path, &raw, &rawlen)) {
 		__util_diagf("man: %s: %s\n", path, strerror(errno));
+		free(raw);
 		return 0;
 	}
 
@@ -4647,6 +4912,7 @@ static int man_read_page(const char *path, char **out, size_t *outlen)
 		int ok = man_gunzip(raw, rawlen, &dec, &declen, &err);
 		free(raw);
 		if (!ok) {
+			free(dec);
 			__util_diagf("man: %s: gzip: %s\n", path, err ? err : "corrupt data");
 			return 0;
 		}
@@ -4673,7 +4939,10 @@ static int man_read_page(const char *path, char **out, size_t *outlen)
  * them pointing at the whole decoded line unchanged -- printing the
  * raw line is still more useful than reporting no description at all. */
 static void man_apropos_split_description(
-	const char *text, size_t len, const char **out, size_t *out_len)
+	const char *text withtok(readable_span(len)), size_t len, const char **out, size_t *out_len)
+    __attribute__((nonnull(1, 3, 4)));
+static void man_apropos_split_description(
+	const char *text withtok(readable_span(len)), size_t len, const char **out, size_t *out_len)
 {
 	size_t i;
 
@@ -4695,6 +4964,7 @@ static void man_apropos_split_description(
  * the leading "<name> - " repeat down to just the description. Appends
  * the result to `out` (left empty, meaning "no match", if the page has
  * no NAME section at all). */
+static void man_apropos_name_description(const char *text, size_t tlen, struct man_buf *out) __attribute__((nonnull(1, 3)));
 static void man_apropos_name_description(const char *text, size_t tlen, struct man_buf *out)
 {
 	const char *end = text + tlen;
@@ -4722,9 +4992,9 @@ static void man_apropos_name_description(const char *text, size_t tlen, struct m
 	if (!lineend) lineend = end;
 
 	memset(&decoded, 0, sizeof decoded);
-	if (!decode_text(&no_regs, &decoded, line, (size_t)(lineend - line), 0)) { mbuf_free(&decoded); return; }
+	if (!decode_text(&no_regs, &decoded, line, (size_t)(lineend - line), 0)) { mbuf_free(&decoded); man_regtab_free(&no_regs); return; }
 
-	man_apropos_split_description(decoded.data ? decoded.data : "", decoded.len, &desc, &desclen);
+	man_apropos_split_description(mbuf_cstr(&decoded), decoded.len, &desc, &desclen);
 
 	/* decode_text() can still emit its own \fB/\fI font-change marker
 	 * bytes into `decoded` (it only strips markers already present in
@@ -4738,9 +5008,11 @@ static void man_apropos_name_description(const char *text, size_t tlen, struct m
 		if (!mbuf_appendc(out, c)) break;
 	}
 	mbuf_free(&decoded);
+	man_regtab_free(&no_regs);
 }
 
-static int man_apropos(char **manpath, char **keywords, size_t nkeywords)
+static int man_apropos(char **manpath, char **keywords elements_withtok(null_terminated, nkeywords), size_t nkeywords) __attribute__((nonnull(1, 2)));
+static int man_apropos(char **manpath, char **keywords elements_withtok(null_terminated, nkeywords), size_t nkeywords)
 {
 	size_t mi;
 	int any = 0;
@@ -4764,7 +5036,7 @@ static int man_apropos(char **manpath, char **keywords, size_t nkeywords)
 				if (nl < 3 || de->d_name[nl - 2] != '.') continue; /* need "<base>.<digit>" */
 				n = snprintf(path, sizeof path, "%s/%s", secdir, de->d_name);
 				if (n < 0 || (size_t)n >= sizeof path) continue;
-				if (!man_read_file(path, &text, &tlen)) continue;
+				if (!man_read_file(path, &text, &tlen) || !text) { free(text); continue; }
 
 				memset(&desc, 0, sizeof desc);
 				man_apropos_name_description(text, tlen, &desc);
@@ -4773,7 +5045,7 @@ static int man_apropos(char **manpath, char **keywords, size_t nkeywords)
 				for (k = 0; k < nkeywords; k++) {
 					size_t x, klen = strlen(keywords[k]);
 					int hit = 0;
-					for (x = 0; klen > 0 && x + klen <= desc.len; x++) {
+					for (x = 0; desc.data && klen > 0 && x + klen <= desc.len; x++) {
 						if (strncasecmp(desc.data + x, keywords[k], klen) == 0) { hit = 1; break; }
 					}
 					if (hit) {
@@ -4783,7 +5055,7 @@ static int man_apropos(char **manpath, char **keywords, size_t nkeywords)
 						if (bn >= sizeof base) bn = sizeof base - 1;
 						for (bi = 0; bi < bn; bi++) base[bi] = de->d_name[bi];
 						base[bn] = 0;
-						printf("%s(%d) - %.*s\n", base, sec, (int)desc.len, desc.data ? desc.data : "");
+						printf("%s(%d) - %.*s\n", base, sec, (int)desc.len, mbuf_cstr(&desc));
 						any = 1;
 					}
 				}
@@ -4836,12 +5108,16 @@ int __util_man_main(
 	}
 
 	{
-		const char *mp = getenv("MANPATH");
-		manpath = man_split_colon(mp && *mp ? mp : MAN_DEFAULT_MANPATH);
+		const char *mp withtok(null_terminated) = getenv("MANPATH");
+		const char *spec withtok(null_terminated) = MAN_DEFAULT_MANPATH;
+		if (mp && *mp) spec = mp;
+		manpath = man_split_colon(spec);
 	}
 	{
-		const char *ms = getenv("MANSECT");
-		sections = forced_section ? 0 : man_split_colon(ms && *ms ? ms : MAN_DEFAULT_SECTIONS);
+		const char *ms withtok(null_terminated) = getenv("MANSECT");
+		const char *spec withtok(null_terminated) = MAN_DEFAULT_SECTIONS;
+		if (ms && *ms) spec = ms;
+		sections = forced_section ? 0 : man_split_colon(spec);
 	}
 	if (!manpath || (!forced_section && !sections)) {
 		__util_diagf("man: out of memory\n");
@@ -4852,7 +5128,7 @@ int __util_man_main(
 	width = man_term_width();
 
 	if (opt_k) {
-		if (!man_apropos(manpath, names.v, names.n)) {
+		if (!names.v || !man_apropos(manpath, names.v, names.n)) {
 			__util_diagf("man: nothing appropriate\n");
 			had_error = 1;
 		}
@@ -4867,7 +5143,7 @@ int __util_man_main(
 
 		for (ni = 0; ni < names.n; ni++) {
 			char *found_section = 0;
-			char *path = man_find_page(manpath, use_sections, names.v[ni], &found_section);
+			char *path withtok(heap_allocated) withtok(null_terminated) = man_find_page(manpath, use_sections, names.v[ni], &found_section);
 			char *text; size_t tlen;
 			struct man_buf formatted;
 
@@ -4876,15 +5152,15 @@ int __util_man_main(
 				had_error = 1;
 				continue;
 			}
-			if (!man_read_page(path, &text, &tlen)) {
+			if (!man_read_page(path, &text, &tlen) || !text) {
+				free(text);
 				free(path);
 				had_error = 1;
 				continue;
 			}
 			free(path);
 
-			memset(&formatted, 0, sizeof formatted);
-			if (!man_format(text, tlen, width, &formatted)) {
+			if (man_format(text, tlen, width, &formatted) < 0) {
 				__util_diagf("man: %s: formatting failed (out of memory)\n", names.v[ni]);
 				free(text);
 				had_error = 1;

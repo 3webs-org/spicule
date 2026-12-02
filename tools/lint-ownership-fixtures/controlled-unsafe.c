@@ -30,7 +30,7 @@ void access_without_lock_authority(void)
 	if (guarded_init(&object) != 0)
 		return;
 	inspect_protected_value(&object); /* ownership-expect: controlled-unlocked */
-}
+} /* ownership-expect: construct-leak (never destroyed on this path) */
 
 void unlocked_operation_while_locked(void)
 {
@@ -39,7 +39,7 @@ void unlocked_operation_while_locked(void)
 		return;
 	if (guarded_lock(&object) == 0)
 		reset_while_unlocked(&object); /* ownership-expect: controlled-locked */
-}
+} /* ownership-expect: construct-leak (never destroyed on this path) */
 
 void lock_twice_without_unlocking(void)
 {
@@ -48,14 +48,14 @@ void lock_twice_without_unlocking(void)
 		return;
 	if (guarded_lock(&object) == 0)
 		guarded_lock(&object); /* ownership-expect: controlled-lock-twice */
-}
+} /* ownership-expect: construct-leak (never destroyed on this path) */
 
 void unlock_without_lock_authority(void)
 {
 	guarded_t object;
 	if (guarded_init(&object) == 0)
 		guarded_unlock(&object); /* ownership-expect: controlled-unlock */
-}
+} /* ownership-expect: construct-leak (never destroyed on this path) */
 
 void destination_cannot_manufacture_dynamic_token(void)
 {

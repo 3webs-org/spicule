@@ -155,8 +155,13 @@ int main(void)
 	if (teb) teb_peb = teb->ProcessEnvironmentBlock;
 
 	/* ---- the three readings, raw ---------------------------------- */
-	printf(M "target_arch=%s ptr_bits=%d\n",
-	       sizeof(void *) == 8 ? "x86_64" : "i386", (int)(8 * sizeof(void *)));
+#if defined(__aarch64__)
+	printf(M "target_arch=aarch64 ptr_bits=%d\n", (int)(8 * sizeof(void *)));
+#elif defined(__x86_64__)
+	printf(M "target_arch=x86_64 ptr_bits=%d\n", (int)(8 * sizeof(void *)));
+#else
+	printf(M "target_arch=i386 ptr_bits=%d\n", (int)(8 * sizeof(void *)));
+#endif
 	printf(M "A entry_arg0        = 0x%016llx\n", PTR(a));
 	printf(M "  entry_arg1 (ctrl)  = 0x%016llx\n", PTR(a1));
 	printf(M "B teb               = 0x%016llx\n", PTR(teb));

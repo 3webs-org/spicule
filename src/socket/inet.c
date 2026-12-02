@@ -157,6 +157,8 @@ static int hexval(unsigned char c)
 }
 
 static int pton6(const char *src, unsigned char out[16])
+    __attribute__((nonnull(1, 2)));
+static int pton6(const char *src, unsigned char out[16])
 {
 	unsigned char tmp[16];
 	unsigned char *p = tmp, *end = tmp + sizeof tmp, *compress = 0;

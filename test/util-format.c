@@ -535,6 +535,7 @@ static void rmtree_scratch(void)
 	unlink("scratch/sl_aa"); unlink("scratch/sl_ab"); unlink("scratch/sl_ac");
 	unlink("scratch/sb_aa"); unlink("scratch/sb_ab"); unlink("scratch/sb_ac");
 	unlink("scratch/sh_aa"); unlink("scratch/sh_ab");
+	unlink("scratch/sh_ac"); unlink("scratch/sh_ad"); unlink("scratch/sh_ae");
 	unlink("scratch/csplit_in1"); unlink("scratch/csplit_in2"); unlink("scratch/csplit_in3");
 	unlink("scratch/cl_00"); unlink("scratch/cl_01");
 	unlink("scratch/cr_00"); unlink("scratch/cr_01");
@@ -599,6 +600,11 @@ int main(int argc, char **argv)
 	test_od_j_skip_and_N_count();
 	test_od_j_skip_offset_reflects_skip();
 	test_od_invalid_type_is_an_error();
+	{
+		char *args[] = { "od", "scratch", 0 };
+		CHECK(run(od_path, args) != 0);
+		CHECK(err_contains("scratch"));
+	}
 
 	test_pr_dash_t_pads_short_page();
 	test_pr_header_contains_name_and_page();
@@ -616,6 +622,12 @@ int main(int argc, char **argv)
 
 	test_csplit_line_number();
 	test_csplit_regex_split();
+	{
+		char *args[] = { "csplit", "-f", "scratch/read_", "scratch", "1", 0 };
+		CHECK(run(csplit_path, args) != 0);
+		CHECK(err_contains("scratch"));
+		CHECK(access("scratch/read_00", F_OK) != 0);
+	}
 	test_csplit_no_match_is_an_error_and_cleans_up();
 	test_csplit_dash_k_keeps_partial_output();
 	test_csplit_repeat_operand_refused();

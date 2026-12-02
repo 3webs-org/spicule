@@ -357,6 +357,8 @@ static time_t combine_time32(unsigned long lo, unsigned long hi)
 #endif
 
 static void perm_to_user(struct ipc_perm *u, const struct k_ipc64_perm *k)
+    __attribute__((nonnull(1, 2)));
+static void perm_to_user(struct ipc_perm *u, const struct k_ipc64_perm *k)
 {
 	u->uid = (uid_t)k->uid;
 	u->gid = (gid_t)k->gid;
@@ -365,6 +367,8 @@ static void perm_to_user(struct ipc_perm *u, const struct k_ipc64_perm *k)
 	u->mode = (mode_t)k->mode;
 }
 
+static void perm_to_kernel(struct k_ipc64_perm *k, const struct ipc_perm *u)
+    __attribute__((nonnull(1, 2)));
 static void perm_to_kernel(struct k_ipc64_perm *k, const struct ipc_perm *u)
 {
 	k->uid = (unsigned)u->uid;

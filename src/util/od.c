@@ -99,20 +99,15 @@ static int parse_odnum(const char *s, long long *out)
 struct instream {
 	char **files;
 	int nfiles;
-	int idx;      /* nfiles>0: next files[] index to open. nfiles==0: 0
-	               * before stdin has been used, 1 after (stdin is only
-	               * ever read once, then treated as exhausted). */
-	/* Genuinely owns a file_stream_open token across calls to
-	 * instream_read(): a freshly fopen()'d stream is stashed here and
-	 * survives that call's own return so the NEXT call can keep reading
-	 * from it, only being fclose()'d (discharging the token) once this
-	 * same field's stream is exhausted, or never at all for stdin (which
-	 * never carried the token to begin with). */
+	int idx;
+	/* Owned file that remains open between reads. Standard input is borrowed. */
 	FILE *cur withtok(file_stream_open);
 	int any_error;
 };
 
-static void instream_init(struct instream *is, char **files, int nfiles)
+static void instream_init(struct instream *is out_only, char **files, int nfiles)
+    __attribute__((nonnull(1)));
+static void instream_init(struct instream *is out_only, char **files, int nfiles)
 {
 	is->files = files;
 	is->nfiles = nfiles;
@@ -123,37 +118,43 @@ static void instream_init(struct instream *is, char **files, int nfiles)
 
 /* Returns bytes read (0 == exhausted every file/stdin). */
 static size_t instream_read(struct instream *is, unsigned char *buf, size_t want)
+    __attribute__((nonnull(1)));
+static size_t instream_read(struct instream *is, unsigned char *buf, size_t want)
 {
+	if (is->nfiles == 0) {
+		size_t got = fread(buf, 1, want, stdin);
+		if (ferror(stdin)) is->any_error = 1;
+		return got;
+	}
 	for (;;) {
 		size_t got;
 
 		if (!is->cur) {
-			if (is->nfiles == 0) {
-				if (is->idx != 0) return 0; /* stdin already used once */
-				is->cur = stdin;
-				is->idx = 1;
-			} else {
-				if (is->idx >= is->nfiles) return 0;
-				/* is->files is __util_od_main's own argv (or an
-				 * argv+i slice of it), whose elements the analyzer
-				 * cannot trace across the struct field -- see this
-				 * file's own #include comment above. */
-				unsafe_assume_string_terminated(is->files[is->idx]);
-				is->cur = fopen(is->files[is->idx], "rb");
-				if (!is->cur) {
-					__util_diagf("od: %s: %s\n", is->files[is->idx], strerror(errno));
-					is->any_error = 1;
-					is->idx++;
-					continue;
-				}
+			if (is->idx >= is->nfiles) return 0;
+			/* is->files is __util_od_main's own argv (or an
+			 * argv+i slice of it), whose elements the analyzer
+			 * cannot trace across the struct field -- see this
+			 * file's own #include comment above. */
+			unsafe_assume_string_terminated(is->files[is->idx]);
+			is->cur = fopen(is->files[is->idx], "rb");
+			if (!is->cur) {
+				__util_diagf("od: %s: %s\n", is->files[is->idx], strerror(errno));
+				is->any_error = 1;
 				is->idx++;
+				continue;
 			}
+			is->idx++;
 		}
 		got = fread(buf, 1, want, is->cur);
-		if (got > 0) return got;
-		if (is->cur != stdin && fclose(is->cur) != 0) is->any_error = 1;
+		if (ferror(is->cur)) {
+			__util_diagf("od: %s: %s\n", is->files[is->idx - 1], strerror(errno));
+			is->any_error = 1;
+		} else if (got > 0) {
+			return got;
+		}
+		if (fclose(is->cur) != 0) is->any_error = 1;
 		is->cur = 0;
-		if (is->nfiles == 0) return 0; /* stdin: nothing more, ever */
+		if (got > 0) return got;
 		/* else: this file is exhausted, loop around to the next one */
 	}
 }
@@ -169,6 +170,8 @@ struct od_opts {
 	int verbose;
 };
 
+static unsigned long long load_unit(const unsigned char *p, int size)
+    __attribute__((nonnull(1)));
 static unsigned long long load_unit(const unsigned char *p, int size)
 {
 	unsigned long long v = 0;
@@ -238,6 +241,8 @@ static const char *char_field(unsigned char b, char tmp[8])
 }
 
 static void print_offset(const struct od_opts *o, unsigned long long off)
+    __attribute__((nonnull(1)));
+static void print_offset(const struct od_opts *o, unsigned long long off)
 {
 	switch (o->abase) {
 	case 'd': printf("%07llu", off); break;
@@ -247,6 +252,8 @@ static void print_offset(const struct od_opts *o, unsigned long long off)
 	}
 }
 
+static void print_row(const struct od_opts *o, const unsigned char *buf, size_t n)
+    __attribute__((nonnull(1, 2)));
 static void print_row(const struct od_opts *o, const unsigned char *buf, size_t n)
 {
 	size_t i;
@@ -300,15 +307,12 @@ static void print_row(const struct od_opts *o, const unsigned char *buf, size_t 
  * trivially "not identical" -- different length -- to any full-length
  * predecessor, so no special-case is needed for it). */
 static int od_run(struct instream *is, const struct od_opts *o)
+    __attribute__((nonnull(1, 2)));
+static int od_run(struct instream *is, const struct od_opts *o)
 {
-	/* prev[] is zero-initialized defensively, not because it is ever
-	 * read before being written: every read of it below is gated by
-	 * prev_valid (never true until the memcpy() a few lines down has
-	 * run at least once) -- cppcheck's uninitvar check does not trace
-	 * that multi-term && guard and flags a false positive without this. */
-	unsigned char buf[ROWBYTES], prev[ROWBYTES] = { 0 };
+	unsigned char buf[ROWBYTES], prev[ROWBYTES];
 	unsigned long long off = 0;
-	int prev_valid = 0, prev_full = 0, in_run = 0;
+	int prev_full = 0, in_run = 0;
 	long long remaining = o->count; /* -1: unbounded */
 
 	if (o->skip > 0) {
@@ -344,10 +348,8 @@ static int od_run(struct instream *is, const struct od_opts *o)
 		if (got == 0) break;
 		if (remaining >= 0) remaining -= (long long)got;
 
-		int same = got == ROWBYTES;
-		for (size_t j = 0; j < ROWBYTES; j++)
-			if (buf[j] != prev[j]) { same = 0; break; }
-		if (!o->verbose && prev_valid && prev_full && same) {
+		if (!o->verbose && prev_full && got == ROWBYTES &&
+		    memcmp(buf, prev, ROWBYTES) == 0) {
 			if (!in_run) { printf("*\n"); in_run = 1; }
 		} else {
 			/* No separator after the offset: print_row() already
@@ -358,7 +360,6 @@ static int od_run(struct instream *is, const struct od_opts *o)
 			in_run = 0;
 		}
 		for (size_t j = 0; j < got; j++) prev[j] = buf[j];
-		prev_valid = 1;
 		prev_full = (got == ROWBYTES);
 		off += got;
 	}
@@ -468,5 +469,6 @@ int __util_od_main(
 	}
 	instream_init(&is, files, nfiles);
 	status = od_run(&is, &o);
+	if (is.cur && fclose(is.cur) != 0) status = 1;
 	return status ? 1 : 0;
 }

@@ -173,7 +173,7 @@ int execv(const char *, char *const []);
 async_signal_safe
 int execle(const char *, const char *, ...);
 int execl(const char *, const char *, ...);
-int execvp(const char *, char *const []);
+int execvp(const char *, char *const []) __attribute__((nonnull(1)));
 int execlp(const char *, const char *, ...);
 int fexecve(int, char *const [], char *const []);
 async_signal_safe
@@ -309,7 +309,7 @@ int acct(const char *);  /* undefined-ok: Unix process accounting is
 long syscall(long, ...);  /* undefined-ok: no stable, numbered
 	raw-syscall ABI exposed to user mode; the Nt* entry points this
 	library calls directly are the closest analogue. Real on Linux. */
-int execvpe(const char *, char *const [], char *const []);
+int execvpe(const char *, char *const [], char *const []) __attribute__((nonnull(1)));
 int issetugid(void);
 /* Real on Linux (getrandom(2)) and, under SPICULE_USE_KERNEL32, on NT
  * (BCryptGenRandom). The default ntdll-only NT build reports ENOSYS. */

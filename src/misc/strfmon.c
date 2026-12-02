@@ -100,7 +100,7 @@
 #define PREC_MAX  256
 
 struct out {
-	char *p;
+	char *never_null p;
 	size_t left;       /* bytes still writable, NUL already reserved */
 	size_t written;
 };
