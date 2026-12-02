@@ -392,9 +392,10 @@ static int patchfile_push_hunk(struct patchfile *pf, const struct hunk *h)
 	return 1;
 }
 
-static int patchfile_push_ed(struct patchfile *pf, const struct edcmd *e) __attribute__((nonnull(1, 2)));
-static int patchfile_push_ed(struct patchfile *pf, const struct edcmd *e)
+static struct edcmd *patchfile_add_ed(struct patchfile *pf) __attribute__((nonnull(1)));
+static struct edcmd *patchfile_add_ed(struct patchfile *pf)
 {
+	struct edcmd *slot;
 	if (pf->neds >= pf->ecap) {
 		size_t newcap;
 		struct edcmd *g;
@@ -403,8 +404,9 @@ static int patchfile_push_ed(struct patchfile *pf, const struct edcmd *e)
 		if (!g) return 0;
 		pf->eds = g; pf->ecap = newcap;
 	}
-	pf->eds[pf->neds++] = *e;
-	return 1;
+	slot = &pf->eds[pf->neds++];
+	memset(slot, 0, sizeof *slot);
+	return slot;
 }
 
 /* Same as patchfile_push_hunk(), except a failed push also frees `h` --
@@ -826,16 +828,15 @@ static int parse_ed_cmd(struct linebuf *L, size_t *ip, struct edcmd *e)
 
 	if (!is_ed_header(&L->v[*ip], &a1, &a2, &op)) return 0;
 	(*ip)++;
-	memset(e, 0, sizeof *e);
 	e->a1 = a1; e->a2 = a2; e->op = op;
 
 	if (op == 'a' || op == 'c') {
 		for (;;) {
 			struct pline *pl;
-			if (*ip >= L->n) { free_linebuf(&e->text); return 0; }
+			if (*ip >= L->n) return 0;
 			pl = &L->v[*ip];
 			if (pl->len == 1 && pl->text[0] == '.') { (*ip)++; break; }
-			if (!lb_push(&e->text, pl->text, pl->len, 1)) { free_linebuf(&e->text); return 0; }
+			if (!lb_push(&e->text, pl->text, pl->len, 1)) return 0;
 			(*ip)++;
 		}
 	}
@@ -847,9 +848,10 @@ static int parse_ed_section(struct linebuf *L, size_t *ip, struct patchfile *pf)
 {
 	pf->fmt = FMT_ED;
 	while (*ip < L->n && is_ed_header_line(&L->v[*ip])) {
-		struct edcmd e;
-		if (!parse_ed_cmd(L, ip, &e)) return 0;
-		if (!patchfile_push_ed(pf, &e)) { free_linebuf(&e.text); return 0; }
+		/* The section owns each command, including a partial command
+		 * if parsing fails. The caller frees the entire section. */
+		struct edcmd *e = patchfile_add_ed(pf);
+		if (!e || !parse_ed_cmd(L, ip, e)) return 0;
 	}
 	/* Stray trailing ed(1) session commands ("w"/"q") just aren't
 	 * recognized by is_ed_header_line(), so the scan loop stops without
