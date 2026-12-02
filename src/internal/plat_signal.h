@@ -48,12 +48,15 @@
 #ifndef _SPICULE_PLAT_SIGNAL_H
 #define _SPICULE_PLAT_SIGNAL_H
 
+#include <signal.h>
 #include <sys/types.h>
 #include "plat_handle.h"
 
 struct _UNICODE_STRING;
 
 /* ---- sigdelivery.c -------------------------------------------------- */
+
+int __sig_try_deliver_remote_info(int pid, int sig, const siginfo_t *);
 
 /* Create a SynchronizationEvent, initially signalled iff
  * `initially_signalled`.  __PLAT_HANDLE_NULL on failure.  Named

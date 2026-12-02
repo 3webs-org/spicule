@@ -1156,7 +1156,6 @@ __plat_handle_t __sig_delivery_event(void);
 NTSTATUS __sig_wait_delivery(LARGE_INTEGER *timeout);
 void __sig_notify_delivery(void);
 int __sig_try_deliver_remote(int pid, int sig);
-int __sig_try_deliver_remote_info(int pid, int sig, const void *);
 int __sig_try_deliver_remote_nondefault(int pid, int sig);
 int __sig_disposition_is_default(int sig)
     SPICULE_REQUIRES(__spicule_sig_lock_token);

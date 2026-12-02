@@ -42,6 +42,7 @@
 #include <poll.h>
 #include "libc.h"
 #include "afd.h"
+#include "plat_signal.h"
 
 extern long syscall(long, ...);
 extern void *__interceptor_malloc(size_t);
@@ -4162,7 +4163,7 @@ int __sig_try_deliver_remote(int pid, int sig)
 	(void)sig;
 	return 0;
 }
-int __sig_try_deliver_remote_info(int pid, int sig, const void *info)
+int __sig_try_deliver_remote_info(int pid, int sig, const siginfo_t *info)
 {
 	(void)pid;
 	(void)sig;
