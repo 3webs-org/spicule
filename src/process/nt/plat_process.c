@@ -460,7 +460,6 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	void *runtime = 0;
 	size_t runtime_len = 0;
 	HANDLE ph[3] = { 0, 0, 0 };
-	HANDLE inherited_console = 0;
 	NTSTATUS st;
 	int pid = -1, i;
 	ULONG curlen;
@@ -535,24 +534,6 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	pp->StandardOutput = inherited_std[1] ? inherited_std[1] : closed_placeholder(&ph[1]);
 	pp->StandardError = inherited_std[2] ? inherited_std[2] : closed_placeholder(&ph[2]);
 	pp->WindowFlags |= STARTF_USESTDHANDLES;
-	if (!__nt_running_under_wine()) {
-		HANDLE console = __peb && __peb->ProcessParameters ?
-			__peb->ProcessParameters->ConsoleHandle : 0;
-		/* A null ConsoleHandle can make the loader allocate a console
-		 * before main. Preserve the parent's console state instead.
-		 * Wine uses different values for these loader sentinels. */
-		pp->ConsoleHandle = CONSOLE_DETACHED_PROCESS;
-		if ((LONG_PTR)console > 0) {
-			if (NT_SUCCESS(NtDuplicateObject(NtCurrentProcess(), console,
-			    NtCurrentProcess(), &inherited_console, 0, OBJ_INHERIT,
-			    DUPLICATE_SAME_ACCESS))) {
-				pp->ConsoleHandle = inherited_console;
-			} else {
-				inherited_console = 0;
-				pp->ConsoleHandle = console;
-			}
-		}
-	}
 
 	memset(&info, 0, sizeof info);
 	info.Length = sizeof info;
@@ -564,7 +545,6 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	 * linger as an inheritable handle for the *next* spawn to pick up by
 	 * accident. */
 	for (i = 0; i < 3; i++) if (ph[i]) NtClose(ph[i]);
-	if (inherited_console) NtClose(inherited_console);
 	if (!NT_SUCCESS(st)) {
 		/* Decided here, with the real status in hand: a generic
 		 * status-to-errno mapping has no vocabulary for "this
