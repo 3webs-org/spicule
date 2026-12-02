@@ -377,9 +377,10 @@ struct patchfile {
 	struct edcmd *eds withtok(heap_allocated); size_t neds, ecap;
 };
 
-static int patchfile_push_hunk(struct patchfile *pf, const struct hunk *h) __attribute__((nonnull(1, 2)));
-static int patchfile_push_hunk(struct patchfile *pf, const struct hunk *h)
+static struct hunk *patchfile_add_hunk(struct patchfile *pf) __attribute__((nonnull(1)));
+static struct hunk *patchfile_add_hunk(struct patchfile *pf)
 {
+	struct hunk *slot;
 	if (pf->nhunks >= pf->hcap) {
 		size_t newcap;
 		struct hunk *g;
@@ -388,13 +389,15 @@ static int patchfile_push_hunk(struct patchfile *pf, const struct hunk *h)
 		if (!g) return 0;
 		pf->hunks = g; pf->hcap = newcap;
 	}
-	pf->hunks[pf->nhunks++] = *h;
-	return 1;
+	slot = &pf->hunks[pf->nhunks++];
+	memset(slot, 0, sizeof *slot);
+	return slot;
 }
 
-static int patchfile_push_ed(struct patchfile *pf, const struct edcmd *e) __attribute__((nonnull(1, 2)));
-static int patchfile_push_ed(struct patchfile *pf, const struct edcmd *e)
+static struct edcmd *patchfile_add_ed(struct patchfile *pf) __attribute__((nonnull(1)));
+static struct edcmd *patchfile_add_ed(struct patchfile *pf)
 {
+	struct edcmd *slot;
 	if (pf->neds >= pf->ecap) {
 		size_t newcap;
 		struct edcmd *g;
@@ -403,20 +406,9 @@ static int patchfile_push_ed(struct patchfile *pf, const struct edcmd *e)
 		if (!g) return 0;
 		pf->eds = g; pf->ecap = newcap;
 	}
-	pf->eds[pf->neds++] = *e;
-	return 1;
-}
-
-/* Same as patchfile_push_hunk(), except a failed push also frees `h` --
- * every one of this function's call sites (the three format-specific
- * section parsers below) immediately returns 0 in that case anyway, so
- * the cleanup belongs here rather than repeated at each call site. */
-static int push_hunk_checked(struct patchfile *pf, struct hunk *h) __attribute__((nonnull(1, 2)));
-static int push_hunk_checked(struct patchfile *pf, struct hunk *h)
-{
-	if (patchfile_push_hunk(pf, h)) return 1;
-	free_hunk(h);
-	return 0;
+	slot = &pf->eds[pf->neds++];
+	memset(slot, 0, sizeof *slot);
+	return slot;
 }
 
 static void free_patchfile(struct patchfile *pf) __attribute__((nonnull(1)));
@@ -607,7 +599,6 @@ static int parse_normal_hunk(struct linebuf *L, size_t *ip, struct hunk *h)
 
 	if (!is_normal_header(&L->v[*ip], &o1, &o2, &cmd, &n1, &n2)) return 0;
 	(*ip)++;
-	memset(h, 0, sizeof *h);
 	/* A malformed "end before start" header (e.g. "5,3c8,10") would make
 	 * o2-o1+1/n2-n1+1 negative, later cast to size_t in apply_section()
 	 * and misread as huge -- clamp to 0, same as parse_context_hunk()'s
@@ -645,9 +636,8 @@ static int parse_normal_section(struct linebuf *L, size_t *ip, struct patchfile 
 {
 	pf->fmt = FMT_NORMAL;
 	while (*ip < L->n && is_normal_header_line(&L->v[*ip])) {
-		struct hunk h;
-		if (!parse_normal_hunk(L, ip, &h)) return 0;
-		if (!push_hunk_checked(pf, &h)) return 0;
+		struct hunk *h = patchfile_add_hunk(pf);
+		if (!h || !parse_normal_hunk(L, ip, h)) return 0;
 	}
 	return pf->nhunks > 0;
 }
@@ -661,7 +651,6 @@ static int parse_unified_hunk(struct linebuf *L, size_t *ip, struct hunk *h)
 
 	if (!parse_at_header(&L->v[*ip], &o1, &oc, &n1, &nc)) return 0;
 	(*ip)++;
-	memset(h, 0, sizeof *h);
 	h->old_start = o1; h->old_count = oc; h->new_start = n1; h->new_count = nc;
 	oleft = oc; nleft = nc;
 
@@ -704,9 +693,8 @@ static int parse_unified_section(struct linebuf *L, size_t *ip, struct patchfile
 	(*ip)++;
 	pf->fmt = FMT_UNIFIED;
 	while (*ip < L->n && starts_with(&L->v[*ip], "@@ -")) {
-		struct hunk h;
-		if (!parse_unified_hunk(L, ip, &h)) return 0;
-		if (!push_hunk_checked(pf, &h)) return 0;
+		struct hunk *h = patchfile_add_hunk(pf);
+		if (!h || !parse_unified_hunk(L, ip, h)) return 0;
 	}
 	return pf->nhunks > 0;
 }
@@ -788,15 +776,13 @@ static int parse_context_hunk(struct linebuf *L, size_t *ip, struct hunk *h)
 	memset(&newb, 0, sizeof newb);
 	if (!parse_ctx_side_lines(L, ip, &newb, 0)) { free_hunk(&oldb); free_hunk(&newb); return 0; }
 
-	memset(h, 0, sizeof *h);
 	h->old_start = olo; h->old_count = ohi >= olo ? ohi - olo + 1 : 0;
 	h->new_start = nlo; h->new_count = nhi >= nlo ? nhi - nlo + 1 : 0;
 	h->old_no_nl = oldb.old_no_nl; h->new_no_nl = newb.new_no_nl;
 
 	ok = merge_context_sides(h, &oldb, &newb);
 	free_hunk(&oldb); free_hunk(&newb);
-	if (!ok) { free_hunk(h); return 0; }
-	return 1;
+	return ok;
 }
 
 static int parse_context_section(struct linebuf *L, size_t *ip, struct patchfile *pf) __attribute__((nonnull(1, 2, 3)));
@@ -810,9 +796,8 @@ static int parse_context_section(struct linebuf *L, size_t *ip, struct patchfile
 	(*ip)++;
 	pf->fmt = FMT_CONTEXT;
 	while (*ip < L->n && is_all_stars(&L->v[*ip])) {
-		struct hunk h;
-		if (!parse_context_hunk(L, ip, &h)) return 0;
-		if (!push_hunk_checked(pf, &h)) return 0;
+		struct hunk *h = patchfile_add_hunk(pf);
+		if (!h || !parse_context_hunk(L, ip, h)) return 0;
 	}
 	return pf->nhunks > 0;
 }
@@ -826,7 +811,6 @@ static int parse_ed_cmd(struct linebuf *L, size_t *ip, struct edcmd *e)
 
 	if (!is_ed_header(&L->v[*ip], &a1, &a2, &op)) return 0;
 	(*ip)++;
-	memset(e, 0, sizeof *e);
 	e->a1 = a1; e->a2 = a2; e->op = op;
 
 	if (op == 'a' || op == 'c') {
@@ -847,9 +831,10 @@ static int parse_ed_section(struct linebuf *L, size_t *ip, struct patchfile *pf)
 {
 	pf->fmt = FMT_ED;
 	while (*ip < L->n && is_ed_header_line(&L->v[*ip])) {
-		struct edcmd e;
-		if (!parse_ed_cmd(L, ip, &e)) return 0;
-		if (!patchfile_push_ed(pf, &e)) { free_linebuf(&e.text); return 0; }
+		/* The section owns each command, including a partial command
+		 * if parsing fails. The caller frees the entire section. */
+		struct edcmd *e = patchfile_add_ed(pf);
+		if (!e || !parse_ed_cmd(L, ip, e)) return 0;
 	}
 	/* Stray trailing ed(1) session commands ("w"/"q") just aren't
 	 * recognized by is_ed_header_line(), so the scan loop stops without
@@ -883,23 +868,9 @@ static enum diff_format detect_at(const struct linebuf *L, size_t i)
 	return FMT_UNKNOWN;
 }
 
-static int push_section(struct patchfile **arr withtok(heap_allocated), size_t *n, size_t *cap, const struct patchfile *pf) __attribute__((nonnull(1, 2, 3, 4)));
-static int push_section(struct patchfile **arr withtok(heap_allocated), size_t *n, size_t *cap, const struct patchfile *pf)
-{
-	if (*n >= *cap) {
-		size_t newcap;
-		struct patchfile *g;
-		if (!__util_array_capacity(*cap, *n, 1, 8, sizeof **arr, &newcap)) return 0;
-		g = __util_reallocarray(*arr, newcap, sizeof **arr);
-		if (!g) return 0;
-		*arr = g; *cap = newcap;
-	}
-	(*arr)[(*n)++] = *pf;
-	return 1;
-}
-
-static int parse_patch_stream(struct linebuf *L, enum diff_format forced, struct patchfile **out, size_t *nout) __attribute__((nonnull(1, 3, 4)));
-static int parse_patch_stream(struct linebuf *L, enum diff_format forced, struct patchfile **out, size_t *nout)
+withtok(heap_allocated)
+static struct patchfile *parse_patch_stream(struct linebuf *L, enum diff_format forced, size_t *nout) __attribute__((nonnull(1, 3)));
+static struct patchfile *parse_patch_stream(struct linebuf *L, enum diff_format forced, size_t *nout)
 {
 	size_t ip = 0, cap = 0, n = 0;
 	struct patchfile *arr = 0;
@@ -908,35 +879,43 @@ static int parse_patch_stream(struct linebuf *L, enum diff_format forced, struct
 	if (fmt == FMT_UNKNOWN) {
 		size_t k;
 		for (k = 0; k < L->n; k++) { fmt = detect_at(L, k); if (fmt != FMT_UNKNOWN) break; }
-		if (fmt == FMT_UNKNOWN) return -1;
+		if (fmt == FMT_UNKNOWN) return 0;
 	}
 
 	for (;;) {
-		struct patchfile pf;
+		struct patchfile *pf;
 		int ok;
 
 		while (ip < L->n && !section_starts_here(fmt, L, ip)) ip++;
 		if (ip >= L->n) break;
 
-		memset(&pf, 0, sizeof pf);
-		if (fmt == FMT_CONTEXT) ok = parse_context_section(L, &ip, &pf);
-		else if (fmt == FMT_UNIFIED) ok = parse_unified_section(L, &ip, &pf);
-		else if (fmt == FMT_NORMAL) ok = parse_normal_section(L, &ip, &pf);
-		else ok = parse_ed_section(L, &ip, &pf);
+		if (n >= cap) {
+			size_t newcap;
+			struct patchfile *g;
+			if (!__util_array_capacity(cap, n, 1, 8, sizeof *arr, &newcap)) goto fail;
+			g = __util_reallocarray(arr, newcap, sizeof *arr);
+			if (!g) goto fail;
+			arr = g;
+			cap = newcap;
+		}
 
-		if (!ok) { free_patchfile(&pf); goto fail; }
-		if (!push_section(&arr, &n, &cap, &pf)) { free_patchfile(&pf); goto fail; }
+		pf = &arr[n++];
+		memset(pf, 0, sizeof *pf);
+		if (fmt == FMT_CONTEXT) ok = parse_context_section(L, &ip, pf);
+		else if (fmt == FMT_UNIFIED) ok = parse_unified_section(L, &ip, pf);
+		else if (fmt == FMT_NORMAL) ok = parse_normal_section(L, &ip, pf);
+		else ok = parse_ed_section(L, &ip, pf);
+		if (!ok) goto fail;
 
 		if (fmt == FMT_NORMAL || fmt == FMT_ED) break; /* whole stream is one section */
 	}
 
-	if (!n) return -1;
-	*out = arr; *nout = n;
-	return 0;
+	*nout = n;
+	return arr;
 fail:
 	{ size_t i; for (i = 0; i < n; i++) free_patchfile(&arr[i]); }
 	free(arr);
-	return -1;
+	return 0;
 }
 
 /* ==== filename determination (context/unified, no operand given) ========= */
@@ -1342,7 +1321,8 @@ int __util_patch_main(
 		return 2;
 	}
 
-	if (parse_patch_stream(&patch_lines, o.forced_fmt, &sections, &nsections) != 0) {
+	sections = parse_patch_stream(&patch_lines, o.forced_fmt, &nsections);
+	if (!sections) {
 		__util_diagf("patch: unrecognized or malformed patch input\n");
 		free_linebuf(&patch_lines);
 		return 2;
@@ -1378,8 +1358,7 @@ int __util_patch_main(
 			path = strdup(operand);
 			if (!path) { __util_diagf("patch: out of memory\n"); exit_status = 2; break; }
 		} else {
-			/* null_terminated doesn't survive push_section()'s struct-array
-			 * copy into `sections[si]` -- re-assert once more here. */
+			/* The section parsers allocate terminated names when present. */
 			if (pf->old_name) unsafe_assume_string_terminated(pf->old_name);
 			if (pf->new_name) unsafe_assume_string_terminated(pf->new_name);
 			path = pick_target_name(pf->old_name, pf->new_name, o.p);

@@ -92,7 +92,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	unsigned opts;
 	size_t n;
 	int status;
-	char *argv[4];
+	char *argv[5]; /* up to four arguments and the terminating NULL */
 	int argc = 0;
 	char diagbuf[ENCODE_CAP + 1];
 

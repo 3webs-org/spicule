@@ -713,27 +713,30 @@ fail:
  * the same-line form (`a\text`, no newline at all after the `\`) --
  * both are the same one-or-more-lines grammar, just where the first
  * line's own text starts. */
-static int parse_text_arg(struct parser *ps, struct buf *out)
-	__attribute__((nonnull(1, 2)));
-static int parse_text_arg(struct parser *ps, struct buf *out)
+withtok(heap_allocated)
+static char *parse_text_arg(struct parser *ps) __attribute__((nonnull(1)));
+withtok(heap_allocated)
+static char *parse_text_arg(struct parser *ps)
 {
-	out->len = 0;
+	struct buf text = {0};
 	if (*ps->p == '\n') ps->p++;
 	for (;;) {
 		char c = *ps->p;
 		if (c == 0) break;
 		if (c == '\n') { ps->p++; break; }
 		if (c == '\\' && ps->p[1] != 0) {
-			char n = ps->p[1];
-			buf_append_char(out, n);
+			if (buf_append_char(&text, ps->p[1]) < 0) goto failed;
 			ps->p += 2;
 			continue;
 		}
-		if (c == '\\' && ps->p[1] == 0) { ps->p++; break; } /* trailing backslash, no more script */
-		buf_append_char(out, c);
+		if (c == '\\') { ps->p++; break; }
+		if (buf_append_char(&text, c) < 0) goto failed;
 		ps->p++;
 	}
-	buf_append_char(out, '\n');
+	if (buf_append_char(&text, '\n') == 0) return text.data;
+failed:
+	free(text.data);
+	perr(ps, "out of memory");
 	return 0;
 }
 
@@ -915,6 +918,7 @@ static int parse_s(struct parser *ps, struct sed_cmd *cmd)
 
 /* Forward-declared: label resolution needs every ':' command's name,
  * gathered during the same pass that builds prog[]. */
+static void free_addr(struct sed_addr *a) __attribute__((nonnull(1)));
 static int parse_script(struct parser *ps, struct program *pr)
 	__attribute__((nonnull(1, 2)));
 static int parse_script(struct parser *ps, struct program *pr)
@@ -950,17 +954,27 @@ static int parse_script(struct parser *ps, struct program *pr)
 				ps->p++;
 				skip_blank(ps);
 				r = parse_one_address(ps, &a2);
-				if (r <= 0) { perr(ps, "expected address after ','"); return -1; }
+				if (r <= 0) { perr(ps, "expected address after ','"); free_addr(&a1); return -1; }
 				have2 = 1;
 			}
 		}
 		skip_blank(ps);
 		while (*ps->p == '!') { negate = 1; ps->p++; skip_blank(ps); }
 
-		if (!*ps->p) { perr(ps, "missing command"); return -1; }
+		if (!*ps->p) {
+			perr(ps, "missing command");
+			if (have1) free_addr(&a1);
+			if (have2) free_addr(&a2);
+			return -1;
+		}
 
 		cmd = prog_push(pr);
-		if (!cmd) { perr(ps, "out of memory"); return -1; }
+		if (!cmd) {
+			perr(ps, "out of memory");
+			if (have1) free_addr(&a1);
+			if (have2) free_addr(&a2);
+			return -1;
+		}
 		if (have1) cmd->a1 = a1;
 		if (have2) cmd->a2 = a2;
 		if (have2) cmd->naddr = 2;
@@ -1004,35 +1018,13 @@ static int parse_script(struct parser *ps, struct program *pr)
 					return -1;
 				}
 				break;
-			case 'a':
-				cmd->kind = CMD_APPEND;
-				if (*ps->p != '\\') { perr(ps, "a: expected '\\'"); return -1; }
+			case 'a': case 'i': case 'c':
+				cmd->kind = c == 'a' ? CMD_APPEND :
+					c == 'i' ? CMD_INSERT : CMD_CHANGE;
+				if (*ps->p != '\\') { perr(ps, "%c: expected '\\'", c); return -1; }
 				ps->p++;
-				{
-					struct buf t; memset(&t, 0, sizeof t);
-					if (parse_text_arg(ps, &t) < 0) { buf_free(&t); return -1; }
-					cmd->text = t.data;
-				}
-				break;
-			case 'i':
-				cmd->kind = CMD_INSERT;
-				if (*ps->p != '\\') { perr(ps, "i: expected '\\'"); return -1; }
-				ps->p++;
-				{
-					struct buf t; memset(&t, 0, sizeof t);
-					if (parse_text_arg(ps, &t) < 0) { buf_free(&t); return -1; }
-					cmd->text = t.data;
-				}
-				break;
-			case 'c':
-				cmd->kind = CMD_CHANGE;
-				if (*ps->p != '\\') { perr(ps, "c: expected '\\'"); return -1; }
-				ps->p++;
-				{
-					struct buf t; memset(&t, 0, sizeof t);
-					if (parse_text_arg(ps, &t) < 0) { buf_free(&t); return -1; }
-					cmd->text = t.data;
-				}
+				cmd->text = parse_text_arg(ps);
+				if (!cmd->text) return -1;
 				break;
 			case 'r':
 				cmd->kind = CMD_READ;
