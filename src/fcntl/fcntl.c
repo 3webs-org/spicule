@@ -98,23 +98,12 @@ static int record_lock(int fd, struct __fd *f, int cmd, struct flock *l)
 		held->held = 0;
 
 	if (cmd == F_GETLK) {
-		int conflicting;
+		int own_overlap;
 		if (l->l_type == F_UNLCK) { errno = EINVAL; return -1; }
 		/* Compare distances to avoid overflowing an endpoint at OFF_MAX. */
-		if (held->held && (off < held->off ? held->off - off < len :
-		                                    off - held->off < held->len)) {
-			l->l_type = F_UNLCK;
-			return 0;
-		}
-		exclusive = l->l_type == F_WRLCK;
-		if (__plat_lock_probe(f->h, off, len, exclusive, &conflicting) < 0) return -1;
-		if (conflicting) {
-			/* NT does not expose the owning process for a byte-range lock. */
-			l->l_pid = (pid_t)-1;
-			return 0;
-		}
-		l->l_type = F_UNLCK;
-		return 0;
+		own_overlap = held->held && (off < held->off ? held->off - off < len :
+		                                               off - held->off < held->len);
+		return __plat_lock_probe(f->h, off, len, l->l_type == F_WRLCK, own_overlap, l);
 	}
 
 	if (l->l_type == F_UNLCK) {

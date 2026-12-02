@@ -5946,6 +5946,7 @@ class ResourceLifecycleChecker
         {"NtOpenProcess", 0},
         {"NtCreateJobObject", 0},
         {"NtCreateSection", 0},
+        {"NtOpenSection", 0},
         {"NtCreateNamedPipeFile", 0},
         {"NtCreateTimer", 0},
         {"NtOpenSymbolicLinkObject", 0},

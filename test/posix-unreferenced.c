@@ -1092,51 +1092,25 @@ static void test_renameat_einval(void)
  * directory containing the file...", and "[EROFS] The requested
  * operation requires writing in a directory on a read-only file
  * system." */
-#if SPICULE_TEST(BUG, posix_unreferenced_renameat_eacces) /* BUG (compiles and links; formerly UNIMPL):: the executable fixture below exercises the missing
-       * permission-denial mechanism.  The EPERM and EROFS alternatives
-       * are N/A and remain documented separately here.
-       *
-       * [EACCES] (search/write permission denied on a path prefix) --
-       * UNIMPL, not N/A.  The recorded reason, "this library has no
-       * POSIX permission model to deny with", is about THIS LIBRARY.
-       * NT has the model: a directory DACL with a deny ACE makes
-       * NtSetInformationFile(FileRenameInformation) answer
-       * STATUS_ACCESS_DENIED, which src/internal/errno.c:63 already
-       * maps to EACCES.  The reporting path is live and correct; what
-       * is missing is any way to CREATE the denial, because spicule
-       * declares no security APIs at all (NtSetSecurityObject,
-       * RtlAddAccessDeniedAce -- real ntdll entry points, absent from
-       * src/internal/nt.h).  That is the same choice the permission-bit
-       * fences in test/posix-unistd.c are retagged for; see the banner
-       * above them.  It is also correct that a directory's NTFS
-       * read-only attribute does not stop renames within it -- which is
-       * exactly why the attribute word is not the mechanism here.
-       *
-       * [EPERM], the S_ISVTX case -- N/A.  NT has no sticky-bit
-       * analogue: no "only the owner may unlink from this directory"
-       * flag exists in either the attribute word or the security
-       * descriptor, since a DACL grants delete on the file, not
-       * conditionally on directory ownership.
-       *
-       * [EROFS] -- N/A, environment: mounting a read-only volume is not
-       * something the test suite can arrange.
-       *
-       * Still a BUG: same missing ACL/DACL infrastructure as the three
-       * chmod fences in test/posix-unistd.c (see the fuller writeup on
-       * test_chmod_cannot_clear_read_bits there) -- this one needs it
-       * for a directory-level deny ACE rather than a file-permission
-       * one, but it is the identical gap: no NtSetSecurityObject/
-       * RtlAddAccessDeniedAce declared anywhere in src/internal/nt.h,
-       * and no working Wine available to write and verify that code
-       * against real NT behaviour. */
+#if SPICULE_TEST(PASS, posix_unreferenced_renameat_eacces) /* Renaming entries requires write permission on their parent. */
 static void test_renameat_eacces(void)
 {
+	int fd;
+
 	CHECK(mkdir("ren-no-write.d", 0755) == 0);
 	CHECK(write_file("ren-no-write.d/f", "f") == 0);
+	fd = open("ren-no-write.d", O_RDONLY | O_DIRECTORY);
+	CHECK(fd >= 0);
 	CHECK(chmod("ren-no-write.d", 0500) == 0);
 	errno = 0;
 	CHECK(renameat(AT_FDCWD, "ren-no-write.d/f", AT_FDCWD, "ren-no-write.d/g") == -1);
 	CHECK(errno == EACCES || errno == EPERM || errno == EROFS);
+	if (fd >= 0) {
+		errno = 0;
+		CHECK(renameat(fd, "f", fd, "g") == -1);
+		CHECK(errno == EACCES || errno == EPERM || errno == EROFS);
+		CHECK(close(fd) == 0);
+	}
 	CHECK(chmod("ren-no-write.d", 0755) == 0);
 	unlink("ren-no-write.d/f");
 	unlink("ren-no-write.d/g");
@@ -1286,9 +1260,7 @@ static void test_fchmodat_success(void)
 	dfd = open("chm.d", O_RDONLY);
 	CHECK(dfd >= 0);
 	if (dfd >= 0) {
-#if SPICULE_TEST(PASS, posix_unreferenced_fchmodat_wine_readonly) /* Wine
- * accepts the root-directory-relative attribute update but leaves the
- * readonly bit unchanged. */
+#if SPICULE_TEST(PASS, posix_unreferenced_fchmodat_wine_readonly)
 		/* relative to the descriptor */
 		CHECK(fchmodat(dfd, "f", 0444, 0) == 0);
 		CHECK(!(mode_of("chm.d/f") & 0222));
@@ -1383,68 +1355,11 @@ static void test_fchmodat_empty_at_dirfd(void)
 /* XBD 4.13 Pathname Resolution, again -- but this one is NOT about the
  * *at() family, and is filed here only because it was found while
  * fixing the dirfd-relative dot handling next door. */
-#if SPICULE_TEST(BUG, posix_unreferenced_pathres_dotdot_over_nondir) /* BUG -- IN THE SHARED ABSOLUTE/AT_FDCWD PATH BUILDER, REACHABLE
-       * FROM EVERY PATH-TAKING FUNCTION IN THIS LIBRARY, not only the
-       * *at() ones.  src/internal/path.c's __ntpath() resolves through
-       * RtlDosPathNameToNtPathName_U, i.e. Windows path normalisation,
-       * which evaluates "." and ".." as a pure string pass BEFORE the
-       * file system is consulted.  Microsoft documents this directly --
-       * GetFullPathName Remarks: "This function does not verify that the
-       * resulting path and file name are valid, or that they see an
-       * existing file on the associated volume."
-       *
-       * XBD 4.13 Pathname Resolution requires the opposite: "Each
-       * filename in the pathname is located in the directory specified
-       * by its predecessor (for example, in the pathname fragment a/b,
-       * file b is located in directory a).  Pathname resolution shall
-       * fail if this cannot be accomplished."  So an intermediate
-       * component that does not exist must give [ENOENT], and one that
-       * exists but is not a directory must give [ENOTDIR] -- and
-       * "dot-dot shall refer to the parent directory of its predecessor
-       * directory" presupposes that the predecessor IS a directory.
-       *
-       * Observed against this tree, through the ordinary absolute /
-       * AT_FDCWD branch -- all four return 0 where POSIX requires
-       * failure:
-       *     stat("dd/nonexistent/../f")        -> 0
-       *     stat("dd/no/such/dir/../../../f")  -> 0
-       *     stat("dd/f/../f")   [f is a FILE]  -> 0
-       *     stat("dd/nonexistent/./../f")      -> 0
-       * with the control stat("dd/reallymissing") correctly -1/ENOENT.
-       *
-       * This is the lexical-".." divergence biting WITH NO SYMLINK
-       * INVOLVED, which is what makes it demonstrable today rather than
-       * a hypothesis about environments where symbolic links can be
-       * created.  (The same lexical resolution is also wrong for a
-       * symlinked predecessor, per 4.13, but that half cannot currently
-       * be exercised here.)
-       *
-       * Recorded rather than fixed, deliberately.  Fixing it means
-       * resolving pathnames component-by-component instead of handing
-       * the string to the Rtl, which changes __ntpath() and therefore
-       * every function built on it, costs a query per component, and
-       * would put this library's path semantics deliberately at odds
-       * with every other program on the platform.  That is a scoped
-       * decision of its own, not something to smuggle in behind a fix
-       * to the dirfd-relative branch -- and note that the dirfd branch
-       * was deliberately made lexical TO MATCH THIS ONE (see
-       * src/internal/path.c's normalize_rel), so if this is ever
-       * changed, both must change together or the two branches will
-       * disagree.
-       *
-       * `grep -rl "__ntpath_at\|__ntpath(" src/` finds 17 files -- stat,
-       * chmod, mkdir, unlink/rmdir, rename, open, statvfs, utimensat,
-       * link and more, i.e. essentially every filesystem-path-taking
-       * function this library has. So a component-by-component rewrite
-       * of __ntpath()/__ntpath_at() to satisfy XBD 4.13 here would be a
-       * change to the path-resolution semantics of the entire library,
-       * not a scoped fix to this one clause, and cannot be verified
-       * correct across 17 call sites without a working Wine to run the
-       * existing suite against afterward. Left as recorded, not
-       * fixed. */
+#if SPICULE_TEST(PASS, posix_unreferenced_pathres_dotdot_over_nondir)
 static void test_pathres_dotdot_over_nondir(void)
 {
 	struct stat st;
+	int dfd;
 	CHECK(mkdir("pr.d", 0755) == 0 || errno == EEXIST);
 	CHECK(write_file("pr.d/f", "f") == 0);
 
@@ -1466,6 +1381,21 @@ static void test_pathres_dotdot_over_nondir(void)
 	/* control: the file really is there by its own name */
 	CHECK(stat("pr.d/f", &st) == 0);
 
+	CHECK(mkdir("pr.d/sub", 0755) == 0 || errno == EEXIST);
+	CHECK(stat("pr.d/sub/../f", &st) == 0 && S_ISREG(st.st_mode));
+	dfd = open("pr.d", O_RDONLY | O_DIRECTORY);
+	CHECK(dfd >= 0);
+	if (dfd >= 0) {
+		errno = 0;
+		CHECK(fstatat(dfd, "nonexistent/../f", &st, 0) == -1 && errno == ENOENT);
+		errno = 0;
+		CHECK(fstatat(dfd, "f/../f", &st, 0) == -1 && errno == ENOTDIR);
+		errno = 0;
+		CHECK(fstatat(dfd, "f/.", &st, 0) == -1 && errno == ENOTDIR);
+		CHECK(fstatat(dfd, "sub/../f", &st, 0) == 0 && S_ISREG(st.st_mode));
+		CHECK(close(dfd) == 0);
+	}
+	CHECK(rmdir("pr.d/sub") == 0);
 	CHECK(unlink("pr.d/f") == 0);
 	CHECK(rmdir("pr.d") == 0);
 }
@@ -1562,49 +1492,25 @@ static void test_fchmodat_dot_component(void)
  * and the process does not have appropriate privileges", "[EACCES] Search
  * permission is denied on a component of the path prefix", "[EROFS] The
  * named file resides on a read-only file system." */
-#if SPICULE_TEST(BUG, posix_unreferenced_fchmodat_eperm) /* BUG (compiles and links; formerly UNIMPL):: the executable fixture below exercises the missing
-       * ownership/permission-denial mechanism.  EROFS is N/A and remains
-       * documented separately here.
-       *
-       * [EPERM] (effective uid does not match the owner) and [EACCES]
-       * (search permission denied on a path prefix) -- UNIMPL, not N/A.
-       * "There is no POSIX ownership or permission model here to
-       * violate" is a statement about this library, not about NT, which
-       * has both: files carry an owner SID and a DACL, and
-       * STATUS_ACCESS_DENIED is already mapped to EACCES by
-       * src/internal/errno.c:63.  spicule declares none of the security
-       * APIs that would let a test establish either condition, which is
-       * the choice recorded in test/posix-unistd.c's permission-bit
-       * banner.  The observation about src/stat/chmod.c retrying with
-       * FILE_READ_ATTRIBUTES alone stands and is worth keeping: it is
-       * there so that "the owner of a file may always change the
-       * permission of the file" holds, which is the clause working, not
-       * a reason the clause cannot apply.
-       *
-       * [EROFS] -- N/A, environment: a read-only volume is not
-       * arrangeable from the suite.
-       *
-       * Still a BUG: same missing ACL/DACL infrastructure as the three
-       * chmod fences in test/posix-unistd.c and test_renameat_eacces()
-       * above (see the fuller writeup on
-       * test_chmod_cannot_clear_read_bits) -- no
-       * NtSetSecurityObject/RtlAddAccessDeniedAce declared anywhere in
-       * src/internal/nt.h, and no working Wine available to write and
-       * verify that code against real NT behaviour. This
-       * fixture also depends on chmod("chm.d/noexec", 0000) actually
-       * denying search on the directory, which is the exact chmod
-       * gap those other fences already document; fixing this one
-       * without fixing that would just move the failure from "the
-       * denial can't be created" to "chmod silently reports the
-       * denial applied and it did not". */
+#if SPICULE_TEST(PASS, posix_unreferenced_fchmodat_eperm) /* Changing a mode by pathname requires search permission on its parent. */
 static void test_fchmodat_eperm(void)
 {
+	int fd;
+
 	CHECK(mkdir("chm-no-search.d", 0755) == 0);
 	CHECK(write_file("chm-no-search.d/g", "g") == 0);
+	fd = open("chm-no-search.d", O_RDONLY | O_DIRECTORY);
+	CHECK(fd >= 0);
 	CHECK(chmod("chm-no-search.d", 0000) == 0);
 	errno = 0;
 	CHECK(fchmodat(AT_FDCWD, "chm-no-search.d/g", 0444, 0) == -1);
 	CHECK(errno == EACCES || errno == EPERM || errno == EROFS);
+	if (fd >= 0) {
+		errno = 0;
+		CHECK(fchmodat(fd, "g", 0444, 0) == -1);
+		CHECK(errno == EACCES || errno == EPERM || errno == EROFS);
+		CHECK(close(fd) == 0);
+	}
 	CHECK(chmod("chm-no-search.d", 0755) == 0);
 	CHECK(unlink("chm-no-search.d/g") == 0);
 	CHECK(rmdir("chm-no-search.d") == 0);

@@ -69,7 +69,7 @@ static int child_grow(void)
 	return 0;
 }
 
-int __child_add(int pid, __plat_handle_t h, __plat_handle_t job)
+int __child_add(int pid, __plat_handle_t h, __plat_handle_t usage)
 {
 	int i;
 	/* SA_NOCLDWAIT: this child must never be something wait()/waitpid()
@@ -82,7 +82,7 @@ int __child_add(int pid, __plat_handle_t h, __plat_handle_t job)
 			if (!__children[i].pid) {
 				__children[i].pid = pid;
 				__children[i].h = h;
-				__children[i].job = job;
+				__children[i].usage = usage;
 				__children[i].done = 0;
 				__children[i].status = 0;
 				__children[i].stopsig = 0;
@@ -104,10 +104,10 @@ struct __child *__child_find(int pid)
 void __child_remove(struct __child *c)
 {
 	if (c->h) __plat_process_close(c->h);
-	if (c->job) __plat_process_close(c->job);
+	if (c->usage) __plat_process_close(c->usage);
 	c->pid = 0;
 	c->h = __PLAT_HANDLE_NULL;
-	c->job = __PLAT_HANDLE_NULL;
+	c->usage = __PLAT_HANDLE_NULL;
 }
 
 static void clear_stops(int resume)
@@ -115,6 +115,8 @@ static void clear_stops(int resume)
 	int i;
 	for (i = 0; i < __child_cap; i++) {
 		if (!__children[i].pid) continue;
+		/* Accounting sections are deliberately not inherited by fork. */
+		if (!resume) __children[i].usage = __PLAT_HANDLE_NULL;
 		/* Best effort: a status here means the child is already gone,
 		 * which is the outcome this is trying to reach anyway.  Resume
 		 * only a child that is actually stopped; jobstat may instead hold

@@ -5231,6 +5231,8 @@ static struct ntstub_section ntstub_sections[NTSTUB_SECTION_MAX];
  * vhandles[]'s 1..VFS_HANDLES so of_get() can never alias one. */
 #define NTSTUB_SECTION_BASE 0x40000000L
 
+NOTIMPL(NtOpenSection, (PHANDLE a, ACCESS_MASK b, POBJECT_ATTRIBUTES c))
+
 NTSTATUS NTAPI NtCreateSection(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES oa,
                                LARGE_INTEGER *maxsize, ULONG prot, ULONG alloc, HANDLE file)
 {

@@ -31,6 +31,8 @@
 // NOLINTBEGIN(misc-include-cleaner)
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <sys/time.h>
+#include <limits.h>
 #include <errno.h>
 #include "plat_socket.h"
 #include "unsafe_pointer.h"
@@ -177,6 +179,7 @@ static __plat_handle_t box(int fd)
  * encoding that does not match the real Linux kernel ABI, so bind()'s
  * reuseaddr flag is translated explicitly, never passed through. */
 #define LX_SOL_SOCKET   1
+#define LX_SO_RCVTIMEO 20
 #define LX_SO_REUSEADDR 2
 /* Real Linux kernel SOL_SOCKET option numbers, not spicule's own encoding. */
 #define LX_SO_SNDBUF    7
@@ -229,6 +232,49 @@ ssize_t __plat_sock_send(__plat_handle_t h, const void *buf, size_t len, int fla
 	                       (long)to_linux_flags(flags), 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return (ssize_t)ret;
+}
+
+ssize_t __plat_sock_recvfrom(__plat_handle_t h, void *buf, size_t len, int flags,
+	struct sockaddr *address, socklen_t *address_len)
+{
+	long ret = raw_syscall(SYS_recvfrom, (long)unbox(h), (long)buf, (long)len,
+		(long)to_linux_flags(flags), (long)address, (long)address_len);
+	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
+	return (ssize_t)ret;
+}
+
+ssize_t __plat_sock_sendto(__plat_handle_t h, const void *buf, size_t len, int flags,
+	const struct sockaddr *address, socklen_t address_len)
+{
+	long ret = raw_syscall(SYS_sendto, (long)unbox(h), (long)buf, (long)len,
+		(long)to_linux_flags(flags), (long)address, (long)address_len);
+	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
+	return (ssize_t)ret;
+}
+
+int __plat_socket_set_rcvtimeo(__plat_handle_t h, const struct timeval *value)
+{
+	long native[2];
+	long ret;
+	if (value->tv_sec > LONG_MAX) { errno = EOVERFLOW; return -1; }
+	native[0] = (long)value->tv_sec;
+	native[1] = (long)value->tv_usec;
+	ret = raw_syscall(SYS_setsockopt, unbox(h), LX_SOL_SOCKET, LX_SO_RCVTIMEO,
+		(long)native, sizeof(native), 0);
+	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
+	return 0;
+}
+
+int __plat_socket_get_rcvtimeo(__plat_handle_t h, struct timeval *value)
+{
+	long native[2];
+	unsigned size = sizeof(native);
+	long ret = raw_syscall(SYS_getsockopt, unbox(h), LX_SOL_SOCKET, LX_SO_RCVTIMEO,
+		(long)native, (long)&size, 0);
+	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
+	value->tv_sec = native[0];
+	value->tv_usec = native[1];
+	return 0;
 }
 
 /* socket(): a real socket(2), always AF_INET -- this project's only

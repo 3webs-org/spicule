@@ -19,12 +19,51 @@
 
 struct cond_waiter;
 
+/* A waiter snapshots the generations before releasing its mutex. A signal
+ * adds a credit for an already-registered waiter to claim. A broadcast
+ * advances a separate generation so every registered waiter can proceed. */
+struct cond_shared {
+	volatile int guard;
+	unsigned waiters;
+	volatile unsigned signals;
+	volatile unsigned broadcasts;
+	unsigned credits;
+};
+
 struct cond_data {
 	ULONG_PTR magic;
-	struct cond_waiter *waiters;
+	union {
+		struct cond_waiter *waiters;
+		struct cond_shared shared;
+	};
 	int pshared;
 	clockid_t clock;
 };
+
+typedef char cond_data_fits_public_storage[
+	sizeof(struct cond_data) <= sizeof(pthread_cond_t) ? 1 : -1];
+
+static unsigned shared_generation(const volatile unsigned *value) __attribute__((nonnull(1)));
+static unsigned shared_generation(const volatile unsigned *value)
+{
+#ifdef __TINYC__
+	/* Aligned 32-bit loads and stores are indivisible on the TCC targets. */
+	return *value;
+#else
+	return __atomic_load_n(value, __ATOMIC_RELAXED);
+#endif
+}
+
+static void advance_shared_generation(volatile unsigned *value) __attribute__((nonnull(1)));
+static void advance_shared_generation(volatile unsigned *value)
+{
+	unsigned next = shared_generation(value) + 1;
+#ifdef __TINYC__
+	*value = next;
+#else
+	__atomic_store_n(value, next, __ATOMIC_RELAXED);
+#endif
+}
 
 struct cond_waiter {
 	struct cond_waiter *previous;
@@ -118,6 +157,13 @@ int pthread_cond_destroy(pthread_cond_t *cond destroy(pthread_cond) static_handl
 	int error = cond_ready(cond);
 	if (error) return error;
 	data = cond_data(cond);
+	if (data->pshared == PTHREAD_PROCESS_SHARED) {
+		__pthread_shared_lock(&data->shared.guard);
+		error = data->shared.waiters ? EBUSY : 0;
+		if (!error) data->magic = COND_DEAD;
+		__pthread_shared_unlock(&data->shared.guard);
+		return error;
+	}
 	__plat_fast_lock();
 	if (data->waiters) {
 		__plat_fast_unlock();
@@ -137,6 +183,15 @@ static void unlink_waiter(struct cond_data *cond, struct cond_waiter *waiter)
 	else cond->waiters = waiter->next;
 	if (waiter->next) waiter->next->previous = waiter->previous;
 	waiter->linked = 0;
+}
+
+static void shared_cond_unsubscribe(struct cond_shared *shared)
+    __attribute__((nonnull(1)));
+static void shared_cond_unsubscribe(struct cond_shared *shared)
+{
+	__pthread_shared_lock(&shared->guard);
+	if (--shared->waiters < shared->credits) shared->credits = shared->waiters;
+	__pthread_shared_unlock(&shared->guard);
 }
 
 /* Real, source-visible tokens for LockDisciplineChecker.cpp's
@@ -172,13 +227,17 @@ static void cond_wait_cleanup(void *argument)
 static void cond_wait_cleanup(void *argument)
 {
 	struct cond_cleanup *cleanup = argument;
-	__plat_fast_lock();
-	if (cleanup->waiter->linked)
-		unlink_waiter(cleanup->cond, cleanup->waiter);
-	__plat_fast_unlock();
-	if (cleanup->waiter->semaphore) {
-		__plat_sync_close(cleanup->waiter->semaphore);
-		cleanup->waiter->semaphore = 0;
+	if (!cleanup->waiter) {
+		shared_cond_unsubscribe(&cleanup->cond->shared);
+	} else {
+		__plat_fast_lock();
+		if (cleanup->waiter->linked)
+			unlink_waiter(cleanup->cond, cleanup->waiter);
+		__plat_fast_unlock();
+		if (cleanup->waiter->semaphore) {
+			__plat_sync_close(cleanup->waiter->semaphore);
+			cleanup->waiter->semaphore = 0;
+		}
 	}
 	if (!cleanup->mutex_held) {
 		(void)pthread_mutex_lock(cleanup->mutex);
@@ -186,6 +245,95 @@ static void cond_wait_cleanup(void *argument)
 	}
 	free(cleanup->waiter);
 	cleanup->waiter = 0;
+}
+
+static int shared_cond_pause(struct cond_shared *shared, unsigned generation,
+	clockid_t clock, const struct timespec *absolute)
+{
+	long long ticks = PTHREAD_SHARED_WAIT_LIMIT_TICKS;
+	int saved_errno = errno;
+	if (absolute) {
+		struct timespec now;
+		long long remaining;
+		clock_gettime(clock, &now);
+		remaining = __timespec_diff_ticks(absolute->tv_sec, absolute->tv_nsec,
+			now.tv_sec, now.tv_nsec);
+		if (remaining <= 0) return ETIMEDOUT;
+		if (remaining < ticks) ticks = remaining;
+	}
+	/* A waiter in another process may need to observe the change on timeout. */
+	__plat_shared_word_wait((volatile int *)&shared->signals, (int)generation, ticks);
+	__plat_thread_alertable_yield();
+	__pthread_testcancel();
+	__sig_drain_pending();
+	errno = saved_errno;
+	return 0;
+}
+
+static int shared_cond_notified(struct cond_shared *shared, unsigned signals, unsigned broadcasts)
+    __attribute__((nonnull(1)));
+static int shared_cond_notified(struct cond_shared *shared, unsigned signals, unsigned broadcasts)
+{
+	int notified;
+	/* Unchanged generations need no write to the shared cache line. A
+	 * potentially available notification is checked again under the guard. */
+	if (signals == shared_generation(&shared->signals) &&
+	    broadcasts == shared_generation(&shared->broadcasts)) return 0;
+	__pthread_shared_lock(&shared->guard);
+	notified = broadcasts != shared_generation(&shared->broadcasts);
+	if (!notified && signals != shared_generation(&shared->signals) && shared->credits) {
+		shared->credits--;
+		notified = 1;
+	}
+	__pthread_shared_unlock(&shared->guard);
+	return notified;
+}
+
+static int shared_cond_wait(struct cond_data *data,
+	pthread_mutex_t *mutex withtok(pthread_mutex_locked), const struct timespec *absolute)
+	lock_requires_held_on_entry(1);
+static int shared_cond_wait(struct cond_data *data,
+	pthread_mutex_t *mutex withtok(pthread_mutex_locked), const struct timespec *absolute)
+{
+	struct cond_shared *shared = &data->shared;
+	struct cond_cleanup cleanup = {0};
+	unsigned signals, broadcasts;
+	int result = 0, lock_error, old_state = PTHREAD_CANCEL_ENABLE;
+	int unlocked = 0;
+
+	cleanup.cond = data;
+	cleanup.mutex = mutex;
+	cleanup.mutex_held = 1;
+	__pthread_shared_lock(&shared->guard);
+	shared->waiters++;
+	signals = shared_generation(&shared->signals);
+	broadcasts = shared_generation(&shared->broadcasts);
+	__pthread_shared_unlock(&shared->guard);
+	pthread_cleanup_push(cond_wait_cleanup, &cleanup);
+	lock_error = pthread_mutex_unlock(mutex);
+	if (!lock_error) {
+		unlocked = 1;
+		cleanup.mutex_held = 0;
+		for (;;) {
+			unsigned generation = shared_generation(&shared->signals);
+			if (shared_cond_notified(shared, signals, broadcasts)) {
+				result = 0;
+				break;
+			}
+			if (result) break;
+			result = shared_cond_pause(shared, generation, data->clock, absolute);
+		}
+		pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old_state);
+	}
+	pthread_cleanup_pop(0);
+	/* Release the reference to the condition variable before reacquiring
+	 * the application mutex. The broadcaster may still hold that mutex. */
+	shared_cond_unsubscribe(shared);
+	if (unlocked) {
+		lock_error = pthread_mutex_lock(mutex);
+		pthread_setcancelstate(old_state, 0);
+	}
+	return lock_error ? lock_error : result;
 }
 
 
@@ -219,6 +367,8 @@ static int cond_wait(pthread_cond_t *__restrict cond,
 	if (absolute && (absolute->tv_sec < 0 || absolute->tv_nsec < 0 ||
 	    absolute->tv_nsec >= 1000000000L)) return EINVAL;
 	data = cond_data(cond);
+	if (data->pshared == PTHREAD_PROCESS_SHARED)
+		return shared_cond_wait(data, mutex, absolute);
 	waiter = calloc(1, sizeof *waiter);
 	if (!waiter) return EAGAIN;
 	if (__plat_semaphore_create(0, 1, 0, &waiter->semaphore) < 0) {
@@ -331,6 +481,16 @@ int pthread_cond_signal(pthread_cond_t *cond handle(pthread_cond) static_handle(
 	error = cond_ready(cond);
 	if (error) return error;
 	data = cond_data(cond);
+	if (data->pshared == PTHREAD_PROCESS_SHARED) {
+		__pthread_shared_lock(&data->shared.guard);
+		if (data->shared.credits < data->shared.waiters) {
+			advance_shared_generation(&data->shared.signals);
+			data->shared.credits++;
+			__plat_shared_word_wake((volatile int *)&data->shared.signals, 0);
+		}
+		__pthread_shared_unlock(&data->shared.guard);
+		return 0;
+	}
 	__plat_fast_lock();
 	waiter = data->waiters;
 	if (waiter) {
@@ -351,6 +511,15 @@ int pthread_cond_broadcast(pthread_cond_t *cond handle(pthread_cond) static_hand
 	error = cond_ready(cond);
 	if (error) return error;
 	data = cond_data(cond);
+	if (data->pshared == PTHREAD_PROCESS_SHARED) {
+		__pthread_shared_lock(&data->shared.guard);
+		advance_shared_generation(&data->shared.broadcasts);
+		advance_shared_generation(&data->shared.signals);
+		data->shared.credits = 0;
+		__plat_shared_word_wake((volatile int *)&data->shared.signals, 1);
+		__pthread_shared_unlock(&data->shared.guard);
+		return 0;
+	}
 	__plat_fast_lock();
 	while ((waiter = data->waiters)) {
 		unlink_waiter(data, waiter);

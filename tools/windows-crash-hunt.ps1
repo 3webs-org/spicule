@@ -18,18 +18,22 @@ $dbgArch = @{ i386 = 'x86'; x86_64 = 'x64'; aarch64 = 'arm64' }[$Arch]
 $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\$dbgArch\cdb.exe"
 if (-not (Test-Path $cdb)) { Write-Host "no cdb at $cdb"; exit 0 }
 $report = 'sxd av; sxd gp; sxd ch; sxd sov; sxi ibp; g; .lastevent; .exr -1; .ecxr; r; kv 40; !teb; lm; q'
+$artifactRoot = (Resolve-Path -LiteralPath $Root).Path
+$artifactPrefix = $artifactRoot.TrimEnd('\') + '\'
 foreach ($t in $Tests) {
-	$exe = Get-ChildItem -Recurse -Filter $t $Root | Select-Object -First 1
+	$exe = Get-ChildItem -Recurse -Filter $t -LiteralPath $artifactRoot | Select-Object -First 1
 	if (-not $exe) { Write-Host "=== $t not found"; continue }
-	Push-Location $exe.DirectoryName
 	for ($i = 1; $i -le $Attempts; $i++) {
 		$log = Join-Path $env:RUNNER_TEMP "hunt-$t-$i.log"
-		$p = Start-Process -FilePath $cdb -PassThru -NoNewWindow -RedirectStandardOutput $log `
+		$work = Join-Path $env:RUNNER_TEMP ("hunt-work-" + [Guid]::NewGuid().ToString("N"))
+		New-Item -ItemType Directory -Path $work | Out-Null
+		$p = Start-Process -FilePath $cdb -WorkingDirectory $work -PassThru -NoNewWindow -RedirectStandardOutput $log `
 			-ArgumentList @('-o', '-G', '-lines', '-c', "`"$report`"", "`"$($exe.FullName)`"")
 		if (-not $p.WaitForExit(90000)) {
 			Write-Host "=== $t hung on attempt $i"
-			$dir = (Resolve-Path $Root).Path
-			$stuck = Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($dir) }
+			$stuck = Get-Process | Where-Object {
+				$_.Path -and $_.Path.StartsWith($artifactPrefix, [StringComparison]::OrdinalIgnoreCase)
+			}
 			foreach ($proc in $stuck) {
 				Write-Host "--- pid $($proc.Id) $($proc.Path)"
 				& $cdb -pv -p $proc.Id -c '~*kv 30; q' 2>&1 | Out-String | Write-Host
@@ -38,11 +42,11 @@ foreach ($t in $Tests) {
 			$stuck | Stop-Process -Force -ErrorAction SilentlyContinue
 			break
 		}
+		Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 		$out = Get-Content -Raw $log
 		if ($out -match 'Last event: .*(second chance|Access violation|Guard page|Stack overflow)') {
 			Write-Host "=== $t crashed on attempt $i"; Write-Host $out; break
 		}
 		if ($i -eq $Attempts) { Write-Host "=== ${t}: no crash or hang in $Attempts attempts" }
 	}
-	Pop-Location
 }

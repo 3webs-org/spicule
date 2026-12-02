@@ -412,147 +412,21 @@ static void test_posix_fallocate_inside_file(void)
 /* --------------------------------------------------------------------
  * statvfs() and [ELOOP].
  * ------------------------------------------------------------------ */
-#if SPICULE_TEST(PASS, posix_statvfs_statvfs_eloop) /* FIXED: statvfs.html ERRORS, statvfs() *shall fail* -- "[ELOOP]
-	A loop exists in symbolic links encountered during resolution
-	of the path argument."  (And the *may fail* companion, "[ELOOP]
-	More than {SYMLOOP_MAX} symbolic links were encountered during
-	resolution of the path argument.")
-
-	WHY THIS IS BUG AND NOT THE N/A EVERY OTHER [ELOOP] ROW IN
-	test/POSIX-COVERAGE.md RECORDS.  Those rows -- renameat,
-	fchmodat, symlinkat, linkat, the chown family, the exec family,
-	utime -- all give the same mechanism: this suite's environment
-	cannot create a symbolic link, so no loop can be built to hand
-	to NT's own resolver.  That is true (measured elsewhere in this
-	tree as a Wine VERSION gap: stock apt Wine 9.0 answers
-	FSCTL_SET_REPARSE_POINT with STATUS_NOT_SUPPORTED, and that
-	ioctl arrived in wine-10.19), and it is a statement about the
-	runner, not about the library.  It would settle the question
-	only if the library could answer the clause once given a loop.
-
-	WHY THE DISPOSITION IS BUG.  The prose above argues the case in
-	the ledger's older vocabulary, where UNIMPL meant "a whole
-	mechanism is absent" and BUG meant "code implements the clause
-	and gets it wrong".  That argument still reads correctly and is
-	left standing.  What decides the marker is narrower and is
-	machine-checked: tools/test-policy.py probes an UNIMPL case by
-	un-fencing it and requiring the translation unit to FAIL TO
-	COMPILE -- UNIMPL is the disposition for an absent *interface*,
-	not an absent mechanism behind a present one.  The interface
-	here is present and this case compiles, so UNIMPL is measurably
-	false (the probe reports it STALE) and BUG -- compiles, runs,
-	fails the assertion -- is the only disposition the tool will
-	accept.  The clause is under-delivered either way; only the
-	marker changed.
-
-	It cannot, and here is the evidence rather than the inference.
-
-	  $ grep -rn ELOOP src/
-	  src/string/strerror.c:51: [ELOOP] = "Symbolic link loop",
-
-	One line, and it is a message string.  POSITIVE CONTROL, so
-	that a null result is an absence and not a broken query -- the
-	same grep for an errno this library demonstrably does produce:
-
-	  $ grep -rn ENAMETOOLONG src/
-	  src/string/strerror.c:47:  [ENAMETOOLONG] = "Filename too long",
-	  src/stdlib/realpath.c:37:  ... errno = ENAMETOOLONG; ...
-	  src/process/spawn.c:385:   ... errno = ENAMETOOLONG; ...
-	  src/unistd/chdir.c:24:     ... errno = ENAMETOOLONG; ...
-	  src/unistd/link.c:232:     errno = ENAMETOOLONG;
-	  src/unistd/gethostname.c:15: ... errno = ENAMETOOLONG; ...
-	  (and more)
-
-	The message-table line plus producing sites is what a
-	PRODUCED errno looks like in this tree; ELOOP has the first and
-	none of the second.  `grep -n ELOOP src/internal/errno.c`
-	returns nothing, against 73 `return E...` lines in that file.
-	The two reparse-point statuses that ARE mapped there,
-	STATUS_NOT_A_REPARSE_POINT and STATUS_IO_REPARSE_TAG_NOT_HANDLED,
-	both give EINVAL -- and both mean "this is not a link" rather
-	than "these links cycle".
-
-	The status a loop would arrive as is not even NAMED in this
-	tree.  `grep -rn REPARSE_POINT_NOT_RESOLVED src/ include/ test/`
-	finds it in exactly two places, both of them COMMENTS in
-	test/posix-unreferenced.c (lines 1061 and 1507), and in neither
-	src/internal/nt.h nor any .c file -- against 97 `#define
-	STATUS_...` lines in nt.h.  src/internal/errno.c switches on
-	NTSTATUS constants; it cannot have a case for one the tree does
-	not define.
-
-	WHAT A CALLER OBSERVES TODAY.  The part that is certain is the
-	negative: never ELOOP.  For the positive, src/internal/errno.c's
-	__errno_from_status() falls through to
-	__errno_from_doserror(RtlNtStatusToDosError(st)), whose own
-	default arm is `return EIO`, so unless the loop status happens
-	to translate onto one of the thirty-odd Win32 codes that second
-	table names, a caller sees EIO.  That last step is DERIVED, not
-	measured -- RtlNtStatusToDosError cannot be run from here --
-	and it is flagged as derived because it is the only part of
-	this fence that is.  If it holds it is a particularly poor
-	substitute, since [EIO] is on this same page's shall-fail list
-	for a completely different condition ("An I/O error occurred
-	while reading the file system"), leaving a caller unable to
-	tell a symlink cycle from a failing disk.
-
-	THE COUNTER-ARGUMENT, AND WHY IT WAS REJECTED.  One of those
-	two comments -- test/posix-unreferenced.c:1062 -- states the
-	opposite in passing, that src/internal/errno.c "does map to
-	ELOOP".  It is easy to see why that was believed: the status
-	has exactly the right name, the mapping table is long, and the
-	environment argument meant nobody had to check.  The greps
-	above are the check, and they run against this tree rather than
-	against a recollection of it.  That file is NOT edited here --
-	this audit changes only its own two paths -- and this fence is
-	scoped to statvfs.html; the other pages' [ELOOP] rows are left
-	to whoever re-audits them, with the note that their N/A is
-	under-stated rather than wrong.
-
-	NOT A BUG in this project's vocabulary, because there is no
-	half-implemented check to be wrong: the clause was never
-	written.  Fixing it is the loop status added to
-	src/internal/nt.h, plus one case in src/internal/errno.c's
-	status table -- which is why this is really a gap in the
-	mapping; statvfs() is merely the page whose audit reached it.
-
-	FIXED HERE: src/internal/nt.h now declares
-	STATUS_REPARSE_POINT_NOT_RESOLVED (0xC0000280, the next code in
-	the same reparse-point block STATUS_NOT_A_REPARSE_POINT/
-	STATUS_IO_REPARSE_TAG_NOT_HANDLED already occupy, at 0xC0000275/
-	0xC0000279 respectively -- a genuinely contiguous, documented NT
-	status range, not a guess), and src/internal/nt/errno_nt.c's
-	__errno_from_status() now maps it to ELOOP instead of falling
-	through to the generic Win32-code table's EIO default. Verified
-	by compilation/linking only, not end-to-end: no working Wine was
-	available to actually produce and observe this NTSTATUS value.
-
-	The assertions below are what would run if it were implemented,
-	and now are implemented -- but they still need symlink(), which
-	src/unistd/link.c does provide yet cannot build a real loop on
-	every Wine (the version gap this fence's own research documents
-	above, and test/posix-unreferenced.c's test_fchmodat_eloop
-	documents in full: FSCTL_SET_REPARSE_POINT answers
-	STATUS_NOT_SUPPORTED before wine-10.19).  That gap is about
-	symlink() construction, not about this fence's own clause, so
-	rather than leaving the whole case N/A on environment grounds
-	that have nothing to do with what it is proving, the fixture
-	below detect-and-skips exactly like every other console/
-	capability-gated test in this suite (see e.g.
-	test/posix-termios.c's consolefd<0 branches) when the
-	environment cannot build a loop, and asserts the real clause
-	when it can. */
+#if SPICULE_TEST(PASS, posix_statvfs_statvfs_eloop)
 static void test_statvfs_eloop(void)
 {
 	struct statvfs b;
 
-	if (symlink("pstatvfs-loop-b", "pstatvfs-loop-a") != 0) {
-		printf("note: this Wine cannot create symbolic links (FSCTL_SET_REPARSE_POINT "
-		       "arrived in wine-10.19; see test/posix-unreferenced.c's test_fchmodat_eloop "
-		       "fence) -- skipping the statvfs() ELOOP fixture\n");
+	int result = symlink("pstatvfs-loop-b", "pstatvfs-loop-a");
+
+	CHECK(result == 0);
+	if (result != 0) return;
+	result = symlink("pstatvfs-loop-a", "pstatvfs-loop-b");
+	CHECK(result == 0);
+	if (result != 0) {
+		unlink("pstatvfs-loop-a");
 		return;
 	}
-	CHECK(symlink("pstatvfs-loop-a", "pstatvfs-loop-b") == 0);
 
 	errno = 0;
 	CHECK(statvfs("pstatvfs-loop-a", &b) == -1);

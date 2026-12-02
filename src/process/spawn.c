@@ -119,7 +119,7 @@ int __spawn(const char *path, char *const argv[], char *const envp[])
 	struct __fd *f0 = __fd_get(0), *f1 = __fd_get(1), *f2 = __fd_get(2);
 	__plat_handle_t std[3];
 	__plat_handle_t process = __PLAT_HANDLE_NULL;
-	__plat_handle_t job = __PLAT_HANDLE_NULL;
+	__plat_handle_t usage = __PLAT_HANDLE_NULL;
 	int pid;
 
 	/* A close-on-exec standard descriptor is not the child's to have,
@@ -135,19 +135,19 @@ int __spawn(const char *path, char *const argv[], char *const envp[])
 	std[1] = f1 ? f1->h : __PLAT_HANDLE_NULL;
 	std[2] = f2 ? f2->h : __PLAT_HANDLE_NULL;
 
-	pid = __plat_process_spawn(path, argv, envp ? envp : __environ, std, &process, &job);
+	pid = __plat_process_spawn(path, argv, envp ? envp : __environ, std, &process, &usage);
 	if (pid < 0) return -1;
 
 	/* The process exists, running (the backend already resumed its
 	 * initial thread); track it like any other child so waitpid() can
 	 * find it. */
-	if (__child_add(pid, process, job) < 0) {
+	if (__child_add(pid, process, usage) < 0) {
 		/* The table grows on demand (src/process/children.c), so this
 		 * only happens when the heap is exhausted.  Degrade rather than
 		 * fail the spawn: the process still runs, but it is unwaitable
 		 * -- waitpid() only ever consults the table (src/process/wait.c). */
 		__plat_process_close(process);
-		if (job) __plat_process_close(job);
+		if (usage) __plat_process_close(usage);
 	}
 	return pid;
 }

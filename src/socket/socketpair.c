@@ -5,16 +5,14 @@
  *
  * Two constructions, tried in order:
  *
- *   1. __plat_socketpair(): a real socketpair(2) where the platform has
- *      one (Linux) -- genuinely connects the two ends with the kernel's
- *      own flow control, which matters for SOCK_DGRAM (see
- *      socketpair_dgram()'s comment).
+ *   1. __plat_socketpair(): kernel socketpair(2) on Linux and Darwin,
+ *      and a kernel Unix datagram pair through the patched Wine AFD
+ *      server. The kernel handles message boundaries and backpressure.
  *   2. Falls back to a private loopback AF_INET pair (TCP listener+accept
  *      for SOCK_STREAM, bind()+connect() UDP for SOCK_DGRAM) when
  *      __plat_socketpair() reports ENOSYS (NT: AFD has no native
- *      primitive). socketpair() has no pathname or externally visible
- *      address, so this has the same observable semantics while reusing
- *      the AF_INET transport this directory already implements.
+ *      primitive). The UDP fallback can drop datagrams when the peer
+ *      runs out of receive space.
  *
  * Both ends of the pair get whichever of SOCK_CLOEXEC/SOCK_NONBLOCK the
  * caller asked for, on every path.

@@ -108,6 +108,14 @@ static int run_sh(char *const *args, const char *infile)
 	int in = -1, out, err;
 	int s0 = -1, s1, s2, pid, status;
 
+	/* The runner retains this output on timeout, when the child cannot
+	 * return its status or diagnostics. */
+	if (args[1] && !strcmp(args[1], "-c") && args[2])
+		printf("sh-main: running -c %s\n", args[2]);
+	else
+		printf("sh-main: running %s\n", infile ? infile : args[1] ? args[1] : "standard input");
+	fflush(stdout);
+
 	out = open(OUTFILE, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	err = open(ERRFILE, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	if (out < 0 || err < 0) { if (out >= 0) close(out); if (err >= 0) close(err); return -1; }

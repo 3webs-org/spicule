@@ -40,6 +40,7 @@
                          * apply directly to a raw Linux wait4(2) status. */
 #include "libc.h"
 #include "plat_process.h"
+#include "plat_thread.h"
 #include "unsafe_pointer.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
@@ -271,7 +272,13 @@ int __plat_is_program(const char *path)
 
 int __plat_process_fork(struct __plat_fork_result *out)
 {
-	long pid = raw_syscall(SYS_clone, (long)SIGCHLD_LX, 0L, 0L, 0L, 0L, 0L);
+	long pid;
+
+	/* Only the calling thread survives in the child. Take the fast lock
+	 * before cloning so each process can release its own copy. */
+	__plat_fast_lock();
+	pid = raw_syscall(SYS_clone, (long)SIGCHLD_LX, 0L, 0L, 0L, 0L, 0L);
+	__plat_fast_unlock();
 
 	if (pid == 0) return __PLAT_FORK_CHILD;
 	if (is_sys_error(pid)) { errno = (int)-pid; return -1; }
@@ -286,7 +293,7 @@ int __plat_process_fork(struct __plat_fork_result *out)
 	/* No job-object concept on Linux -- the kernel already folds a reaped
 	 * child's own cutime/cstime into this process's accounting at wait4()
 	 * time natively. Always NULL; __plat_process_times() ignores it. */
-	out->job = __PLAT_HANDLE_NULL;
+	out->usage = __PLAT_HANDLE_NULL;
 	out->pid = (int)pid;
 	return __PLAT_FORK_PARENT;
 }
@@ -426,13 +433,13 @@ int __plat_process_exit_code(__plat_handle_t h, int *code)
 	return 0;
 }
 
-int __plat_process_times(__plat_handle_t h, __plat_handle_t job,
+int __plat_process_times(__plat_handle_t h, __plat_handle_t usage,
                           unsigned long long *ktime100ns, unsigned long long *utime100ns)
 {
 	struct reap_entry *e = reap_find(unbox_pid(h));
-	/* job is always __PLAT_HANDLE_NULL on this backend and never consulted:
+	/* usage is always __PLAT_HANDLE_NULL on this backend and never consulted:
 	 * the wait4(2) rusage already captured into *e is the complete answer. */
-	(void)job;
+	(void)usage;
 	if (!e) { errno = ECHILD; return -1; }
 	*ktime100ns = e->ktime100ns;
 	*utime100ns = e->utime100ns;
@@ -487,7 +494,7 @@ struct fd_move {
 
 int __plat_process_spawn(const char *path, char *const argv[], char *const envp[],
                          const __plat_handle_t std[3], __plat_handle_t *out_process,
-                         __plat_handle_t *out_job)
+                         __plat_handle_t *out_usage)
 {
 	long pfd_ret;
 	int pipefd[2];
@@ -649,7 +656,7 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	*out_process = unsafe_assume_valid_pointer((__plat_handle_t)(long)box_pid((int)pid));
 	/* No job-object concept on Linux -- see __plat_process_fork()'s own
 	 * comment just above, which applies here identically. */
-	*out_job = __PLAT_HANDLE_NULL;
+	*out_usage = __PLAT_HANDLE_NULL;
 	return (int)pid;
 }
 

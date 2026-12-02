@@ -522,18 +522,16 @@ TEST_RUN = $(filter-out %-win.exe,$(TEST_EXES))
 # exactly the two cases the rules name, moving as the rules specify.
 #
 # WHAT WOULD FALSIFY EACH, since nothing here checks:
-#   capability.symlink=no  a runner where symlink()/symlinkat() can
-#                          build a loop -- i.e. real Windows with
-#                          SeCreateSymbolicLinkPrivilege, or Developer
-#                          Mode.  Wine's is not that.
+#   capability.symlink=no  a runner where symlink()/symlinkat() cannot
+#                          build a loop. CI's pinned Wine can build
+#                          one and sets this capability to yes.
 #   capability.console=no  a runner whose stdin is a real console input
 #                          queue rather than a pipe or NUL, so that
 #                          tcflush(TCIFLUSH) has a queue to discard.
 #                          Any interactive run is that.
 #
-# So this default describes a headless CI-shaped runner, which is what
-# both this project's Wine legs and its windows-test legs are.  Override
-# it on the command line if yours is not:
+# The default describes a headless runner without symlink support.
+# Override it to match the capabilities of the runner:
 #     make check-pedantic TEST_PROFILE="capability.console=yes"
 # check-pedantic prints any capability term the rules use and the
 # profile leaves unset, so a third term added later cannot go missing

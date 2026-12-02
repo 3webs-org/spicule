@@ -515,12 +515,11 @@ typedef struct _AFD_CREATE_PACKET {
  * sizeof(AFD_CREATE_PACKET), which is 16 -- see the banner. */
 #define AFD_CREATE_PACKET_HEADER_SIZE 12
 
-/* Which of the two the driver on the other end is going to read.
- * __afd_open_shape() picks one per platform; the _for() builders below
- * take it explicitly so a test can construct either shape's byte image
- * on any host. */
+/* The _for() builders take the shape explicitly so tests can construct
+ * each wire image on any host. */
 #define AFD_SHAPE_NT4 0 /* 12-byte AFD_CREATE_PACKET: NT 4 .. NT 5.2, ReactOS */
-#define AFD_SHAPE_NT6 1 /* 24-byte AFD_OPEN_PACKET:   NT 6.0+, real Windows, Wine */
+#define AFD_SHAPE_NT6 1 /* AFD_OPEN_PACKET with a named transport device */
+#define AFD_SHAPE_TLI 2 /* AFD_OPEN_PACKET without a named transport device */
 
 /* ---- bind (shared.h: AFD_BIND_DATA, AFD_SHARE_*) --------------------- */
 #define AFD_SHARE_UNIQUE    0
@@ -991,7 +990,7 @@ struct sockaddr;
  * (2026-09-01); every existing call site passed (implicitly)
  * SOCK_STREAM before this parameter existed, since AF_INET/SOCK_STREAM
  * was this project's only transport.  Returns 0, or -1 with errno. */
-int __afd_open(HANDLE *out, int socktype);
+int __afd_open(HANDLE *out, int socktype) __attribute__((nonnull(1)));
 /* The AfdOpenPacketXX EA buffer __afd_open() hands NtCreateFile, split
  * out so it can be inspected without a device: __afd_open_ea_size()
  * returns the exact byte count (no slack -- see AFD_EA_HEADER_SIZE),

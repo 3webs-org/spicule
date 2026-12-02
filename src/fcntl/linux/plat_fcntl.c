@@ -314,7 +314,7 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode,
 	return 0;
 }
 
-int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclusive, int *conflicting) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; offset, length, and mode have distinct roles
+int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclusive, int own_overlap, struct flock *result) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; offset, length, and mode have distinct roles
 {
 	struct __lx_flock fl;
 	long ret;
@@ -328,7 +328,15 @@ int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclu
 
 	ret = raw_syscall(SYS_fcntl, (long)unbox(h), (long)F_GETLK_LX, (long)&fl, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
-	*conflicting = fl.l_type != F_UNLCK_LX;
+	(void)own_overlap;
+	result->l_type = fl.l_type == F_UNLCK_LX ? F_UNLCK :
+	                 fl.l_type == F_WRLCK_LX ? F_WRLCK : F_RDLCK;
+	if (result->l_type != F_UNLCK) {
+		result->l_whence = SEEK_SET;
+		result->l_start = fl.l_start;
+		result->l_len = fl.l_len;
+		result->l_pid = fl.l_pid;
+	}
 	return 0;
 }
 

@@ -378,9 +378,9 @@ int __plat_chdir(const char *path, int *vfsout)
 	if (st == STATUS_OBJECT_PATH_NOT_FOUND) {
 		UNICODE_STRING nt;
 		if (NT_SUCCESS(RtlDosPathNameToNtPathName_U_WithStatus(w, &nt, 0, 0))) {
-			int notdir = __nt_prefix_not_dir(&nt, 0);
+			int error = __nt_prefix_error(&nt, 0);
 			RtlFreeHeap(__process_heap(), 0, nt.Buffer);
-			if (notdir) { __free(w); errno = ENOTDIR; return -1; }
+			if (error) { __free(w); errno = error; return -1; }
 		}
 	}
 	__free(w);

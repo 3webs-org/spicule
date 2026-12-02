@@ -77,6 +77,7 @@ static int fails;
  * given, and that the other shape's bytes are right too, is
  * test/posix-socket-shape.c's job. */
 #define SHAPE_NT6 1 /* AFD_SHAPE_NT6, src/internal/afd.h */
+#define SHAPE_TLI 2 /* AFD_SHAPE_TLI, src/internal/afd.h */
 /* <sys/socket.h>'s own SOCK_STREAM value (1), re-spelled locally for
  * the same reason every other constant in this file is: this test does
  * not include spicule's headers.  __afd_build_open_ea_for() gained this
@@ -264,6 +265,21 @@ int main(void)
 	}
 
 	free(alloc);
+
+	{
+		unsigned char packet[56] __attribute__((aligned(4)));
+		const unsigned char *value = packet + 24;
+		memset(packet, GUARD_BYTE, sizeof packet);
+		CHECK_EQ(__afd_open_ea_size_for(SHAPE_TLI), 48u, "TLI EA size");
+		__afd_build_open_ea_for(SHAPE_TLI, 2, packet);
+		CHECK_EQ(packet[6], 24u, "TLI value size, low byte");
+		CHECK_EQ(packet[7], 0u, "TLI value size, high byte");
+		CHECK_EQ(rd32(value + 12), 2u, "TLI datagram type");
+		CHECK_EQ(rd32(value + 16), 17u, "TLI UDP protocol");
+		CHECK_EQ(rd32(value + 20), 0u, "TLI transport name length");
+		for (i = 48; i < sizeof packet; i++)
+			CHECK_EQ(packet[i], GUARD_BYTE, "guard byte after TLI EA");
+	}
 
 	if (!fails) printf("posix-socket-ea: all tests passed\n");
 	return fails != 0;

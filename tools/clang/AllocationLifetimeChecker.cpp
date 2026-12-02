@@ -1862,7 +1862,24 @@ public:
       State = moveSlotContents(State, From, nullptr);
     }
 
-    if (Returned && belongsToFrame(State, Returned, C.getStackFrame())) {
+    llvm::SmallVector<EntrySlot, 4> Slots;
+    if (Function && C.inTopFrame())
+      entrySlots(Function, C, Slots);
+
+    /* An accessor may return a view of a live allocation still held by a
+     * caller's non-consuming slot. The slot keeps the release obligation. */
+    bool ReturnedBorrow = false;
+    if (Returned && !Returns &&
+        lifecycleFor(State, Returned).State == LifecycleState::Live)
+      if (const MemRegion *const *Entry = State->get<EntrySlotValue>(Returned))
+        ReturnedBorrow = llvm::any_of(Slots, [&](const EntrySlot &Slot) {
+          return !Slot.Consumed && Slot.Slot.Region == *Entry &&
+                 State->getSVal(*Entry, Slot.Slot.Type).getAsLocSymbol(true) ==
+                     Returned;
+        });
+
+    if (Returned && !ReturnedBorrow &&
+        belongsToFrame(State, Returned, C.getStackFrame())) {
       const Stmt *const *Origin = State->get<AllocationOrigin>(Returned);
       if (!Returns) {
         report("returned allocation has no dynamic-storage token contract",
@@ -1904,9 +1921,6 @@ public:
     }
 
     if (Function && C.inTopFrame()) {
-      llvm::SmallVector<EntrySlot, 4> Slots;
-      entrySlots(Function, C, Slots);
-
       for (const EntrySlot &Entry : Slots) {
         SymbolRef Now = State->getSVal(Entry.Slot.Region, Entry.Slot.Type)
                             .getAsLocSymbol(true);

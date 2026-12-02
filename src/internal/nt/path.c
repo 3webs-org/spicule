@@ -29,8 +29,10 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <limits.h>
+#include <sys/stat.h>
 #include "libc.h"
 #include "ownership_stubs.h"
+#include "plat_stat.h"
 
 /* XBD <limits.h> {NAME_MAX}: BYTES, not characters. This is NOT the
  * [ENAMETOOLONG] this library already had for the whole-path
@@ -105,7 +107,7 @@ static int reject_if_not_dir(struct __ntpath *out)
 	return 0;
 }
 
-/* Where __nt_prefix_not_dir() may start truncating an NT path. A drive
+/* Where __nt_prefix_error() may start truncating an NT path. A drive
  * path ("\??\C:\...") may lose everything below "\??\C:\"; a name that is
  * not of that shape ("\??\NUL", a UNC name) has no prefix this can say
  * anything about, and is reported as having none. Every access below is
@@ -148,8 +150,8 @@ static size_t nt_prefix_root(const UNICODE_STRING *nt)
  * keeps everything up to and including the drive's backslash, while every
  * component of a RootDirectory-relative name may be cut.
  *
- * Returns 1 when a component of the path prefix positively exists and is
- * not a directory, 0 otherwise; errno is not touched.
+ * Returns ENOTDIR for a non-directory prefix, ELOOP for a reparse loop,
+ * or zero if the normal open should decide. It leaves errno untouched.
  *
  * Caveat for testing under Wine rather than real NT: Wine's
  * NtQueryAttributesFile resolves a RootDirectory-relative query against
@@ -158,7 +160,7 @@ static size_t nt_prefix_root(const UNICODE_STRING *nt)
  * reject openat(dirfd, "file/", ...) the way real NT does). The
  * dirfd-relative half of both checks is a real-Windows question, not a
  * Wine-testable one. */
-int __nt_prefix_not_dir(const UNICODE_STRING *nt, HANDLE root)
+int __nt_prefix_error(const UNICODE_STRING *nt, HANDLE root)
 {
 	FILE_BASIC_INFORMATION bi;
 	UNICODE_STRING cut = *nt;
@@ -174,8 +176,24 @@ int __nt_prefix_not_dir(const UNICODE_STRING *nt, HANDLE root)
 		/* `i` starts at nt->Length / sizeof(WCHAR) and only decreases. */
 		cut.Length = (USHORT)(i * sizeof(WCHAR));
 		st = NtQueryAttributesFile(&oa, &bi);
-		if (NT_SUCCESS(st))
-			return !(bi.FileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+		if (st == STATUS_REPARSE_POINT_NOT_RESOLVED) return ELOOP;
+		if (NT_SUCCESS(st)) {
+			if (bi.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+				IO_STATUS_BLOCK io;
+				HANDLE prefix;
+
+				/* A Wine attribute query can see the reparse entry
+				 * itself. Follow it before classifying the prefix. */
+				st = NtOpenFile(&prefix, FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+				                &oa, &io, FILE_SHARE_VALID_FLAGS, FILE_SYNCHRONOUS_IO_NONALERT);
+				if (st == STATUS_REPARSE_POINT_NOT_RESOLVED) return ELOOP;
+				if (!NT_SUCCESS(st)) return 0;
+				st = NtQueryInformationFile(prefix, &io, &bi, sizeof bi, FileBasicInformation);
+				NtClose(prefix);
+				if (!NT_SUCCESS(st)) return 0;
+			}
+			return bi.FileAttributes & FILE_ATTRIBUTE_DIRECTORY ? 0 : ENOTDIR;
+		}
 		if (st != STATUS_OBJECT_NAME_NOT_FOUND && st != STATUS_OBJECT_PATH_NOT_FOUND)
 			return 0;
 	}
@@ -184,19 +202,171 @@ int __nt_prefix_not_dir(const UNICODE_STRING *nt, HANDLE root)
 
 /* The __ntpath-side wrapper: the same verdict, but freeing the path and
  * reporting it the way the rest of this file reports a failure. */
-static int reject_if_prefix_not_dir(struct __ntpath *out, HANDLE root)
+static int reject_if_prefix_error(struct __ntpath *out, HANDLE root)
     __attribute__((nonnull(1)));
-static int reject_if_prefix_not_dir(struct __ntpath *out, HANDLE root)
+static int reject_if_prefix_error(struct __ntpath *out, HANDLE root)
 {
-	if (!__nt_prefix_not_dir(&out->nt, root)) return 0;
+	int error = __nt_prefix_error(&out->nt, root);
+	if (!error) return 0;
 	__ntpath_free(out);
-	errno = ENOTDIR;
+	errno = error;
 	return -1;
 }
 
 /* Defined below, next to normalize_rel(), which it uses. */
 static int nt_path_over_max_path(const WCHAR *dos, size_t n, int *trailing,
                                  struct __ntpath *out, ULONG attributes);
+
+/* NT can traverse directories even when their POSIX mode denies search
+ * to all three permission classes. Apply that denial when a stored mode
+ * exists. The underlying NT operation still checks the native ACL. */
+static int directory_denies_mode(HANDLE directory, unsigned mask)
+{
+	unsigned mode;
+	return __plat_lxmod_get(directory, &mode) && !(mode & mask);
+}
+
+#define DIRECTORY_SEARCH_MODE (S_IXUSR | S_IXGRP | S_IXOTH)
+#define DIRECTORY_WRITE_MODE (S_IWUSR | S_IWGRP | S_IWOTH)
+
+static int prefix_denies_mode(OBJECT_ATTRIBUTES *oa, unsigned mask)
+{
+	IO_STATUS_BLOCK io;
+	HANDLE directory;
+	int denied;
+
+	if (!NT_SUCCESS(NtOpenFile(&directory, FILE_READ_EA, oa, &io,
+	                          FILE_SHARE_VALID_FLAGS, FILE_DIRECTORY_FILE)))
+		return 0;
+	denied = directory_denies_mode(directory, mask);
+	NtClose(directory);
+	return denied;
+}
+
+int __nt_parent_denies_write(const struct __ntpath *path)
+{
+	UNICODE_STRING cut = path->nt;
+	OBJECT_ATTRIBUTES oa = path->oa;
+	size_t i = cut.Length / sizeof(WCHAR);
+	size_t floor = oa.RootDirectory ? 0 : nt_prefix_root(&cut);
+
+	if (i == floor || !cut.Buffer) return 0;
+	while (i > floor && cut.Buffer[i - 1] != '\\') i--;
+	if (i == 0)
+		return directory_denies_mode(oa.RootDirectory, DIRECTORY_WRITE_MODE);
+	if (i > floor) i--;
+	cut.Length = (USHORT)(i * sizeof(WCHAR));
+	oa.ObjectName = &cut;
+	return prefix_denies_mode(&oa, DIRECTORY_WRITE_MODE);
+}
+
+static int reject_if_search_denied(struct __ntpath *out)
+    __attribute__((nonnull(1)));
+static int reject_if_search_denied(struct __ntpath *out)
+{
+	UNICODE_STRING cut = out->nt;
+	OBJECT_ATTRIBUTES oa = out->oa;
+	HANDLE root = oa.RootDirectory;
+	size_t floor = root ? 0 : nt_prefix_root(&cut);
+	size_t i = cut.Length / sizeof(WCHAR);
+
+	oa.ObjectName = &cut;
+	if (root && directory_denies_mode(root, DIRECTORY_SEARCH_MODE)) goto denied;
+	while (cut.Buffer && i > floor) {
+		if (cut.Buffer[--i] != '\\') continue;
+		cut.Length = (USHORT)(i * sizeof(WCHAR));
+		if (prefix_denies_mode(&oa, DIRECTORY_SEARCH_MODE)) goto denied;
+	}
+	return 0;
+
+denied:
+	__ntpath_free(out);
+	errno = EACCES;
+	return -1;
+}
+
+static int check_directory_prefix(UNICODE_STRING *name, HANDLE root)
+    __attribute__((nonnull(1)));
+static int check_directory_prefix(UNICODE_STRING *name, HANDLE root)
+{
+	OBJECT_ATTRIBUTES oa;
+	IO_STATUS_BLOCK io;
+	HANDLE directory;
+	NTSTATUS status;
+
+	InitializeObjectAttributes(&oa, name, OBJ_CASE_INSENSITIVE, root, 0);
+	status = NtOpenFile(&directory, FILE_TRAVERSE, &oa, &io,
+		FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_DIRECTORY_FILE);
+	if (NT_SUCCESS(status)) {
+		NtClose(directory);
+		if (prefix_denies_mode(&oa, DIRECTORY_SEARCH_MODE)) { errno = EACCES; return -1; }
+		return 0;
+	}
+	if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND) {
+		int error = __nt_prefix_error(name, root);
+		if (error) { errno = error; return -1; }
+	}
+	return __set_errno_status(status);
+}
+
+static int check_dos_directory(WCHAR *dos, size_t n) __attribute__((nonnull(1)));
+static int check_dos_directory(WCHAR *dos, size_t n)
+{
+	struct __ntpath prefix = {0};
+	WCHAR saved = dos[n];
+	NTSTATUS status;
+	int result;
+
+	dos[n] = 0;
+	status = RtlDosPathNameToNtPathName_U_WithStatus(dos, &prefix.nt, 0, 0);
+	dos[n] = saved;
+	if (NT_SUCCESS(status)) {
+		prefix.buf = prefix.nt.Buffer;
+	} else {
+		int trailing = 0;
+		if (status != STATUS_NAME_TOO_LONG ||
+		    nt_path_over_max_path(dos, n, &trailing, &prefix, OBJ_CASE_INSENSITIVE) < 0)
+			return __set_errno_status(status);
+	}
+	result = check_directory_prefix(&prefix.nt, 0);
+	__ntpath_free(&prefix);
+	if (result < 0 && errno == ENOENT) {
+		/* A synthetic directory remains traversable when the native
+		 * overlay has no directory at this prefix. */
+		char *path = __utf16_to_utf8(dos, n);
+		int kind;
+		if (!path) return -1;
+		kind = __vfs_resolve_at(AT_FDCWD, path);
+		__free(path);
+		if (kind == __VFS_ROOT || kind == __VFS_DEV) return 0;
+		errno = ENOENT;
+	}
+	return result;
+}
+
+/* The DOS conversion can discard components preceding a dot or dot-dot.
+ * Check each such prefix while its original spelling is still available. */
+static int check_dos_dot_prefixes(WCHAR *dos, size_t n) __attribute__((nonnull(1)));
+static int check_dos_dot_prefixes(WCHAR *dos, size_t n)
+{
+	size_t i = n >= 2 && __nt_is_drive_letter(dos[0]) && dos[1] == ':' ? 2 : 0;
+	size_t previous_end = 0;
+	while (i < n) {
+		size_t start;
+		while (i < n && dos[i] == '\\') i++;
+		start = i;
+		while (i < n && dos[i] != '\\') i++;
+		if (i == start) break;
+		if (dos[start] == '.' && (i - start == 1 ||
+		    (i - start == 2 && dos[start + 1] == '.'))) {
+			if (previous_end && check_dos_directory(dos, previous_end) < 0) return -1;
+			previous_end = 0;
+		} else {
+			previous_end = i;
+		}
+	}
+	return 0;
+}
 
 static int ntpath_impl(const char *path, struct __ntpath *out, ULONG attributes,
 	int overlay)
@@ -229,6 +399,7 @@ static int ntpath_impl(const char *path, struct __ntpath *out, ULONG attributes,
 	 * all. Reported here rather than falling into the catch-all ENOENT
 	 * below, agreeing with chdir()'s own check of its hand-built string. */
 	if (n > __US_MAX_WCHARS) { __free(dos); errno = ENAMETOOLONG; return -1; }
+	if (overlay && check_dos_dot_prefixes(dos, n) < 0) { __free(dos); return -1; }
 
 	memset(out, 0, sizeof *out);
 	st = RtlDosPathNameToNtPathName_U_WithStatus(dos, &out->nt, 0, 0);
@@ -250,8 +421,9 @@ static int ntpath_impl(const char *path, struct __ntpath *out, ULONG attributes,
 			st == STATUS_NAME_TOO_LONG ? ENAMETOOLONG : ENOENT;
 		return -1;
 	}
+	if (overlay && reject_if_search_denied(out)) return -1;
 	if (trailing && reject_if_not_dir(out)) return -1;
-	if (reject_if_prefix_not_dir(out, 0)) return -1;
+	if (reject_if_prefix_error(out, 0)) return -1;
 	return 0;
 }
 
@@ -273,22 +445,15 @@ int __ntpath_native(const char *path, struct __ntpath *out, ULONG attributes)
  * on the same file succeeded, and no spelling of ".." could reach a
  * parent at all.
  *
- * Resolving ".." by string surgery is not strictly what XBD 4.13 asks
- * for (a preceding symlink component's target parent isn't the lexical
- * parent), but this is what the REST OF THIS LIBRARY already does: the
- * AT_FDCWD/absolute branch resolves through RtlDosPathNameToNtPathName_U,
- * Windows path normalisation performed before the filesystem is
- * consulted. Measured: stat("d/nonexistent/../f") and
- * stat("d/regularfile/../f") both return 0 through that branch, so this
- * pass agrees with it rather than being independently "more correct" and
- * inconsistent. The gap is fenced in test/posix-unreferenced.c,
- * test_pathres_dotdot_over_nondir().
+ * Check each discarded directory prefix against the pinned directory
+ * before removing it. Parent selection still follows the lexical DOS
+ * rule, including when the discarded directory is a reparse point.
  *
  * Operates in place -- the result is never longer than the input.
  * Returns 0 with *np and *trailing updated, or 1 if the name escapes
  * above the RootDirectory (a leading ".." with nothing to pop), which a
- * RootDirectory-relative name cannot express. */
-static int normalize_rel(WCHAR *w, size_t *np, int *trailing)
+ * RootDirectory-relative name cannot express, or -1 for a prefix error. */
+static int normalize_rel(WCHAR *w, size_t *np, int *trailing, HANDLE root)
 {
 	size_t n = *np, out = 0, i = 0;
 	int lastdot = 0;
@@ -297,6 +462,14 @@ static int normalize_rel(WCHAR *w, size_t *np, int *trailing)
 		size_t j = i, len;
 		while (j < n && w[j] != '\\') j++;
 		len = j - i;
+		if (root && out && !lastdot && w[i] == '.' &&
+		    (len == 1 || (len == 2 && w[i + 1] == '.'))) {
+			UNICODE_STRING prefix;
+			prefix.Buffer = w;
+			prefix.Length = (USHORT)(out * sizeof(WCHAR));
+			prefix.MaximumLength = prefix.Length;
+			if (check_directory_prefix(&prefix, root) < 0) return -1;
+		}
 		if (len == 0) {
 			/* a doubled separator: no component at all */
 		} else if (len == 1 && w[i] == '.') {
@@ -447,7 +620,7 @@ static int nt_path_over_max_path(const WCHAR *dos, size_t n, int *trailing,
 		for (i = 0; i < bn; i++) w[7 + i] = body[1 + i];
 	}
 	__free(joined);
-	if (normalize_rel(w + 7, &bn, trailing)) { __free(w); return -1; }
+	if (normalize_rel(w + 7, &bn, trailing, 0)) { __free(w); return -1; }
 	len = 7 + bn;
 	w[len] = 0;
 
@@ -521,7 +694,9 @@ static int ntpath_at_impl(int dirfd, const char *path, struct __ntpath *out,
 		int esc;
 		w = dos_from_posix(path, &n, &trailing);
 		if (!w) return -1;
-		esc = normalize_rel(w, &n, &trailing);
+		if (n > __US_MAX_WCHARS) { __free(w); errno = ENAMETOOLONG; return -1; }
+		esc = normalize_rel(w, &n, &trailing, overlay ? f->h : 0);
+		if (esc < 0) { __free(w); return -1; }
 		if (esc) {
 			/* The name reaches above the descriptor's directory, which a
 			 * RootDirectory-relative name has no way to say. Resolve the
@@ -536,6 +711,9 @@ static int ntpath_at_impl(int dirfd, const char *path, struct __ntpath *out,
 			__free(w);
 			dir = __handle_path(f->h);
 			if (!dir) return -1;
+			/* Both the resolved DOS path and the caller's path are C strings. */
+			unsafe_assume_string_terminated(dir);
+			unsafe_assume_string_terminated(path);
 			dl = strlen(dir);
 			pl = strlen(path);
 			if (!__size_add_checked(dl, 1, &joined_bytes) ||
@@ -560,16 +738,6 @@ static int ntpath_at_impl(int dirfd, const char *path, struct __ntpath *out,
 			__free(joined);
 			return rc;
 		}
-		/* UNICODE_STRING.Length is a USHORT count of bytes and
-		 * MaximumLength has to hold one more code unit, so a name past
-		 * 32766 code units cannot be described -- and narrowing it would
-		 * wrap rather than truncate, naming some prefix of the caller's
-		 * path instead of failing. */
-		if (n > __US_MAX_WCHARS) {
-			__free(w);
-			errno = ENAMETOOLONG;
-			return -1;
-		}
 		memset(out, 0, sizeof *out);
 		out->nt.Buffer = w;
 		out->nt.Length = (USHORT)(n * sizeof(WCHAR));
@@ -577,10 +745,11 @@ static int ntpath_at_impl(int dirfd, const char *path, struct __ntpath *out,
 		out->buf = 0;      /* w is freed as dos */
 		out->dos = w;
 		InitializeObjectAttributes(&out->oa, &out->nt, attributes, f->h, 0);
+		if (overlay && reject_if_search_denied(out)) return -1;
 		if (trailing && reject_if_not_dir(out)) return -1;
 		/* Relative to RootDirectory: every component of this name is a
 		 * path prefix component, so the walk may truncate anywhere. */
-		if (reject_if_prefix_not_dir(out, f->h)) return -1;
+		if (reject_if_prefix_error(out, f->h)) return -1;
 		return 0;
 	}
 }

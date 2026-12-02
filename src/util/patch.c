@@ -188,11 +188,11 @@ static int lb_push_fmt(struct linebuf *lb, const char *fmt withtok(null_terminat
 	return lb_push_str(lb, buf);
 }
 
-static void free_linebuf(struct linebuf *lb) __attribute__((nonnull(1)));
-static void free_linebuf(struct linebuf *lb)
+static void free_linebuf(struct linebuf *lb consume(heap_allocated)) __attribute__((nonnull(1)));
+static void free_linebuf(struct linebuf *lb consume(heap_allocated))
 {
-	size_t i;
-	for (i = 0; i < lb->n; i++) free(lb->v[i].text);
+	if (lb->v)
+		for (size_t i = 0; i < lb->n; i++) free(lb->v[i].text);
 	free(lb->v);
 	lb->v = 0; lb->n = 0; lb->cap = 0;
 }

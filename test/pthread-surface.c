@@ -8,8 +8,13 @@
 #include <pthread.h>
 #include <errno.h>
 #include <semaphore.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 static int fails;
 
@@ -26,6 +31,126 @@ static void test_atfork(void)
 	/* Cross the initial eight-handler allocation so the checked
 	 * collection-growth path is part of the public integration test. */
 	for (i = 0; i < 10; i++) CHECK(pthread_atfork(0, 0, 0) == 0);
+}
+
+static volatile sig_atomic_t atfork_signal_seen;
+
+static void record_atfork_signal(int signal_number)
+{
+	atfork_signal_seen = signal_number;
+}
+
+static void *queue_atfork_signal(void *argument)
+{
+	const sigset_t *signals = argument;
+	if (pthread_sigmask(SIG_BLOCK, signals, 0) || kill(getpid(), SIGUSR1))
+		return argument;
+	return 0;
+}
+
+static void test_atfork_pending_signal(void)
+{
+	struct sigaction action = {0}, previous;
+	sigset_t signals;
+	pthread_t sender;
+	void *result = &signals;
+	int error;
+
+	action.sa_handler = record_atfork_signal;
+	sigemptyset(&action.sa_mask);
+	sigemptyset(&signals);
+	sigaddset(&signals, SIGUSR1);
+	error = sigaction(SIGUSR1, &action, &previous);
+	CHECK(error == 0);
+	if (error) return;
+	error = pthread_create(&sender, 0, queue_atfork_signal, &signals);
+	CHECK(error == 0);
+	if (!error) {
+		CHECK(pthread_join(sender, &result) == 0);
+		CHECK(result == 0);
+		CHECK(pthread_atfork(0, 0, 0) == 0);
+		CHECK(atfork_signal_seen == SIGUSR1);
+		CHECK(pthread_sigmask(SIG_UNBLOCK, &signals, 0) == 0);
+	}
+	CHECK(sigaction(SIGUSR1, &previous, 0) == 0);
+}
+
+struct shared_condition_test {
+	pthread_mutex_t mutex;
+	pthread_cond_t condition;
+	int ready;
+	int released;
+};
+
+static void test_process_shared_condition(void)
+{
+	static const char blank[4096];
+	char path[] = "pthread-shared-XXXXXX";
+	struct shared_condition_test *shared;
+	pthread_mutexattr_t mutex_attr;
+	pthread_condattr_t cond_attr;
+	struct timespec deadline;
+	pid_t child;
+	int backing;
+	ssize_t written;
+	int result = 0, status = 0;
+
+	backing = mkstemp(path);
+	CHECK(backing >= 0);
+	if (backing < 0) return;
+	written = write(backing, blank, sizeof blank);
+	CHECK(written == sizeof blank);
+	if (written != sizeof blank) {
+		close(backing);
+		unlink(path);
+		return;
+	}
+	shared = mmap(0, sizeof *shared, PROT_READ | PROT_WRITE,
+		MAP_SHARED, backing, 0);
+	CHECK(close(backing) == 0);
+	CHECK(shared != MAP_FAILED);
+	if (shared == MAP_FAILED) {
+		unlink(path);
+		return;
+	}
+	CHECK(pthread_mutexattr_init(&mutex_attr) == 0);
+	CHECK(pthread_mutexattr_setpshared(&mutex_attr, PTHREAD_PROCESS_SHARED) == 0);
+	CHECK(pthread_mutex_init(&shared->mutex, &mutex_attr) == 0);
+	CHECK(pthread_mutexattr_destroy(&mutex_attr) == 0);
+	CHECK(pthread_condattr_init(&cond_attr) == 0);
+	CHECK(pthread_condattr_setpshared(&cond_attr, PTHREAD_PROCESS_SHARED) == 0);
+	CHECK(pthread_cond_init(&shared->condition, &cond_attr) == 0);
+	CHECK(pthread_condattr_destroy(&cond_attr) == 0);
+	CHECK(clock_gettime(CLOCK_REALTIME, &deadline) == 0);
+	deadline.tv_sec += 5;
+	CHECK(pthread_mutex_lock(&shared->mutex) == 0);
+	child = fork();
+	if (child == 0) {
+		if (pthread_mutex_timedlock(&shared->mutex, &deadline)) _exit(1);
+		shared->ready = 1;
+		result = pthread_cond_signal(&shared->condition);
+		while (!shared->released && !result)
+			result = pthread_cond_timedwait(&shared->condition, &shared->mutex, &deadline);
+		if (pthread_mutex_unlock(&shared->mutex)) _exit(3);
+		_exit(result ? 4 : 0);
+	}
+	CHECK(child > 0);
+	if (child > 0) {
+		while (!shared->ready && !result)
+			result = pthread_cond_timedwait(&shared->condition, &shared->mutex, &deadline);
+		CHECK(result == 0);
+		shared->released = 1;
+		CHECK(pthread_cond_broadcast(&shared->condition) == 0);
+	}
+	CHECK(pthread_mutex_unlock(&shared->mutex) == 0);
+	if (child > 0) {
+		CHECK(waitpid(child, &status, 0) == child);
+		CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	}
+	CHECK(pthread_cond_destroy(&shared->condition) == 0);
+	CHECK(pthread_mutex_destroy(&shared->mutex) == 0);
+	CHECK(munmap(shared, sizeof *shared) == 0);
+	CHECK(unlink(path) == 0);
 }
 
 static void test_barrier_attributes(void)
@@ -207,6 +332,8 @@ static void test_errno_sync_close_isolation(void)
 int main(void)
 {
 	test_atfork();
+	test_atfork_pending_signal();
+	test_process_shared_condition();
 	test_barrier_attributes();
 	test_mutex_extensions();
 	test_condition_validation();

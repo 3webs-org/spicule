@@ -16,6 +16,14 @@ struct owned_list {
 	struct owned_text *items withtok(heap_allocated);
 };
 
+/* The caller can borrow an interior address while its allocation remains
+ * in the same owning field. */
+struct owned_text *borrow_second_item(struct owned_list *list)
+{
+	if (!list->items) return 0;
+	return list->items + 1;
+}
+
 /* Released through the slot it was stored in. */
 void release_local_slot(void)
 {

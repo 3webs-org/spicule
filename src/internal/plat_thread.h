@@ -143,6 +143,11 @@ int __plat_wait_any(__plat_handle_t *handles, unsigned count, int alertable,
                     int has_timeout, long long relative_ticks)
     __attribute__((nonnull(1)));
 
+/* Bounded wait on a shared word. Wakes may be local to this process. */
+void __plat_shared_word_wait(volatile int *word, int expected, long long ticks)
+    __attribute__((nonnull(1)));
+void __plat_shared_word_wake(volatile int *word, int all) __attribute__((nonnull(1)));
+
 /* ---- events (SynchronizationEvent, initially unset) ---------------------
  * __plat_event_create()'s -2 is explained in this file's banner.
  *

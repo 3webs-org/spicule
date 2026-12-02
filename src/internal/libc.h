@@ -89,6 +89,7 @@ extern void *__entry_arg1;                   /* raw arg 2 slot; the control for 
  * tools/ntdll.def. */
 int __nt_os_version(unsigned *major, unsigned *minor); /* 1 if measured, 0 if assumed */
 int __nt_version_at_least(unsigned major, unsigned minor);
+int __nt_running_under_wine(void);
 
 /* ---- errno ------------------------------------------------------------- */
 int __errno_from_status(NTSTATUS);           /* map, do not set */
@@ -198,23 +199,12 @@ int __ntpath_at(int dirfd, const char *path, struct __ntpath *out, ULONG attribu
 int __ntpath_at_native(int dirfd, const char *path, struct __ntpath *out, ULONG attributes)
     __attribute__((nonnull(3)));
 void __ntpath_free(struct __ntpath *);
-/* POSIX's [ENOTDIR] for a path prefix component that exists and is not a
- * directory, which NT reports identically to a prefix that is not there
- * (STATUS_OBJECT_PATH_NOT_FOUND for both).  Walks the prefix of an
- * already-built NT path with handle-less queries; root is the
- * RootDirectory the path is relative to, or 0.  Returns 1 for the
- * ENOTDIR case, 0 otherwise, and leaves errno alone.  __ntpath() and
- * __ntpath_at() apply it themselves; chdir(), which builds its own NT
- * path, calls it directly.
- *
- * nt is required: src/internal/nt/path.c's own body dereferences it
- * unconditionally, starting with its very first statement
- * (`UNICODE_STRING cut = *nt;`), with no NULL check anywhere. Both
- * real call sites -- that same file's reject_if_prefix_not_dir()
- * (`&out->nt`, a struct field's address) and src/unistd/nt/
- * plat_unistd.c's own call (`&nt`, a local's address) -- always pass
- * the address of a real object, never NULL. */
-int __nt_prefix_not_dir(const UNICODE_STRING *nt, HANDLE root)
+/* Inspect an NT pathname's directory prefixes. A positively identified
+ * non-directory or symlink loop returns ENOTDIR or ELOOP, respectively.
+ * Return zero if the normal open should decide. This does not set errno. */
+int __nt_prefix_error(const UNICODE_STRING *nt, HANDLE root)
+    __attribute__((nonnull(1)));
+int __nt_parent_denies_write(const struct __ntpath *path)
     __attribute__((nonnull(1)));
 /* The DOS-form absolute path of a handle, UTF-8, malloc'd. */
 withtok(internal_heap_allocated)
@@ -521,19 +511,9 @@ void __fd_wait_or_delay(__plat_handle_t *console_handles, int ncons, long long w
 struct __child {
 	int pid;
 	__plat_handle_t h;
-	/* The NT job object this child (and, transitively, anything it goes
-	 * on to spawn itself) was placed in at creation time, before its
-	 * first instruction ever ran -- __PLAT_HANDLE_NULL if job creation/
-	 * assignment failed (best-effort, same tolerance as
-	 * src/misc/resource.c's own job for RLIMIT_NPROC/CPU/AS/DATA) or on
-	 * a backend that has no such concept (Linux: always
-	 * __PLAT_HANDLE_NULL).  wait.c's fill_child_rusage() reads this
-	 * job's JobObjectBasicAccountingInformation instead of a bare
-	 * NtQueryInformationProcess(ProcessTimes) so that a grandchild this
-	 * child already reaped -- CPU time this process has no other way to
-	 * read out of the child's own address space -- is folded in too;
-	 * see that function's own comment. */
-	__plat_handle_t job;
+	/* Optional NT section holding the child's own reaped-child usage. */
+	__plat_handle_t usage;
+	unsigned long long kernel100ns, user100ns;
 	int done;               /* reaped status is available */
 	int status;
 	/* Job control.  A stop sent by this parent is recorded by kill(); a
@@ -558,7 +538,7 @@ struct __child {
 #define __W_CONTINUED    0xffff
 extern struct __child *__children;   /* __child_cap entries, pid==0 is free */
 extern int __child_cap;
-int __child_add(int pid, __plat_handle_t, __plat_handle_t job);
+int __child_add(int pid, __plat_handle_t, __plat_handle_t usage);
 struct __child *__child_find(int pid);
 /* c required: src/process/children.c's own __child_remove() dereferences
  * c->h unconditionally at entry, with no NULL check anywhere in its
@@ -1069,7 +1049,7 @@ const struct __sigset_t *__spawn_pending_sigmask(void);
  * Unlike the sigmask, no cross-process channel is needed: NT's
  * __plat_process_spawn() (src/process/nt/plat_process.c) already has
  * the suspended child's own process handle in hand at the point it
- * would call this, in the very same window create_child_job() uses, so
+ * would call this, in the very same window child accounting setup uses, so
  * it applies the priority itself, directly, with
  * __plat_priority_set() (plat_misc.h) -- the identical call
  * src/misc/resource.c's own setpriority() makes for a non-self target.

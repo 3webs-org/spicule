@@ -18,6 +18,7 @@
 #include <limits.h>
 #include "libc.h"
 #include "plat_fcntl.h"
+#include "plat_stat.h"
 
 int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
                 __plat_handle_t *out, int *typeout, int *vfsout, int *vfsnativeout) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
@@ -138,19 +139,64 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
 		else __set_errno_status(st);
 		return -1;
 	}
+	/* Some NT backends accept a creation EA but discard it on regular
+	 * files. Restore it after exclusive creation when the handle already
+	 * grants EA writes. FILE_CREATE guarantees the file is new even when
+	 * a backend determines io.Information with a separate path lookup. */
+	if (disposition == FILE_CREATE && (access & FILE_WRITE_EA)) {
+		unsigned stored;
+		int saved = errno;
+		if (!__plat_lxmod_get(h, &stored))
+			(void)__plat_lxmod_set(h, S_IFREG | mode);
+		errno = saved;
+	}
 
 	*typeout = (options & FILE_DIRECTORY_FILE) ? __FD_DIR : 0;
 	*out = h;
 	return 0;
 }
 
-int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclusive, int *conflicting) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+#define FSCTL_WINE_QUERY_FILE_LOCK 0x00092000
+
+int __plat_lock_probe(__plat_handle_t h, long long off, long long len,
+                      int exclusive, int own_overlap, struct flock *result) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
-	IO_STATUS_BLOCK io;
+	struct {
+		uint64_t start, length;
+		uint32_t exclusive, reserved;
+	} request = {(uint64_t)off, (uint64_t)len, (uint32_t)exclusive, 0};
+	struct {
+		uint64_t start, length;
+		uint32_t owner, exclusive;
+	} response = {0};
+	IO_STATUS_BLOCK io = {0};
 	LARGE_INTEGER o = off, l = len;
 	NTSTATUS st;
 
-	*conflicting = 0;
+	if (__nt_running_under_wine()) {
+		st = NtFsControlFile(h, 0, 0, 0, &io, FSCTL_WINE_QUERY_FILE_LOCK,
+		                     &request, sizeof(request), &response, sizeof(response));
+		if (st == STATUS_PENDING) {
+			NtWaitForSingleObject(h, 0, 0);
+			st = io.Status;
+		}
+		if (NT_SUCCESS(st) && io.Information == sizeof(response) && response.owner) {
+			if (response.start > LLONG_MAX || response.length > LLONG_MAX) {
+				errno = EOVERFLOW;
+				return -1;
+			}
+			result->l_type = response.exclusive ? F_WRLCK : F_RDLCK;
+			result->l_whence = SEEK_SET;
+			result->l_start = (off_t)response.start;
+			result->l_len = (off_t)response.length;
+			result->l_pid = (pid_t)response.owner;
+			return 0;
+		}
+	}
+	if (own_overlap) {
+		result->l_type = F_UNLCK;
+		return 0;
+	}
 	/* IoStatusBlock: try the real-NT-correct &io first, and retry with
 	 * NULL only if that specific call hard-fails STATUS_NOT_IMPLEMENTED
 	 * -- Wine's NtLockFile (dlls/ntdll/unix/file.c) does exactly that
@@ -171,11 +217,14 @@ int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclu
 	if (NT_SUCCESS(st)) {
 		st = NtUnlockFile(h, &io, &o, &l, 0);
 		if (!NT_SUCCESS(st)) return __set_errno_status(st);
+		result->l_type = F_UNLCK;
 		return 0;
 	}
 	/* NT does not expose the owning process for a byte-range lock. */
 	if (st == STATUS_FILE_LOCK_CONFLICT || st == STATUS_LOCK_NOT_GRANTED) {
-		*conflicting = 1;
+		/* An exclusive lock is the only one that can block a read lock. */
+		if (!exclusive) result->l_type = F_WRLCK;
+		result->l_pid = (pid_t)-1;
 		return 0;
 	}
 	return __set_errno_status(st);

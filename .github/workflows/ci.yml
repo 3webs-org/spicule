@@ -77,10 +77,8 @@ jobs:
       - name: Restore or build tinycc
         uses: ./.github/actions/setup-tinycc
 
-  # Build our patched Wine fork once and cache it via Magic Nix Cache,
-  # exactly like build-toolchain does for tinycc. A Wine build takes tens
-  # of minutes; every job that needs Wine below restores this cache
-  # instead of rebuilding it.
+  # Build our patched Wine fork once. Downstream jobs import its closure
+  # from this run's artifact so a binary-cache miss cannot rebuild Wine.
   build-wine:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -92,8 +90,10 @@ jobs:
       contents: "read"
     steps:
       - uses: actions/checkout@v7
-      - name: Restore or build patched Wine
+      - name: Build and publish patched Wine
         uses: ./.github/actions/setup-wine
+        with:
+          build: "true"
 
   # Linux is complete on aarch64; x86_64 and i386 currently have curated
   # CRT build/run coverage, plus the ELF-loader subset on x86_64.  Keep each
@@ -262,7 +262,7 @@ jobs:
             case " $archs " in *" arm64 "*) ;; *) exit 1 ;; esac
             case " $archs " in *" x86_64 "*) ;; *) exit 1 ;; esac
           done
-          "$RUNNER_TEMP/universal/bin/sh.exe" -c 'test $((6 * 7)) = 42'
+          "$RUNNER_TEMP/universal/bin/sh.exe" -c "test \$((6 * 7)) = 42"
 
   build-test-exes:
     needs: build-toolchain
@@ -332,7 +332,7 @@ jobs:
       - name: Build and check
         run: >-
           make -j"$(nproc)" ${{ matrix.name == 'x86_64' && 'check-pedantic' || 'check' }}
-          TEST_PROFILE="capability.symlink=no capability.console=no"
+          TEST_PROFILE="capability.symlink=yes capability.console=no"
       - name: Check generated files
         if: matrix.name == 'x86_64'
         run: |
@@ -418,27 +418,42 @@ jobs:
           $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
           Write-Host "harness: leg=${{ matrix.name }} build=$($cv.CurrentBuild) UBR=$($cv.UBR) display=$($cv.DisplayVersion)"
       - name: Run test binaries on real Windows
+        id: native-tests
         shell: pwsh
         # The hard-link tests use the executable in the downloaded
         # artifact. Keep the working directory on the runner's drive.
         env:
           TMPDIR: ${{ runner.temp }}
-        run: >-
-          python tools/run-tests.py --artifact-root test-exes
-          --profile runtime=windows --profile target_arch=${{ matrix.arch }}
-          --profile kernel32=${{ matrix.kernel32 }}
+        run: |
+          python tools/run-tests.py --artifact-root test-exes --profile runtime=windows --profile target_arch=${{ matrix.arch }} --profile kernel32=${{ matrix.kernel32 }} |
+            Tee-Object -Variable results
+          $suiteStatus = $LASTEXITCODE
+          $debugTargets = foreach ($line in $results) {
+            if ($line -match '^(?:FAIL|TIMEOUT)\s+((?:posix-signal(?:-crossproc)?|pthread-surface|fork-fds|sh-main|util-timeutil|waitpid-overflow)\.exe)\s') {
+              $Matches[1]
+            }
+          }
+          if ($debugTargets) {
+            "debug-targets=$($debugTargets -join ',')" >> $env:GITHUB_OUTPUT
+          }
+          exit $suiteStatus
       # The intermittent posix-signal / pthread-surface crashes exit with
       # 0x80000001 (STATUS_GUARD_PAGE_VIOLATION) or 0xC0000005 and print
       # nothing first. Rerun each under cdb until one crashes and record the
       # exception, registers, stack and stack bounds, so the faulting code
       # can be found from the uploaded binaries.
       - name: Capture crash state
-        if: failure() || inputs.crash_hunt > 0
+        if: inputs.crash_hunt > 0 || (failure() && steps.native-tests.outputs.debug-targets != '')
         shell: pwsh
-        run: >-
-          tools/windows-crash-hunt.ps1 -Root test-exes -Arch ${{ matrix.arch }}
-          -Attempts ${{ inputs.crash_hunt > 0 && inputs.crash_hunt || 20 }}
-          -Tests posix-signal.exe,pthread-surface.exe,fork-fds.exe,sh-main.exe
+        env:
+          DEBUG_TARGETS: ${{ steps.native-tests.outputs.debug-targets }}
+        run: |
+          $targets = if (${{ inputs.crash_hunt > 0 && 1 || 0 }}) {
+            'posix-signal.exe', 'pthread-surface.exe', 'fork-fds.exe', 'sh-main.exe'
+          } else {
+            $env:DEBUG_TARGETS -split ','
+          }
+          tools/windows-crash-hunt.ps1 -Root test-exes -Arch ${{ matrix.arch }} -Attempts ${{ inputs.crash_hunt > 0 && inputs.crash_hunt || 20 }} -Tests $targets
       - name: Keep test binaries for crash analysis
         if: failure() || inputs.crash_hunt > 0
         uses: actions/upload-artifact@v7

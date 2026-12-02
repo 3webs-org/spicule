@@ -932,6 +932,52 @@ static void test_posix_realtime_timer_settime_gettime(void)
 }
 #endif
 
+#include <pthread.h>
+#include <signal.h>
+#include <time.h>
+
+static int timer_callback_value;
+static pthread_mutex_t timer_callback_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void record_timer_callback(union sigval value)
+{
+	pthread_mutex_lock(&timer_callback_lock);
+	timer_callback_value = value.sival_int;
+	pthread_mutex_unlock(&timer_callback_lock);
+}
+
+static void test_posix_realtime_timer_thread_notification(void)
+{
+	pthread_attr_t attr;
+	struct sigevent event = {0};
+	struct itimerspec schedule = {0};
+	struct timespec pause = {0, 1000000L};
+	timer_t timer;
+	int attempt, result, value = 0;
+
+	CHECK(pthread_attr_init(&attr) == 0);
+	CHECK(pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) == 0);
+	event.sigev_notify = SIGEV_THREAD;
+	event.sigev_notify_function = record_timer_callback;
+	event.sigev_notify_attributes = &attr;
+	event.sigev_value.sival_int = 41;
+	result = timer_create(CLOCK_REALTIME, &event, &timer);
+	CHECK(result == 0);
+	CHECK(pthread_attr_destroy(&attr) == 0);
+	if (result) return;
+	schedule.it_value.tv_nsec = 1000000L;
+	CHECK(timer_settime(timer, 0, &schedule, 0) == 0);
+	for (attempt = 0; attempt < 2000 && !value; attempt++) {
+		nanosleep(&pause, 0);
+		pthread_mutex_lock(&timer_callback_lock);
+		value = timer_callback_value;
+		pthread_mutex_unlock(&timer_callback_lock);
+	}
+	CHECK(value == 41);
+	CHECK(timer_getoverrun(timer) == 0);
+	CHECK(timer_delete(timer) == 0);
+}
+
 /* ==================================================================
  * The missing half of <sched.h> -- .../functions/sched_getparam.html,
  * sched_getscheduler.html, sched_get_priority_max.html,
@@ -1009,6 +1055,7 @@ int main(void)
 	/* tools/test-policy.py --pedantic re-decides every case.  When a
 	 * missing interface arrives, its probe stops agreeing and the fence
 	 * has to be re-adjudicated against real behaviour. */
+	if (!SPICULE_TEST_POLICY_PROBE) test_posix_realtime_timer_thread_notification();
 	if (!fails) printf("posix-realtime: all tests passed\n");
 	return fails != 0;
 }

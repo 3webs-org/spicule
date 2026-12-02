@@ -135,6 +135,19 @@ static void word_wake(int *word, int all, unsigned operation)
 	__k_ulock_wake(operation | ULF_NO_ERRNO | (all ? ULF_WAKE_ALL : 0), word, 0);
 }
 
+void __plat_shared_word_wait(volatile int *word, int expected, long long ticks)
+{
+	int result = word_wait((int *)word, expected, ticks * 100, UL_COMPARE_AND_WAIT_SHARED);
+	if (result == -EFAULT || result == -EINVAL)
+		word_wait((int *)word, expected, ticks * 100, UL_COMPARE_AND_WAIT);
+}
+
+void __plat_shared_word_wake(volatile int *word, int all)
+{
+	word_wake((int *)word, all, UL_COMPARE_AND_WAIT_SHARED);
+	word_wake((int *)word, all, UL_COMPARE_AND_WAIT);
+}
+
 static unsigned sync_operation(const struct spicule_darwin_sync *obj)
 {
 	return __atomic_load_n(&obj->shared, __ATOMIC_RELAXED)

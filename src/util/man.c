@@ -3767,6 +3767,8 @@ static int man_eqn_parse_expr(struct man_eqn_parser *p, struct man_eqn_val *out 
 withtok(heap_allocated)
 withtok(null_terminated)
 static char *man_eqn_render_line(const char *s withtok(null_terminated)) __attribute__((nonnull(1)));
+withtok(heap_allocated)
+withtok(null_terminated)
 static char *man_eqn_render_line(const char *s withtok(null_terminated))
 {
 	struct man_eqn_parser parser;

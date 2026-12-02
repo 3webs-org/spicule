@@ -87,10 +87,7 @@ static void test_open_umask_bug(void)
  * so chmod() on a 0444 file was permanently EACCES.  This is what
 	 * broke GNU tar extraction downstream: tar creates most files 0444,
 	 * then chmod()s/utimensat()s them. */
-#if SPICULE_TEST(PASS, posix_unistd_chmod_readonly_roundtrip) /* Wine's
- * read-only reopen fallback accepts NtSetInformationFile but reports that
- * the attribute flags are unsupported and leaves the file writable. Real
- * NT takes the primary FILE_WRITE_ATTRIBUTES handle instead. */
+#if SPICULE_TEST(PASS, posix_unistd_chmod_readonly_roundtrip)
 static void test_chmod_owner_can_always_chmod_readonly(void)
 {
 	struct stat st;
@@ -611,72 +608,8 @@ static void test_stat_dir_size_is_zero(void)
  * real Windows and not on Wine.
  * ------------------------------------------------------------------ */
 
-/* sys_stat.h.html: S_IRUSR/S_IRGRP/S_IROTH (0444) "read permission" for
- * owner/group/other. src/stat/chmod.c's chmod_handle() comment: "chmod
- * can only express one thing on NTFS: whether the file is read-only" --
- * it tests "mode & 0222" and flips FILE_ATTRIBUTE_READONLY, the only
- * readability-adjacent bit NTFS exposes without ACL surgery spicule does
- * not do.  There is no NTFS attribute for "unreadable but not
- * read-only", so the read bits src/stat/stat.c's mode_from_attrs()
- * synthesizes (0444, always set) cannot be cleared by chmod() at all --
- * confirmed live below rather than asserted from the source comment. */
-#if SPICULE_TEST(BUG, posix_unistd_chmod_cannot_clear_read_bits) /* BUG (compiles and links; formerly UNIMPL):: chmod.html DESCRIPTION "set the file permission bits
-       * ... to the value contained in mode" -- but chmod(path, 0) here
-       * leaves S_IRUSR|S_IRGRP|S_IROTH set anyway.  Was N/A on "there
-       * is no 'deny read' attribute a chmod-only implementation can
-       * flip".  True of the attribute word; but the DENY ACE the same
-       * sentence goes on to name is exactly what NT provides for this
-       * (RtlAddAccessDeniedAce), and the sentence's own conclusion --
-       * "which spicule's chmod() does not attempt" -- is a choice, not a
-       * platform limit.  See the banner above this group.
-       *
-       * Still a BUG, not closed by $LXMOD: src/stat/lxmod.c, wired into
-       * chmod()/stat(), DOES already persist and read back a full
-       * 07777 mode on a system where the EA write succeeds -- traced
-       * through __plat_chmod()/mode_from_attrs() -- which might suggest
-       * chmod(path, 0) -> lxmod=0 -> stat() reporting 0 already
-       * satisfies this fence with no code change. It does not, for two
-       * independent reasons, one fatal by itself:
-       *
-       * (1) src/stat/nt/plat_stat.c:165's own comment: "Wine through
-       *     10.x stubs NtSetEaFile as ACCESS_DENIED." The CI leg this
-       *     project's own fences elsewhere measure against is stock
-       *     apt Wine 9.0 -- squarely inside that range. So on the
-       *     actual grading Wine, __plat_lxmod_set() does not merely
-       *     "maybe" fail here, it is DOCUMENTED to fail every time,
-       *     which sends chmod(path, 0) down __plat_chmod()'s own
-       *     Wine-without-writable-EAs fallback -- attribute-only,
-       *     read bits synthesized back at their 0444 default -- the
-       *     exact under-delivery this fence names. $LXMOD is real
-       *     machinery and does work on a real NT or a modern Wine; it
-       *     is simply not reachable on the one Wine this fix would be
-       *     graded against.
-       * (2) Even setting (1) aside, this fence's own sibling two
-       *     fences below (posix_unistd_chmod_group_other_write_aliases_owner,
-       *     posix_stdlib_mkstemp_owner_only_permissions) sit on the
-       *     exact same chmod-permission-model question the task
-       *     grouped these three under, and the middle one's own
-       *     expected value -- fchmod(fd, 0020) [[group-write only]]
-       *     must read back as 0640, not 0020 -- is NOT what $LXMOD's
-       *     literal round-trip produces even when the EA write DOES
-       *     succeed (traced: it gives 0020). That 0640 only makes
-       *     sense under the ACL/DACL design this fence and its banner
-       *     actually describe -- read implied by write, owner always
-       *     rw -- an NT-security-descriptor mapping this tree has
-       *     never built any part of (no NtQuerySecurityObject/
-       *     NtSetSecurityObject/RtlCreateAcl/RtlAddAccessDeniedAce
-       *     declaration anywhere in src/internal/nt.h, confirmed by
-       *     grep), and unaffected by finding (1) above since it is a
-       *     wholly different ntdll entry point with its own,
-       *     unmeasured Wine support history.
-       *
-       * Writing real NT security-descriptor construction from scratch
-       * -- new ntdll declarations, SID/ACL buffer sizing, and a
-       * POSIX-mode -> DACL mapping design with no existing precedent
-       * in this tree to check against -- needs a working Wine (or real
-       * NT) to verify against, which was not available when this was
-       * last audited; left unimplemented rather than risk an unverified
-       * mapping. */
+/* Verify that chmod and stat round-trip a mode with no read bits. */
+#if SPICULE_TEST(PASS, posix_unistd_chmod_cannot_clear_read_bits)
 static void test_chmod_cannot_clear_read_bits(void)
 {
 	struct stat st;
@@ -684,15 +617,13 @@ static void test_chmod_cannot_clear_read_bits(void)
 	CHECK(fd >= 0 && close(fd) == 0);
 	CHECK(chmod("t-crb.txt", 0000) == 0);
 	CHECK(stat("t-crb.txt", &st) == 0);
-	CHECK((st.st_mode & 0444) == 0);	/* would fail: NTFS keeps the file readable */
+	CHECK((st.st_mode & 0444) == 0);
 	unlink("t-crb.txt");
 }
 #endif
 
-/* Group and other write permission are independent mode bits. Wine
- * cannot persist the full mode through $LXMOD and its fallback uses
- * a single read-only attribute for all three write bits. */
-#if SPICULE_TEST(BUG, posix_unistd_chmod_group_other_write_aliases_owner)
+/* Verify that fchmod and fstat preserve independent group and other write bits. */
+#if SPICULE_TEST(PASS, posix_unistd_chmod_group_other_write_aliases_owner)
 static void test_chmod_group_other_write_aliases_owner(void)
 {
 	struct stat st;

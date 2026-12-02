@@ -9,14 +9,17 @@
  * public-header contract; transitive ABI declarations are intentional,
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
 #include "libc.h"
 #include "plat_process.h"
 #include "plat_misc.h"
 #include "plat_fd.h"
+#include "ownership_stubs.h"
 
 /* ---- find_program.c: is this file something NT's loader can start? --- */
 
@@ -65,29 +68,81 @@ int __plat_is_program(const char *path)
 	return 0;
 }
 
-/* A fresh job for one newly-created (still-suspended) child. Job-membership
- * inheritance means every process this child goes on to spawn, at any
- * depth, automatically becomes a member of the same job, so querying it
- * after the child is reaped already accounts for the child's own CPU time
- * plus everything it spawned -- the recursive half of times.html's
- * tms_cutime/tms_cstime clause.
- *
- * Best-effort: __PLAT_HANDLE_NULL on any failure degrades
- * __plat_process_times() back to a bare per-process ProcessTimes query,
- * never a spawn/fork failure. */
-static HANDLE create_child_job(HANDLE process)
-{
-	OBJECT_ATTRIBUTES oa;
-	HANDLE job;
+/* The parent keeps the section alive until wait consumes the child.
+ * Spicule children write their accumulated reaped-child usage to it.
+ * Process creation time distinguishes later processes that reuse a PID. */
+struct reaped_times {
+	unsigned long long kernel;
+	unsigned long long user;
+};
 
-	InitializeObjectAttributes(&oa, 0, 0, 0, 0);
-	if (!NT_SUCCESS(NtCreateJobObject(&job, JOB_OBJECT_ALL_ACCESS, &oa)))
+static int child_usage_name(HANDLE process, int pid, WCHAR name[96])
+    __attribute__((nonnull(3)));
+static int child_usage_name(HANDLE process, int pid, WCHAR name[96])
+{
+	KERNEL_USER_TIMES times;
+	char ascii[96];
+	int n, i;
+
+	if (!NT_SUCCESS(NtQueryInformationProcess(process, ProcessTimes,
+	                                         &times, sizeof times, 0)))
+		return -1;
+	n = snprintf(ascii, sizeof ascii, "\\BaseNamedObjects\\spicule-reaped.%08x.%016llx",
+	             (unsigned)pid, (unsigned long long)times.CreateTime);
+	if (n < 0 || n >= (int)sizeof ascii) return -1;
+	for (i = 0; i <= n; i++) name[i] = (WCHAR)(unsigned char)ascii[i];
+	return 0;
+}
+
+static HANDLE create_child_usage(HANDLE process, int pid)
+{
+	WCHAR name[96];
+	UNICODE_STRING us;
+	OBJECT_ATTRIBUTES oa;
+	LARGE_INTEGER bytes = sizeof(struct reaped_times);
+	HANDLE section;
+
+	if (child_usage_name(process, pid, name) < 0) return 0;
+	RtlInitUnicodeString(&us, name);
+	InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE, 0, 0);
+	if (!NT_SUCCESS(NtCreateSection(&section, SECTION_MAP_READ, &oa,
+	                               &bytes, PAGE_READWRITE, SEC_COMMIT, 0)))
 		return 0;
-	if (!NT_SUCCESS(NtAssignProcessToJobObject(job, process))) {
-		NtClose(job);
+	return section;
+}
+
+static struct reaped_times *map_child_usage(HANDLE section, ULONG protection)
+{
+	PVOID base = 0;
+	SIZE_T size = sizeof(struct reaped_times);
+
+	if (!NT_SUCCESS(NtMapViewOfSection(section, NtCurrentProcess(), &base,
+	                                   0, 0, 0, &size, ViewUnmap, 0, protection)))
 		return 0;
-	}
-	return job;
+	return base;
+}
+
+void __plat_process_publish_times(unsigned long long kernel, unsigned long long user)
+{
+	WCHAR name[96];
+	UNICODE_STRING us;
+	OBJECT_ATTRIBUTES oa;
+	HANDLE section;
+	struct reaped_times *usage;
+	int saved_errno = errno;
+	int pid = getpid();
+
+	errno = saved_errno;
+	if (child_usage_name(NtCurrentProcess(), pid, name) < 0) return;
+	RtlInitUnicodeString(&us, name);
+	InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE, 0, 0);
+	if (!NT_SUCCESS(NtOpenSection(&section, SECTION_MAP_READ | SECTION_MAP_WRITE, &oa))) return;
+	usage = map_child_usage(section, PAGE_READWRITE);
+	NtClose(section);
+	if (!usage) return;
+	usage->kernel = kernel;
+	usage->user = user;
+	NtUnmapViewOfSection(NtCurrentProcess(), usage);
 }
 
 /* ---- fork.c: RtlCloneUserProcess and NtResumeThread ------------------- */
@@ -114,11 +169,8 @@ int __plat_process_fork(struct __plat_fork_result *out)
 
 	out->process = info.Process;
 	out->thread = info.Thread;
-	/* Still suspended (CREATE_SUSPENDED above): this is the window
-	 * create_child_job()'s own comment describes, before fork.c ever
-	 * calls __plat_thread_resume() on out->thread. */
-	out->job = create_child_job(info.Process);
 	out->pid = (int)(ULONG_PTR)info.ClientId.UniqueProcess;
+	out->usage = create_child_usage(info.Process, out->pid);
 	return __PLAT_FORK_PARENT;
 }
 
@@ -160,35 +212,22 @@ int __plat_process_exit_code(__plat_handle_t h, int *code)
 	return 0;
 }
 
-int __plat_process_times(__plat_handle_t h, __plat_handle_t job,
+int __plat_process_times(__plat_handle_t h, __plat_handle_t accounting,
                           unsigned long long *ktime100ns, unsigned long long *utime100ns)
 {
 	KERNEL_USER_TIMES kt;
-	NTSTATUS st;
+	NTSTATUS st = NtQueryInformationProcess(h, ProcessTimes, &kt, sizeof kt, 0);
+	struct reaped_times *usage;
 
-	/* job's own comment (plat_process.h) and create_child_job()'s
-	 * (above) explain why this total already includes `h`'s own CPU
-	 * time -- `h` is itself a member of `job` -- plus everything `h`
-	 * spawned before it exited, which a bare ProcessTimes query on `h`
-	 * alone cannot see at all. Tried first, not merged with the
-	 * ProcessTimes query below: the job's own accounting already
-	 * subsumes `h`'s, so adding both would double-count `h`'s own
-	 * share. */
-	if (job) {
-		JOBOBJECT_BASIC_ACCOUNTING_INFORMATION jai;
-		st = NtQueryInformationJobObject(job, JobObjectBasicAccountingInformation,
-		                                 &jai, sizeof jai, 0);
-		if (NT_SUCCESS(st)) {
-			*ktime100ns = (unsigned long long)jai.TotalKernelTime;
-			*utime100ns = (unsigned long long)jai.TotalUserTime;
-			return 0;
-		}
-	}
-
-	st = NtQueryInformationProcess(h, ProcessTimes, &kt, sizeof kt, 0);
 	if (!NT_SUCCESS(st)) return __set_errno_status(st);
 	*ktime100ns = (unsigned long long)kt.KernelTime;
 	*utime100ns = (unsigned long long)kt.UserTime;
+	usage = accounting ? map_child_usage(accounting, PAGE_READONLY) : 0;
+	if (usage) {
+		*ktime100ns += usage->kernel;
+		*utime100ns += usage->user;
+		NtUnmapViewOfSection(NtCurrentProcess(), usage);
+	}
 	return 0;
 }
 
@@ -356,6 +395,8 @@ static WCHAR *build_env_block(char *const envp[])
 	for (i = 0; envp && envp[i]; i++) {
 		size_t wl, extra, nc;
 		WCHAR *w;
+		/* Each nonnull envp entry is a caller-supplied C string. */
+		unsafe_assume_string_terminated(envp[i]);
 		if (!envp[i][0] || !strchr(envp[i], '=')) continue;
 		w = __utf8_to_utf16(envp[i], &wl);
 		if (!w) { free(blk); return 0; }
@@ -407,7 +448,7 @@ static HANDLE closed_placeholder(HANDLE *out)
 
 int __plat_process_spawn(const char *path, char *const argv[], char *const envp[], // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
                          const __plat_handle_t std[3], __plat_handle_t *out_process,
-                         __plat_handle_t *out_job)
+                         __plat_handle_t *out_usage)
 {
 	struct __ntpath np;
 	__plat_handle_t inherited_std[3] = { std[0], std[1], std[2] };
@@ -519,11 +560,8 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 		goto out;
 	}
 
-	/* Still suspended (RtlCreateUserProcess always hands the initial
-	 * thread back that way): create_child_job()'s own comment explains
-	 * why this has to happen in this window, before the resume just
-	 * below ever lets the child run an instruction. */
-	*out_job = create_child_job(info.Process);
+	pid = (int)(ULONG_PTR)info.ClientId.UniqueProcess;
+	*out_usage = create_child_usage(info.Process, pid);
 	/* src/process/posix_spawn.c's POSIX_SPAWN_SETSCHEDPARAM/
 	 * POSIX_SPAWN_SETSCHEDULER, same window, same reason: this is the
 	 * last point this library ever has a handle to the child before it
@@ -541,7 +579,6 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	}
 	NtResumeThread(info.Thread, 0);
 	NtClose(info.Thread);
-	pid = (int)(ULONG_PTR)info.ClientId.UniqueProcess;
 	*out_process = info.Process;
 
 out:

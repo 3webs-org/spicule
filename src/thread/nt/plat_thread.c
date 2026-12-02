@@ -48,6 +48,46 @@ static void build_object_attributes(const char *ascii, OBJECT_ATTRIBUTES *oa,
 
 /* ---- waiting -------------------------------------------------------- */
 
+static PVOID address_wait_export(const char *name)
+{
+	UNICODE_STRING module;
+	USHORT length = (USHORT)strlen(name);
+	ANSI_STRING symbol = {length, length + 1, (char *)name};
+	PVOID ntdll, address;
+	RtlInitUnicodeString(&module, L"ntdll.dll");
+	if (!NT_SUCCESS(LdrGetDllHandle(0, 0, &module, &ntdll)) ||
+	    !NT_SUCCESS(LdrGetProcedureAddress(ntdll, &symbol, 0, &address))) return 0;
+	return address;
+}
+
+void __plat_shared_word_wait(volatile int *word, int expected, long long ticks)
+{
+	typedef NTSTATUS (NTAPI *wait_fn)(volatile void *, void *, SIZE_T, LARGE_INTEGER *);
+	static __thread wait_fn wait;
+	static __thread int resolved;
+	LARGE_INTEGER timeout = -ticks;
+	if (!resolved) {
+		wait = (wait_fn)address_wait_export("RtlWaitOnAddress");
+		resolved = 1;
+	}
+	if (wait) wait(word, &expected, sizeof expected, &timeout);
+	else NtDelayExecution(FALSE, &timeout);
+}
+
+void __plat_shared_word_wake(volatile int *word, int all)
+{
+	typedef void (NTAPI *wake_fn)(void *);
+	static __thread wake_fn wake_one, wake_all;
+	static __thread int resolved;
+	if (!resolved) {
+		wake_one = (wake_fn)address_wait_export("RtlWakeAddressSingle");
+		wake_all = (wake_fn)address_wait_export("RtlWakeAddressAll");
+		resolved = 1;
+	}
+	wake_fn wake = all ? wake_all : wake_one;
+	if (wake) wake((void *)word);
+}
+
 int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 	long long relative_ticks)
 {

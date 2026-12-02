@@ -11,6 +11,14 @@ struct owned_text {
 	char *text withtok(heap_allocated);
 };
 
+char *return_detached_text(struct owned_text *owner)
+{
+	char *text = owner->text;
+	if (!text) return 0;
+	owner->text = 0;
+	return text; /* allocation-lifetime-expect: ownership is not declared on this return */
+}
+
 /* src/util/sort.c's old -u pass: an element copied into another slot
  * still holds the same allocation, so releasing both slots frees it
  * twice. */

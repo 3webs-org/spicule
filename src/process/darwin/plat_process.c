@@ -68,7 +68,7 @@ int __plat_process_fork(struct __plat_fork_result *out)
 	}
 	out->process = box_pid(pid);
 	out->thread = __PLAT_HANDLE_NULL;
-	out->job = __PLAT_HANDLE_NULL;
+	out->usage = __PLAT_HANDLE_NULL;
 	out->pid = pid;
 	return __PLAT_FORK_PARENT;
 }
@@ -148,11 +148,11 @@ int __plat_process_exit_code(__plat_handle_t h, int *code)
 	return 0;
 }
 
-int __plat_process_times(__plat_handle_t h, __plat_handle_t job,
+int __plat_process_times(__plat_handle_t h, __plat_handle_t usage,
                          unsigned long long *ktime100ns, unsigned long long *utime100ns)
 {
 	struct reap_entry *e = reap_find(unbox_pid(h));
-	(void)job;
+	(void)usage;
 	if (!e) { errno = ECHILD; return -1; }
 	*ktime100ns = e->ktime100ns;
 	*utime100ns = e->utime100ns;
@@ -238,7 +238,7 @@ _Noreturn static void spawn_child(int pipe_w, const char *path, char *const argv
 
 int __plat_process_spawn(const char *path, char *const argv[], char *const envp[],
                          const __plat_handle_t std[3], __plat_handle_t *out_process,
-                         __plat_handle_t *out_job)
+                         __plat_handle_t *out_usage)
 {
 	__plat_handle_t rp, wp;
 	int pipe_r, pipe_w, pid, e = 0, nice_value = -1;
@@ -278,7 +278,7 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 		return -1;
 	}
 	*out_process = box_pid(pid);
-	*out_job = __PLAT_HANDLE_NULL;
+	*out_usage = __PLAT_HANDLE_NULL;
 	return pid;
 }
 

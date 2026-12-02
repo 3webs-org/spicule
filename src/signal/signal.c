@@ -859,6 +859,15 @@ int kill(pid_t pid, int sig)
 #endif
 	}
 	if (!sig) { if (!c) __plat_close(h); return 0; }
+#ifdef _WIN32
+	if (sig == SIGKILL) {
+		/* A stopped process cannot acknowledge a request on its signal
+		 * pipe. SIGKILL has no handler and must terminate it directly. */
+		int r = __plat_kill_terminate(h, __ENCODE_SIGNAL_EXIT(sig));
+		if (!c) __plat_close(h);
+		return r;
+	}
+#endif
 	if (sig == SIGSTOP) {
 		int changed = sig_job_control(c, h, sig);
 		if (changed > 0) __sigchld_job_control(c, sig);
@@ -1345,17 +1354,6 @@ int sigpause(int sig)
  * fault on its own thread, which is the only case tested. If the query
  * itself fails, SEGV_MAPERR is the honest fallback ("cannot even ask" is
  * closer to "not mapped" than to "mapped but protected"). */
-/* The backend classifies raw NT state. The mapping registry supplies the
- * one distinction NT state cannot: a lazy PROT_NONE mmap is reserved but
- * still mapped in POSIX terms. */
-static int segv_code(void *addr)
-{
-	int code = __plat_segv_code(addr);
-	if (code == SEGV_MAPERR && __mman_address_is_live(addr))
-		return SEGV_ACCERR;
-	return code;
-}
-
 /* NT exceptions mapped to synchronous signals, with the si_code that
  * names each fault precisely -- siginfo_t DESCRIPTION requires a
  * fault-specific value here, not a generic SI_KERNEL, for SIGILL/SIGFPE/
@@ -1385,12 +1383,16 @@ static LONG NTAPI exception_handler(EXCEPTION_POINTERS *ep)
 		 * identical pattern). */
 		void *addr = unsafe_assume_valid_pointer(
 		    (void *)ep->ExceptionRecord->ExceptionInformation[1]);
-		code = segv_code(addr);
+		code = __plat_segv_code(addr);
 		if (code == SEGV_MAPERR && __mman_fault_is_object_error(addr)) {
 			sig = SIGBUS;
 			code = BUS_OBJERR;
 		} else {
 			sig = SIGSEGV;
+			/* A lazy PROT_NONE map is reserved in NT and mapped
+			 * in POSIX. Classify it after testing file backing. */
+			if (code == SEGV_MAPERR && __mman_address_is_live(addr))
+				code = SEGV_ACCERR;
 		}
 		break;
 	}

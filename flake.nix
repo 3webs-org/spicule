@@ -280,6 +280,127 @@
               hash = "sha256-0WApht2wtfugN0lby3wbZPcqov1BTodGQMCDIlJ+D2E=";
             };
             patches = [
+              (pkgs.writeText "wine-unix-datagram-pair.patch" ''
+                --- a/include/wine/afd.h
+                +++ b/include/wine/afd.h
+                @@ -395,6 +395,7 @@
+                 #define IOCTL_AFD_WINE_SET_TCP_KEEPCNT                  WINE_AFD_IOC(302)
+                 #define IOCTL_AFD_WINE_GET_TCP_KEEPINTVL                WINE_AFD_IOC(303)
+                 #define IOCTL_AFD_WINE_SET_TCP_KEEPINTVL                WINE_AFD_IOC(304)
+                +#define IOCTL_AFD_WINE_SOCKETPAIR_DGRAM                WINE_AFD_IOC(305)
+
+                 struct afd_iovec
+                 {
+                --- a/server/sock.c
+                +++ b/server/sock.c
+                @@ -2513,12 +2513,95 @@
+                     return req;
+                 }
+
+                +/* Turn two fresh control endpoints into an anonymous Unix datagram pair.
+                + * The kernel accounts for queued datagrams and makes a full queue block
+                + * its sender. Both endpoints retain their original Windows handles. */
+                +static void socketpair_dgram( struct sock *first )
+                +{
+                +    const obj_handle_t *other = get_req_data();
+                +    struct sock *socks[2];
+                +    struct fd *fds[2];
+                +    int pair[2], i, flags;
+                +    socklen_t len;
+                +
+                +    if (get_req_data_size() != sizeof(*other) || first->family)
+                +    {
+                +        set_error( STATUS_INVALID_PARAMETER );
+                +        return;
+                +    }
+                +
+                +    socks[0] = first;
+                +    if (!(socks[1] = (struct sock *)get_handle_obj( current->process, *other,
+                +                                                  FILE_READ_DATA | FILE_WRITE_DATA, &sock_ops )))
+                +        return;
+                +    if (socks[1] == first || socks[1]->family)
+                +    {
+                +        set_error( STATUS_INVALID_PARAMETER );
+                +        goto done;
+                +    }
+                +    if (socketpair( AF_UNIX, SOCK_DGRAM, 0, pair ) < 0)
+                +    {
+                +        set_error( sock_get_ntstatus( errno ) );
+                +        goto done;
+                +    }
+                +    for (i = 0; i < 2; i++)
+                +    {
+                +        if ((flags = fcntl( pair[i], F_GETFL )) < 0 ||
+                +            fcntl( pair[i], F_SETFL, flags | O_NONBLOCK ) < 0)
+                +        {
+                +            set_error( sock_get_ntstatus( errno ) );
+                +            close( pair[0] );
+                +            close( pair[1] );
+                +            goto done;
+                +        }
+                +    }
+                +    if (!(fds[0] = create_anonymous_fd( &sock_fd_ops, pair[0], &first->obj,
+                +                                       get_fd_options( first->fd ) )))
+                +    {
+                +        close( pair[1] );
+                +        goto done;
+                +    }
+                +    if (!(fds[1] = create_anonymous_fd( &sock_fd_ops, pair[1], &socks[1]->obj,
+                +                                       get_fd_options( socks[1]->fd ) )))
+                +    {
+                +        release_object( fds[0] );
+                +        goto done;
+                +    }
+                +    for (i = 0; i < 2; i++)
+                +    {
+                +        struct sock *sock = socks[i];
+                +
+                +        release_object( sock->fd );
+                +        sock->fd = fds[i];
+                +        sock->state = SOCK_CONNECTIONLESS;
+                +        sock->type = WS_SOCK_DGRAM;
+                +        sock->family = WS_AF_UNIX;
+                +        sock->bound = 1;
+                +        sock->addr.addr.sa_family = sock->peer_addr.addr.sa_family = WS_AF_UNIX;
+                +        sock->addr_len = sock->peer_addr_len = sizeof(sock->addr.addr.sa_family);
+                +        len = sizeof(sock->sndbuf);
+                +        getsockopt( pair[i], SOL_SOCKET, SO_SNDBUF, &sock->sndbuf, &len );
+                +        len = sizeof(sock->rcvbuf);
+                +        getsockopt( pair[i], SOL_SOCKET, SO_RCVBUF, &sock->rcvbuf, &len );
+                +        allow_fd_caching( sock->fd );
+                +    }
+                +
+                +done:
+                +    release_object( socks[1] );
+                +}
+                +
+                 static void sock_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
+                 {
+                     struct sock *sock = get_fd_user( fd );
+                     int unix_fd = -1;
+
+                     assert( sock->obj.ops == &sock_ops );
+                +
+                +    if (code == IOCTL_AFD_WINE_SOCKETPAIR_DGRAM)
+                +    {
+                +        socketpair_dgram( sock );
+                +        return;
+                +    }
+
+                     if (code != IOCTL_AFD_WINE_CREATE && code != IOCTL_AFD_POLL && (unix_fd = get_unix_fd( fd )) < 0)
+                         return;
+                @@ -4345,5 +4428,9 @@
+                          * available, the current request won't be immediately satiable.
+                          */
+                -        if ((!force_async && sock->nonblocking) || check_fd_events( sock->fd, POLLOUT ))
+                +        /* Unix datagram POLLOUT uses a lower watermark than sendmsg().
+                +         * Try the send before queueing it so the kernel decides whether
+                +         * this datagram actually fits. */
+                +        if (sock->family == WS_AF_UNIX || (!force_async && sock->nonblocking) ||
+                +            check_fd_events( sock->fd, POLLOUT ))
+                         {
+                             /* Give the client opportunity to complete synchronously.
+              '')
               (pkgs.writeText "wine-pe-tls-alignment.patch" ''
                 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
                 --- a/dlls/ntdll/loader.c
@@ -377,6 +498,81 @@
                          RtlFreeHeap( GetProcessHeap(), 0, pointers );
                      }
                      RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 2 );
+              '')
+              (pkgs.writeText "wine-query-file-lock.patch" ''
+                --- a/server/fd.c
+                +++ b/server/fd.c
+                @@ -2642,11 +2642,70 @@
+                     }
+                 }
+
+                +#define FSCTL_WINE_QUERY_FILE_LOCK 0x00092000
+                +
+                +/* Look up a POSIX-style conflict without placing or releasing any lock. */
+                +static void query_file_lock( struct fd *fd )
+                +{
+                +    struct
+                +    {
+                +        file_pos_t start, length;
+                +        unsigned int exclusive, reserved;
+                +    } request;
+                +    struct
+                +    {
+                +        file_pos_t start, length;
+                +        process_id_t owner;
+                +        unsigned int exclusive;
+                +    } reply = {0};
+                +    struct file_lock *lock;
+                +    file_pos_t end;
+                +
+                +    if (!fd->inode)
+                +    {
+                +        set_error( STATUS_INVALID_DEVICE_REQUEST );
+                +        return;
+                +    }
+                +    if (get_req_data_size() != sizeof(request))
+                +    {
+                +        set_error( STATUS_INVALID_PARAMETER );
+                +        return;
+                +    }
+                +    if (get_reply_max_size() < sizeof(reply))
+                +    {
+                +        set_error( STATUS_BUFFER_TOO_SMALL );
+                +        return;
+                +    }
+                +    memcpy( &request, get_req_data(), sizeof(request) );
+                +    end = request.length ? request.start + request.length : 0;
+                +    if (request.length && end < request.start)
+                +    {
+                +        set_error( STATUS_INVALID_PARAMETER );
+                +        return;
+                +    }
+                +    LIST_FOR_EACH_ENTRY( lock, &fd->inode->locks, struct file_lock, inode_entry )
+                +    {
+                +        if (lock->process == current->process || (!request.exclusive && lock->shared) ||
+                +            !lock_overlaps( lock, request.start, end ))
+                +            continue;
+                +        reply.start = lock->start;
+                +        reply.length = lock->end ? lock->end - lock->start : 0;
+                +        reply.owner = get_process_id( lock->process );
+                +        reply.exclusive = !lock->shared;
+                +        break;
+                +    }
+                +    set_reply_data( &reply, sizeof(reply) );
+                +}
+                +
+                 /* default ioctl() routine */
+                 void default_fd_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
+                 {
+                     switch(code)
+                     {
+                +    case FSCTL_WINE_QUERY_FILE_LOCK:
+                +        query_file_lock( fd );
+                +        break;
+                +
+                     case FSCTL_DISMOUNT_VOLUME:
+                         unmount_device( fd );
+                         break;
               '')
               (pkgs.writeText "wine-process-owned-file-locks.patch" ''
                 diff --git a/server/fd.c b/server/fd.c
