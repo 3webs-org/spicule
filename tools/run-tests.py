@@ -153,7 +153,11 @@ def report(result: Result, timeout: int) -> None:
         suffix = f" (rc={result.returncode})"
     print(f"{result.outcome:<7} {result.executable.name}{suffix}")
     if result.outcome not in {"PASS"} and result.output:
-        for line in result.output.splitlines()[-40:]:
+        lines = result.output.splitlines()
+        for line in lines[:-40]:
+            if line.startswith("FAIL "):
+                print(f"        {line}")
+        for line in lines[-40:]:
             print(f"        {line}")
         return
     # A passing test's output is normally noise.  It is not noise when the
