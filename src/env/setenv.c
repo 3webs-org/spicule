@@ -7,16 +7,14 @@
 #include "libc.h"
 
 
-/* Strings put in the environment by setenv/putenv are ours to free; the
+/* Strings put in the environment by setenv are ours to free; the
  * ones crt1 built are too, since all of them were malloc'd.  Strings
  * given to putenv belong to the caller and are tracked so that they are
  * never freed. */
 static char **putenv_strings withtok(heap_allocated);
 static size_t nputenv;
 
-/* s is required: both call sites below pass *e straight from
- * __env_find's return, which is only ever a slot this file's own
- * name_eq-driven search already found truthy (`*e`, i.e. non-null). */
+/* The callers only ask about existing environment entries. */
 static int is_putenv(char *s) __attribute__((nonnull(1)));
 static int is_putenv(char *s)
 {
@@ -92,22 +90,29 @@ int putenv(char *s)
 
 int unsetenv(const char *name)
 {
-	size_t l, remaining;
+	size_t l = 0;
+	char **out, **entry;
+	char *matched;
+	const char *end = name;
 	if (!name) { errno = EINVAL; return -1; }
-	l = strcspn(name, "=");
-	if (!l || name[l]) { errno = EINVAL; return -1; }
-	/* Each pass removes one entry, so the initial environment size is an
-	 * exact upper bound even when an inherited environment contains the
-	 * same name more than once. */
-	for (remaining = env_count(); remaining > 0; remaining--) {
-		char **p = __env_find(name, l);
-		if (!p) break;
-		if (!is_putenv(*p)) free(*p);
-		do {
-			p[0] = p[1];
-			p++;
-		} while (*p);
+	while (*end && *end != '=') { end++; l++; }
+	if (!l || *end) { errno = EINVAL; return -1; }
+	out = __env_find(name, l);
+	if (!out || !*out) return 0;
+	/* name can point into an entry this call removes. Use the first
+	 * match's name and release that entry only after all comparisons. */
+	matched = *out;
+	for (entry = out + 1; *entry; entry++) {
+		char *current = *entry;
+		if (current == matched) continue;
+		if (__env_name_matches(current, matched, l)) {
+			if (!is_putenv(current)) free(current);
+		} else {
+			*out++ = current;
+		}
 	}
+	*out = 0;
+	if (!is_putenv(matched)) free(matched);
 	return 0;
 }
 

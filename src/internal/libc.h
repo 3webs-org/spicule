@@ -69,6 +69,8 @@ int __verify_ldbl_layout(void);
  * already-checked name); owned is deliberately left unmarked, since NULL
  * is its documented, legitimate "no ownership to transfer" value. */
 char **__env_find(const char *name, size_t l) __attribute__((nonnull(1)));
+int __env_name_matches(const char *entry, const char *name, size_t length)
+    __attribute__((nonnull(1, 2)));
 int __putenv(char *s, size_t l, char *owned) __attribute__((nonnull(1)));
 
 PTEB __teb(void) __attribute__((returns_nonnull)); /* this thread's TEB */

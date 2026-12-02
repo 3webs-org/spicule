@@ -9,13 +9,9 @@
 /* Windows environment names are case-insensitive, and a program asking
  * for "PATH" must find "Path", which is how Windows spells it.
  *
- * entry/name are both required: __env_find's only caller of this helper
- * already checked *entry truthy (the loop's own `*entry` condition) before
- * passing it as entry, and name is __env_find's own now-nonnull parameter
- * (see src/internal/libc.h). */
-static int name_eq(const char *entry, const char *name, size_t name_length)
-    __attribute__((nonnull(1, 2)));
-static int name_eq(const char *entry, const char *name, size_t name_length) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+ * The entry has the environment's name=value form, while the lookup
+ * name is identified by its length. */
+int __env_name_matches(const char *entry, const char *name, size_t name_length) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	size_t i;
 	for (i = 0; i < name_length; i++) {
@@ -33,7 +29,7 @@ char **__env_find(const char *name, size_t l)
 	char **e;
 	if (!__environ) return 0;
 	for (e = __environ; *e; e++)
-		if (name_eq(*e, name, l)) return e;
+		if (__env_name_matches(*e, name, l)) return e;
 	return 0;
 }
 
