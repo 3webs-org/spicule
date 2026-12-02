@@ -377,9 +377,10 @@ struct patchfile {
 	struct edcmd *eds withtok(heap_allocated); size_t neds, ecap;
 };
 
-static int patchfile_push_hunk(struct patchfile *pf, const struct hunk *h) __attribute__((nonnull(1, 2)));
-static int patchfile_push_hunk(struct patchfile *pf, const struct hunk *h)
+static struct hunk *patchfile_add_hunk(struct patchfile *pf) __attribute__((nonnull(1)));
+static struct hunk *patchfile_add_hunk(struct patchfile *pf)
 {
+	struct hunk *slot;
 	if (pf->nhunks >= pf->hcap) {
 		size_t newcap;
 		struct hunk *g;
@@ -388,8 +389,9 @@ static int patchfile_push_hunk(struct patchfile *pf, const struct hunk *h)
 		if (!g) return 0;
 		pf->hunks = g; pf->hcap = newcap;
 	}
-	pf->hunks[pf->nhunks++] = *h;
-	return 1;
+	slot = &pf->hunks[pf->nhunks++];
+	memset(slot, 0, sizeof *slot);
+	return slot;
 }
 
 static struct edcmd *patchfile_add_ed(struct patchfile *pf) __attribute__((nonnull(1)));
@@ -407,18 +409,6 @@ static struct edcmd *patchfile_add_ed(struct patchfile *pf)
 	slot = &pf->eds[pf->neds++];
 	memset(slot, 0, sizeof *slot);
 	return slot;
-}
-
-/* Same as patchfile_push_hunk(), except a failed push also frees `h` --
- * every one of this function's call sites (the three format-specific
- * section parsers below) immediately returns 0 in that case anyway, so
- * the cleanup belongs here rather than repeated at each call site. */
-static int push_hunk_checked(struct patchfile *pf, struct hunk *h) __attribute__((nonnull(1, 2)));
-static int push_hunk_checked(struct patchfile *pf, struct hunk *h)
-{
-	if (patchfile_push_hunk(pf, h)) return 1;
-	free_hunk(h);
-	return 0;
 }
 
 static void free_patchfile(struct patchfile *pf) __attribute__((nonnull(1)));
@@ -646,9 +636,8 @@ static int parse_normal_section(struct linebuf *L, size_t *ip, struct patchfile 
 {
 	pf->fmt = FMT_NORMAL;
 	while (*ip < L->n && is_normal_header_line(&L->v[*ip])) {
-		struct hunk h = {0};
-		if (!parse_normal_hunk(L, ip, &h)) { free_hunk(&h); return 0; }
-		if (!push_hunk_checked(pf, &h)) return 0;
+		struct hunk *h = patchfile_add_hunk(pf);
+		if (!h || !parse_normal_hunk(L, ip, h)) return 0;
 	}
 	return pf->nhunks > 0;
 }
@@ -704,9 +693,8 @@ static int parse_unified_section(struct linebuf *L, size_t *ip, struct patchfile
 	(*ip)++;
 	pf->fmt = FMT_UNIFIED;
 	while (*ip < L->n && starts_with(&L->v[*ip], "@@ -")) {
-		struct hunk h = {0};
-		if (!parse_unified_hunk(L, ip, &h)) { free_hunk(&h); return 0; }
-		if (!push_hunk_checked(pf, &h)) return 0;
+		struct hunk *h = patchfile_add_hunk(pf);
+		if (!h || !parse_unified_hunk(L, ip, h)) return 0;
 	}
 	return pf->nhunks > 0;
 }
@@ -788,15 +776,13 @@ static int parse_context_hunk(struct linebuf *L, size_t *ip, struct hunk *h)
 	memset(&newb, 0, sizeof newb);
 	if (!parse_ctx_side_lines(L, ip, &newb, 0)) { free_hunk(&oldb); free_hunk(&newb); return 0; }
 
-	memset(h, 0, sizeof *h);
 	h->old_start = olo; h->old_count = ohi >= olo ? ohi - olo + 1 : 0;
 	h->new_start = nlo; h->new_count = nhi >= nlo ? nhi - nlo + 1 : 0;
 	h->old_no_nl = oldb.old_no_nl; h->new_no_nl = newb.new_no_nl;
 
 	ok = merge_context_sides(h, &oldb, &newb);
 	free_hunk(&oldb); free_hunk(&newb);
-	if (!ok) { free_hunk(h); return 0; }
-	return 1;
+	return ok;
 }
 
 static int parse_context_section(struct linebuf *L, size_t *ip, struct patchfile *pf) __attribute__((nonnull(1, 2, 3)));
@@ -810,9 +796,8 @@ static int parse_context_section(struct linebuf *L, size_t *ip, struct patchfile
 	(*ip)++;
 	pf->fmt = FMT_CONTEXT;
 	while (*ip < L->n && is_all_stars(&L->v[*ip])) {
-		struct hunk h;
-		if (!parse_context_hunk(L, ip, &h)) return 0;
-		if (!push_hunk_checked(pf, &h)) return 0;
+		struct hunk *h = patchfile_add_hunk(pf);
+		if (!h || !parse_context_hunk(L, ip, h)) return 0;
 	}
 	return pf->nhunks > 0;
 }
