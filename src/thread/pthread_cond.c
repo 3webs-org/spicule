@@ -394,7 +394,7 @@ static int shared_cond_wait(struct cond_data *data,
 	}
 	pthread_cleanup_pop(0);
 	if (unlocked) {
-		lock_error = pthread_mutex_lock(cleanup.mutex);
+		lock_error = pthread_mutex_lock(mutex);
 		pthread_setcancelstate(old_state, 0);
 	}
 	return lock_error ? lock_error : result;
