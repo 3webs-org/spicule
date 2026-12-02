@@ -248,6 +248,8 @@ static void cond_wait_cleanup(void *argument)
 }
 
 static int shared_cond_pause(struct cond_shared *shared, unsigned generation,
+	clockid_t clock, const struct timespec *absolute) __attribute__((nonnull(1)));
+static int shared_cond_pause(struct cond_shared *shared, unsigned generation,
 	clockid_t clock, const struct timespec *absolute)
 {
 	long long ticks = PTHREAD_SHARED_WAIT_LIMIT_TICKS;
@@ -291,7 +293,7 @@ static int shared_cond_notified(struct cond_shared *shared, unsigned signals, un
 
 static int shared_cond_wait(struct cond_data *data,
 	pthread_mutex_t *mutex withtok(pthread_mutex_locked), const struct timespec *absolute)
-	lock_requires_held_on_entry(1);
+	__attribute__((nonnull(1, 2))) lock_requires_held_on_entry(1);
 static int shared_cond_wait(struct cond_data *data,
 	pthread_mutex_t *mutex withtok(pthread_mutex_locked), const struct timespec *absolute)
 {
@@ -302,8 +304,8 @@ static int shared_cond_wait(struct cond_data *data,
 	int unlocked = 0;
 
 	cleanup.cond = data;
-	cleanup.mutex = mutex;
 	cleanup.mutex_held = 1;
+	__pthread_cancel_defer_enter();
 	__pthread_shared_lock(&shared->guard);
 	shared->waiters++;
 	signals = shared_generation(&shared->signals);
@@ -313,7 +315,11 @@ static int shared_cond_wait(struct cond_data *data,
 	lock_error = pthread_mutex_unlock(mutex);
 	if (!lock_error) {
 		unlocked = 1;
+		cleanup.mutex = mutex;
 		cleanup.mutex_held = 0;
+	}
+	__pthread_cancel_defer_leave();
+	if (unlocked) {
 		for (;;) {
 			unsigned generation = shared_generation(&shared->signals);
 			if (shared_cond_notified(shared, signals, broadcasts)) {
@@ -330,7 +336,7 @@ static int shared_cond_wait(struct cond_data *data,
 	 * the application mutex. The broadcaster may still hold that mutex. */
 	shared_cond_unsubscribe(shared);
 	if (unlocked) {
-		lock_error = pthread_mutex_lock(mutex);
+		lock_error = pthread_mutex_lock(cleanup.mutex);
 		pthread_setcancelstate(old_state, 0);
 	}
 	return lock_error ? lock_error : result;

@@ -121,7 +121,10 @@ static int owned_by(const struct mutex_data *data, struct __pthread *thread)
 	return data->owner == thread && data->owner_pid == getpid();
 }
 
-static void lock_mutex_data(struct mutex_data *data) __attribute__((nonnull(1)));
+/* Clang's thread-safety attributes cannot express which lock protects an
+ * object when the choice depends on its process-sharing attribute. */
+static void lock_mutex_data(struct mutex_data *data)
+	__attribute__((nonnull(1))) SPICULE_NO_THREAD_SAFETY_ANALYSIS;
 static void lock_mutex_data(struct mutex_data *data)
 {
 	if (data->pshared == PTHREAD_PROCESS_SHARED)
@@ -130,7 +133,8 @@ static void lock_mutex_data(struct mutex_data *data)
 		__plat_fast_lock();
 }
 
-static void unlock_mutex_data(struct mutex_data *data) __attribute__((nonnull(1)));
+static void unlock_mutex_data(struct mutex_data *data)
+	__attribute__((nonnull(1))) SPICULE_NO_THREAD_SAFETY_ANALYSIS;
 static void unlock_mutex_data(struct mutex_data *data)
 {
 	if (data->pshared == PTHREAD_PROCESS_SHARED)

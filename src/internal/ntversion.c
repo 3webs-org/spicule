@@ -162,8 +162,8 @@ int __nt_running_under_wine(void)
 	static __thread int detected;
 	if (!detected) {
 		UNICODE_STRING module;
-		ANSI_STRING symbol = {sizeof "wine_get_version" - 1,
-			sizeof "wine_get_version", "wine_get_version"};
+		char name[] = "wine_get_version";
+		ANSI_STRING symbol = {sizeof name - 1, sizeof name, name};
 		PVOID ntdll, address;
 		RtlInitUnicodeString(&module, L"ntdll.dll");
 		detected = NT_SUCCESS(LdrGetDllHandle(0, 0, &module, &ntdll)) &&
