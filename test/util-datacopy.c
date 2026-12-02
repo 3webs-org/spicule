@@ -454,8 +454,9 @@ static void make_binary_payload(const char *path)
 
 static void test_uuencode_uudecode_roundtrip_standalone(void)
 {
-	char *enc_argv[] = { (char *)"uuencode", (char *)"scratch/uu-src", (char *)"payload.bin", 0 };
+	char *enc_argv[] = { (char *)"uuencode", (char *)"scratch/uu-src", (char *)"scratch/uu-header-out", 0 };
 	char *dec_argv[] = { (char *)"uudecode", (char *)"-o", (char *)"scratch/uu-out", (char *)"scratch/uu-mid", 0 };
+	char *header_argv[] = { (char *)"uudecode", (char *)"scratch/uu-mid", 0 };
 	int fd;
 
 	make_binary_payload("scratch/uu-src");
@@ -473,10 +474,13 @@ static void test_uuencode_uudecode_roundtrip_standalone(void)
 
 	CHECK(run(uudecode_path, dec_argv) == 0);
 	CHECK(files_equal("scratch/uu-src", "scratch/uu-out"));
+	CHECK(run(uudecode_path, header_argv) == 0);
+	CHECK(files_equal("scratch/uu-src", "scratch/uu-header-out"));
 
 	unlink("scratch/uu-src");
 	unlink("scratch/uu-mid");
 	unlink("scratch/uu-out");
+	unlink("scratch/uu-header-out");
 }
 
 static void test_uudecode_truncated_stream_is_an_error(void)

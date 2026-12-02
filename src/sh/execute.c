@@ -98,6 +98,8 @@
 #include "sh.h"
 
 static char *xstrdup(const char *s)
+    __attribute__((nonnull(1)));
+static char *xstrdup(const char *s)
 {
 	size_t n = strlen(s) + 1;
 	char *p = __malloc(n);
@@ -216,47 +218,48 @@ static void free_strv(
  * Command substitution does run (2.9.1 step 4) and its status feeds the
  * "no command name" rule (cmdsub_status_rule() below). If expansion
  * fails outright, the value falls back to its literal raw text rather
- * than the assignment being silently dropped. On success, *name and
- * *val are __malloc'd and owned by the caller; returns 0, or -1 on a
- * malformed assignment word or OOM. */
-static int split_assignment(const char *raw, char **name, char **val)
-    __attribute__((nonnull(2, 3)));
-static int split_assignment(const char *raw, char **name, char **val) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+ * than the assignment being silently dropped. On success, out's name and
+ * val are __malloc'd and owned by the caller; returns 0, or -1 on a
+ * malformed assignment word or OOM, leaving out untouched. */
+struct assignment {
+	char *never_null name;
+	char *never_null val;
+};
+static int split_assignment(const char *raw, struct assignment *out)
+    __attribute__((nonnull(1, 2)));
+static int split_assignment(const char *raw, struct assignment *out)
 {
 	const char *eq = strchr(raw, '=');
-	size_t nlen;
+	size_t nlen, namebytes;
+	char *name, *val;
 	wordexp_t we;
-	int have_we = 0;
-	int rc = 0;
 
 	if (!eq) return -1;
 	nlen = (size_t)(eq - raw);
-	{
-		size_t namebytes;
-		char *allocated_name = __size_add_checked(nlen, 1, &namebytes) ?
-			__malloc(namebytes) : 0;
-		if (!allocated_name) return -1;
-		unsafe_assume_writable_span(allocated_name, nlen);
-		unsafe_assume_readable_span(raw, nlen);
-		memcpy(allocated_name, raw, nlen);
-		allocated_name[nlen] = 0;
-		*name = allocated_name;
-	}
+	name = __size_add_checked(nlen, 1, &namebytes) ? __malloc(namebytes) : 0;
+	if (!name) return -1;
+	unsafe_assume_writable_span(name, nlen);
+	unsafe_assume_readable_span(raw, nlen);
+	memcpy(name, raw, nlen);
+	name[nlen] = 0;
 
 	if (eq[1] && __wordexp_sh(eq + 1, &we, 0) == 0) {
-		have_we = 1;
-		*val = xstrdup(we.we_wordc ? we.we_wordv[0] : "");
+		val = xstrdup(we.we_wordc ? we.we_wordv[0] : "");
+		wordfree(&we);
 	} else {
-		*val = xstrdup(eq[1] ? eq + 1 : "");
+		val = xstrdup(eq[1] ? eq + 1 : "");
 	}
-	if (!*val) { __free(*name); rc = -1; }
-	if (have_we) wordfree(&we);
-	return rc;
+	if (!val) { __free(name); return -1; }
+	out->name = name;
+	out->val = val;
+	return 0;
 }
 
 /* Replaces an existing "name=" entry in *vp (freeing the old string),
  * or appends a new one, growing *vp and *cap as needed. Takes
  * ownership of `entry` either way. */
+static int env_set(char ***vp, size_t *n, size_t *cap, char *entry, size_t namelen)
+    __attribute__((nonnull(1, 2, 3)));
 static int env_set(char ***vp, size_t *n, size_t *cap, char *entry, size_t namelen)
 {
 	char **v = *vp;
@@ -325,13 +328,16 @@ static char **build_child_envp(const struct sh_word *assigns, size_t *out_n)
 	v[n] = 0;
 
 	for (a = assigns; a; a = a->next) {
-		char *name, *val, *entry;
+		struct assignment as;
+		char *entry;
 		size_t nlen, vlen;
-		if (split_assignment(a->text, &name, &val)) { free_strv(v, n); return 0; }
+		if (split_assignment(a->text, &as)) { free_strv(v, n); return 0; }
+		char *never_null name = as.name;
+		char *never_null val = as.val;
 		if (__sh_readonly_is(name)) {
 			(void)fprintf(stderr, "%s: readonly variable\n", name);
-			__free(name);
-			__free(val);
+			__free(as.name);
+			__free(as.val);
 			continue;
 		}
 		{
@@ -341,18 +347,18 @@ static char **build_child_envp(const struct sh_word *assigns, size_t *out_n)
 			if (!__size_add_checked(nlen, 1, &entrybytes) ||
 			    !__size_add_checked(entrybytes, vlen, &entrybytes) ||
 			    !__size_add_checked(entrybytes, 1, &entrybytes)) {
-				__free(name); __free(val); free_strv(v, n); return 0;
+				__free(as.name); __free(as.val); free_strv(v, n); return 0;
 			}
 			entry = __malloc(entrybytes);
 		}
-		if (!entry) { __free(name); __free(val); free_strv(v, n); return 0; }
+		if (!entry) { __free(as.name); __free(as.val); free_strv(v, n); return 0; }
 		unsafe_assume_writable_span(entry, nlen);
 		memcpy(entry, name, nlen);
 		entry[nlen] = '=';
 		unsafe_assume_writable_span(entry + nlen + 1, vlen + 1);
 		memcpy(entry + nlen + 1, val, vlen + 1);
-		__free(name);
-		__free(val);
+		__free(as.name);
+		__free(as.val);
 		if (env_set(&v, &n, &cap, entry, nlen)) { free_strv(v, n); return 0; }
 	}
 	*out_n = n;
@@ -375,16 +381,18 @@ static int exec_assignment_only(const struct sh_command *cmd, int *status)
 	const struct sh_word *a;
 	int ok = 1;
 	for (a = cmd->u.simple.assigns; a; a = a->next) {
-		char *name, *val;
-		if (split_assignment(a->text, &name, &val)) continue;
+		struct assignment as;
+		if (split_assignment(a->text, &as)) continue;
+		char *never_null name = as.name;
+		char *never_null val = as.val;
 		if (__sh_readonly_is(name)) {
 			(void)fprintf(stderr, "%s: readonly variable\n", name);
 			ok = 0;
 		} else {
 			setenv(name, val, 1);
 		}
-		__free(name);
-		__free(val);
+		__free(as.name);
+		__free(as.val);
 	}
 	*status = ok ? 0 : 1;
 	return 0;
@@ -485,7 +493,7 @@ static int default_redir_fd(enum sh_redir_op op)
  * sets *unsupported on a wordexp() failure (WRDE_CMDSUB, most commonly)
  * or OOM; the caller propagates that as this file's usual -1. */
 static char *expand_redir_word(const char *raw, int *unsupported)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 static char *expand_redir_word(const char *raw, int *unsupported)
 {
 	wordexp_t we;
@@ -553,6 +561,8 @@ static char *expand_heredoc(const char *body, int *unsupported)
  * what actually becomes visible to the child. Returns a read-only fd
  * positioned at the start of the body, or -1 on failure. */
 static int heredoc_open(const char *text)
+    __attribute__((nonnull(1)));
+static int heredoc_open(const char *text)
 {
 	FILE *f = tmpfile();
 	size_t len;
@@ -577,7 +587,7 @@ static int heredoc_open(const char *text)
  * failure that the caller reports as the *command's* exit status per
  * 2.8.1, not as this file's -1. */
 static int apply_one_redir(const struct sh_redir *r, int fd, int *unsupported)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 3)));
 static int apply_one_redir(const struct sh_redir *r, int fd, int *unsupported)
 {
 	char *word;
@@ -687,7 +697,7 @@ static int apply_one_redir(const struct sh_redir *r, int fd, int *unsupported)
  * -1 (caller propagates as "cannot execute this yet") or 0 with *failed
  * telling the caller whether the command should actually run. */
 static int apply_redirs(const struct sh_redir *redirs, struct redir_state *rs, int *failed)
-    __attribute__((nonnull(3)));
+    __attribute__((nonnull(2, 3)));
 static int apply_redirs(const struct sh_redir *redirs, struct redir_state *rs, int *failed)
 {
 	const struct sh_redir *r;
@@ -1189,7 +1199,7 @@ static int exec_simple(const struct sh_command *cmd, int *status)
  * nesting safe. Returns -1 on OOM with the caller's list already
  * restored. */
 static int params_subshell_enter(struct sh_params *saved, struct sh_funcs *fsaved)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 static int params_subshell_enter(struct sh_params *saved, struct sh_funcs *fsaved)
 {
 	__sh_params_take(saved);
@@ -1209,6 +1219,8 @@ static int params_subshell_enter(struct sh_params *saved, struct sh_funcs *fsave
 	return 0;
 }
 
+static void params_subshell_leave(struct sh_params *saved, struct sh_funcs *fsaved)
+    __attribute__((nonnull(1, 2)));
 static void params_subshell_leave(struct sh_params *saved, struct sh_funcs *fsaved)
 {
 	__sh_funcs_install(fsaved);
@@ -1500,7 +1512,7 @@ static int exec_funcdef(const struct sh_command *cmd, int *status)
 
 // NOLINTNEXTLINE(misc-no-recursion) -- shell execution recursively evaluates the parsed AST and is command-nesting bounded
 static int exec_compound(const struct sh_command *cmd, int *status)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1, 2)));
 // NOLINTNEXTLINE(misc-no-recursion) -- shell execution recursively evaluates the parsed AST and is command-nesting bounded
 static int exec_compound(const struct sh_command *cmd, int *status)
 {
@@ -1619,6 +1631,8 @@ static int exec_group(const struct sh_command *cmd, int *status)
  * null bytes reads truncated at the first one to any string caller --
  * 2.6.3 leaves that behavior unspecified. */
 static char *slurp_fd(int fd, size_t *out_len)
+    __attribute__((nonnull(2)));
+static char *slurp_fd(int fd, size_t *out_len)
 {
 	char *buf = 0;
 	size_t len = 0, cap = 0;
@@ -1660,10 +1674,9 @@ static char *slurp_fd(int fd, size_t *out_len)
 	return buf;
 }
 
-/* libc.h's documented contract: *out NULL and *status untouched on
- * failure; *out a __malloc'd capture and *status the exit status on
- * success. */
-int __sh_cmdsub(const char *program, char **out, int *status)
+/* libc.h's documented contract: NULL and *status untouched on failure; a
+ * __malloc'd capture and *status the exit status on success. */
+char *__sh_cmdsub(const char *program, int *status)
 {
 	struct sh_list *list;
 	struct redir_state rs;
@@ -1678,14 +1691,13 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 	int tfd, rc, st = 0;
 	size_t len = 0;
 
-	*out = 0;
 	list = __sh_parse(program, 0, 0);
-	if (!list) return -1;
+	if (!list) return 0;
 
 	tf = tmpfile();
-	if (!tf) { __sh_list_free(list); return -1; }
+	if (!tf) { __sh_list_free(list); return 0; }
 	tfd = fileno(tf);
-	if (tfd < 0) { (void)fclose(tf); __sh_list_free(list); return -1; }
+	if (tfd < 0) { (void)fclose(tf); __sh_list_free(list); return 0; }
 
 	/* Anything this process has buffered for its own stdout belongs on
 	 * the *real* stdout, not in the capture -- fd 1 is about to point
@@ -1693,7 +1705,7 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 	if (fflush(stdout)) {
 		(void)fclose(tf);
 		__sh_list_free(list);
-		return -1;
+		return 0;
 	}
 
 	rs.saves = 0; rs.n = rs.cap = 0;
@@ -1701,7 +1713,7 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 		restore_fds(&rs);
 		(void)fclose(tf);
 		__sh_list_free(list);
-		return -1;
+		return 0;
 	}
 
 	oldcwd = getcwd(0, 0);
@@ -1711,7 +1723,7 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 		restore_fds(&rs);
 		(void)fclose(tf);
 		__sh_list_free(list);
-		return -1;
+		return 0;
 	}
 	if (params_subshell_enter(&ps, &fs)) {
 		env_snapshot_restore(&es);
@@ -1720,7 +1732,7 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 		restore_fds(&rs);
 		(void)fclose(tf);
 		__sh_list_free(list);
-		return -1;
+		return 0;
 	}
 
 	saved_last = sh_last_status;
@@ -1743,12 +1755,12 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 	restore_fds(&rs);
 	__sh_list_free(list);
 
-	if (rc) { (void)fclose(tf); return -1; }
+	if (rc) { (void)fclose(tf); return 0; }
 
-	if (lseek(tfd, 0, SEEK_SET) < 0) { (void)fclose(tf); return -1; }
+	if (lseek(tfd, 0, SEEK_SET) < 0) { (void)fclose(tf); return 0; }
 	buf = slurp_fd(tfd, &len);
 	(void)fclose(tf);
-	if (!buf) return -1;
+	if (!buf) return 0;
 
 	/* 2.6.3: "removing sequences of one or more <newline> characters at
 	 * the end of the substitution. Embedded <newline> characters before
@@ -1757,11 +1769,10 @@ int __sh_cmdsub(const char *program, char **out, int *status)
 	while (len && buf[len - 1] == '\n') len--;
 	buf[len] = 0;
 
-	*out = buf;
 	*status = st;
 	cmdsub_status = st;
 	cmdsub_generation++;
-	return 0;
+	return buf;
 }
 
 // NOLINTNEXTLINE(misc-no-recursion) -- shell execution recursively evaluates the parsed AST and is command-nesting bounded
@@ -2063,6 +2074,11 @@ int __sh_exec_list(const struct sh_list *list, int *status)
 	if (!list) return 0;
 	exec_list_depth++;
 	for (it = list->items; it; it = it->next) {
+#ifdef _WIN32
+		/* NT queues cross-process signals until the application checks
+		 * them. A loop of builtins may never reach a signal-aware wait. */
+		__sig_drain_pending();
+#endif
 		rc = __sh_exec_andor(it->andor, status);
 		if (rc) break;
 		if (__sh_flow_pending()) break;

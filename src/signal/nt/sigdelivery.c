@@ -177,7 +177,8 @@ static void sig_pipe_name(pid_t pid, WCHAR *name, UNICODE_STRING *us)
 	int i = 0;
 
 	for (; pfx[i]; i++) name[i] = (unsigned char)pfx[i];
-	i = __nt_append_hex32(name, i, (unsigned)pid);
+	__nt_append_hex32(name + i, (unsigned)pid);
+	i += 8;
 	name[i] = 0;
 	us->Buffer = name;
 	if ((size_t)i > __US_MAX_WCHARS) {
@@ -198,7 +199,8 @@ static void sig_send_lock_name(pid_t pid, WCHAR *name, UNICODE_STRING *us)
 	int i = 0;
 
 	for (; pfx[i]; i++) name[i] = (unsigned char)pfx[i];
-	i = __nt_append_hex32(name, i, (unsigned)pid);
+	__nt_append_hex32(name + i, (unsigned)pid);
+	i += 8;
 	name[i] = 0;
 	us->Buffer = name;
 	if ((size_t)i > __US_MAX_WCHARS) {
@@ -375,10 +377,9 @@ void __sig_delivery_reinit_after_fork(void)
  * Catchable stop signals set nondefault_only: the target snapshots its
  * disposition under __sig_lock() and replies zero when the sender must use
  * the default NtSuspendProcess action instead. */
-static int sig_try_deliver_remote_info(int pid, int sig, const void *data, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+static int sig_try_deliver_remote_info(int pid, int sig, const siginfo_t *si, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 				       int nondefault_only)
 {
-	const siginfo_t *si = data;
 	WCHAR name[48];
 	UNICODE_STRING us, lock_us;
 	__plat_handle_t h, mutant;
@@ -418,7 +419,7 @@ out:
 	return accepted != 0;
 }
 
-int __sig_try_deliver_remote_info(int pid, int sig, const void *data)
+int __sig_try_deliver_remote_info(int pid, int sig, const siginfo_t *data)
 {
 	return sig_try_deliver_remote_info(pid, sig, data, 0);
 }

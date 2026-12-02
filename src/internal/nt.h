@@ -132,6 +132,7 @@ typedef enum _TOKEN_INFORMATION_CLASS {
 #define STATUS_TOO_MANY_OPENED_FILES    ((NTSTATUS)0xC000011FL)
 #define STATUS_FILE_IS_A_DIRECTORY      ((NTSTATUS)0xC00000BAL)
 #define STATUS_NOT_SUPPORTED            ((NTSTATUS)0xC00000BBL)
+#define STATUS_BAD_DEVICE_TYPE          ((NTSTATUS)0xC00000CBL)
 #define STATUS_PIPE_BROKEN              ((NTSTATUS)0xC000014BL)
 #define STATUS_PIPE_DISCONNECTED        ((NTSTATUS)0xC00000B0L)
 #define STATUS_PIPE_EMPTY               ((NTSTATUS)0xC00000D9L)
@@ -1480,6 +1481,7 @@ NTSTATUS NTAPI NtProtectVirtualMemory(HANDLE, PVOID *, SIZE_T *, ULONG, PULONG);
  * file goes through. MaximumSize is passed NULL to mean "the file's
  * current size", which is why mmap() never has to query it itself. */
 NTSTATUS NTAPI NtCreateSection(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, LARGE_INTEGER *, ULONG, ULONG, HANDLE);
+NTSTATUS NTAPI NtOpenSection(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES);
 NTSTATUS NTAPI NtMapViewOfSection(HANDLE, HANDLE, PVOID *, ULONG_PTR, SIZE_T, LARGE_INTEGER *, SIZE_T *, SECTION_INHERIT, ULONG, ULONG);
 NTSTATUS NTAPI NtUnmapViewOfSection(HANDLE, PVOID);
 /* Real, non-stub exports, and implemented in Wine as well as on NT:

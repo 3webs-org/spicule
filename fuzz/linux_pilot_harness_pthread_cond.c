@@ -17,6 +17,7 @@
 #include <sched.h>
 #include <errno.h>
 #include "libc.h"
+#include "pthread_impl.h"
 
 void __sig_drain_pending(void)
 {
@@ -30,7 +31,9 @@ void __sig_current_mask_copy(sigset_t *mask)
 }
 
 #define POOL_SLOTS 4096
-static unsigned char pool[POOL_SLOTS][256];
+static unsigned char pool[POOL_SLOTS][1024];
+_Static_assert(sizeof(struct __pthread) <= sizeof pool[0],
+               "a pool slot must hold a thread's control block");
 static int pool_next;
 
 void *calloc(size_t nmemb, size_t size)
@@ -64,7 +67,7 @@ int sched_get_priority_min(int policy)
 #undef RtlReleasePebLock
 void RtlAcquirePebLock(void) { }
 void RtlReleasePebLock(void) { }
-void __pthread_run_specific_destructors(void) { }
+void __pthread_run_specific_destructors(struct __pthread *self) { (void)self; }
 
 void __sig_current_mask_install(const sigset_t *mask) { (void)mask; }
 

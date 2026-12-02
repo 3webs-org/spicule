@@ -93,7 +93,8 @@ struct crontime {
  * state on failure -- callers always treat -1 as "reject the whole
  * line", never patch up a partial result). */
 int __crontime_parse_field(const char *text, int lo, int hi,
-	const char *const *names, unsigned char *out);
+	const char *const *names, unsigned char *out)
+    __attribute__((nonnull(5)));
 
 /* Parses all five whitespace-separated fields (already split by the
  * caller -- src/util/crontab.c's line reader and src/util/crond.c's
@@ -101,13 +102,15 @@ int __crontime_parse_field(const char *text, int lo, int hi,
  * separated by <blank> characters") into `out`. Returns 0 on success,
  * -1 if any field is malformed or out of range. */
 int __crontime_parse(const char *min, const char *hour, const char *dom,
-	const char *mon, const char *dow, struct crontime *out);
+	const char *mon, const char *dow, struct crontime *out)
+    __attribute__((nonnull(3, 6)));
 
 /* True if `t` (an already-normalized broken-down local time -- tm_min/
  * tm_hour/tm_mday/tm_mon (0-11)/tm_wday (0-6) all need to be live,
  * exactly what localtime_r() itself produces) falls on a minute this
  * schedule fires. Implements the dom_is_star OR-vs-AND rule above. */
-int __crontime_matches(const struct crontime *e, const struct tm *t);
+int __crontime_matches(const struct crontime *e, const struct tm *t)
+    __attribute__((nonnull(1, 2)));
 
 #endif
 

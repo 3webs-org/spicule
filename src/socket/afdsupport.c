@@ -33,6 +33,7 @@ static const WCHAR afd_transport_udp[] = AFD_TRANSPORT_UDP;
 typedef char __afd_transport_lengths_match[ // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- implementation-reserved namespace, same as every other libc-internal symbol
 	(sizeof(afd_transport_udp) == sizeof(afd_transport_tcp)) ? 1 : -1];
 
+static const WCHAR *afd_transport_for(int socktype) __attribute__((returns_nonnull));
 static const WCHAR *afd_transport_for(int socktype)
 {
 	return socktype == SOCK_DGRAM ? afd_transport_udp : afd_transport_tcp;
@@ -76,6 +77,8 @@ int __afd_open_shape(void)
  * total 4-misaligned. */
 unsigned long __afd_open_ea_size_for(int shape)
 {
+	if (shape == AFD_SHAPE_TLI)
+		return AFD_EA_HEADER_SIZE + AFD_EA_NAME_LEN + 1 + AFD_OPEN_PACKET_HEADER_SIZE;
 	return (unsigned long)(AFD_EA_HEADER_SIZE + AFD_EA_NAME_LEN + 1
 	                       + AFD_OPEN_PACKET_BYTES(afd_shape_header(shape)));
 }
@@ -106,7 +109,7 @@ void __afd_build_open_ea_for(int shape, int socktype, void *buf)
 	ea->EaNameLength = AFD_EA_NAME_LEN;
 	unsafe_assume_writable_span(ea->EaName, AFD_EA_NAME_LEN + 1);
 	memcpy(ea->EaName, AFD_EA_NAME, AFD_EA_NAME_LEN + 1);
-	ea->EaValueLength = (unsigned short)AFD_OPEN_PACKET_BYTES(hdr);
+	ea->EaValueLength = (unsigned short)(shape == AFD_SHAPE_TLI ? hdr : AFD_OPEN_PACKET_BYTES(hdr));
 
 	/* Starts right after the name's NUL; with a 15-byte name that's
 	 * offset 24, keeping the packet's uint32_t fields aligned. */
@@ -135,6 +138,7 @@ void __afd_build_open_ea_for(int shape, int socktype, void *buf)
 		pkt->AddressFamily = AF_INET;
 		pkt->SocketType = socktype;
 		pkt->Protocol = socktype == SOCK_DGRAM ? IPPROTO_UDP : IPPROTO_TCP;
+		if (shape == AFD_SHAPE_TLI) return;
 		pkt->TransportDeviceNameLength = (uint32_t)AFD_TRANSPORT_BYTES;
 		unsafe_assume_writable_span(pkt->TransportDeviceName,
 		                          AFD_TRANSPORT_BYTES + sizeof(WCHAR));

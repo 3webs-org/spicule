@@ -143,6 +143,11 @@ int __plat_wait_any(__plat_handle_t *handles, unsigned count, int alertable,
                     int has_timeout, long long relative_ticks)
     __attribute__((nonnull(1)));
 
+/* Bounded wait on a shared word. Wakes may be local to this process. */
+void __plat_shared_word_wait(volatile int *word, int expected, long long ticks)
+    __attribute__((nonnull(1)));
+void __plat_shared_word_wake(volatile int *word, int all) __attribute__((nonnull(1)));
+
 /* ---- events (SynchronizationEvent, initially unset) ---------------------
  * __plat_event_create()'s -2 is explained in this file's banner.
  *
@@ -210,7 +215,7 @@ int __plat_semaphore_getvalue(__plat_handle_t h, int *value)
 grants_thread_token(errno_grounds)
 int __plat_named_semaphore_create(const char *name, long initial,
                                   long maximum, __plat_handle_t *out)
-    __attribute__((nonnull(4)));
+    __attribute__((nonnull(1, 4)));
 /* -2 (distinct from the usual -1/errno), rather than a generic ENOENT,
  * reports NT's STATUS_OBJECT_NAME_NOT_FOUND specifically: sem_open()'s
  * O_CREAT-without-O_EXCL recovery path (a creator can die after
@@ -221,7 +226,7 @@ int __plat_named_semaphore_create(const char *name, long initial,
  *
  * out is required the same way. */
 int __plat_named_semaphore_open(const char *name, __plat_handle_t *out)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(1, 2)));
 /* Create it, or open the existing one if the name is already taken.
  * Wine reports an existing named semaphore as the ERROR status
  * STATUS_OBJECT_NAME_COLLISION rather than NT's own informational
@@ -233,7 +238,7 @@ int __plat_named_semaphore_open(const char *name, __plat_handle_t *out)
  * out is required the same way. */
 int __plat_named_semaphore_open_or_create(const char *name, long initial,
                                           long maximum, __plat_handle_t *out)
-    __attribute__((nonnull(4)));
+    __attribute__((nonnull(1, 4)));
 
 /* A named binary mutant used as a cross-process advisory lock: create-or-
  * open it (NT's OBJ_OPENIF) and wait on it, infinitely and non-alertably,
@@ -247,8 +252,9 @@ int __plat_named_semaphore_open_or_create(const char *name, long initial,
  * (src/thread/semaphore.c's own `out`, itself the front door's already-
  * required output) never pass NULL. */
 int __plat_named_mutant_acquire(const char *name, __plat_handle_t *out)
-    __attribute__((nonnull(2)));
-void __plat_named_mutant_release(__plat_handle_t lock);
+    __attribute__((nonnull(1, 2)));
+void __plat_named_mutant_release(__plat_handle_t lock)
+    __attribute__((nonnull(1)));
 
 /* Releases a handle from ANY of __plat_event_create()/
  * __plat_semaphore_create()/__plat_named_semaphore_create()/
@@ -314,6 +320,11 @@ int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
  * than from the thread that spawned it). A no-op on Linux, whose TLS setup
  * is unrelated (see src/internal/linux/tls_setup.c). */
 void __plat_thread_tls_fixup(void);
+/* Undoes __plat_thread_tls_fixup() on the way out of a thread: puts the
+ * loader's own TLS block back, so the loader frees what it allocated, and
+ * frees the replacement. Must be the thread's last step: no __thread
+ * object is usable afterwards. A no-op where the fixup is. */
+void __plat_thread_tls_release(void);
 /* Releases a thread handle once it will never be waited on or resumed
  * again (pthread_join(), pthread_detach()'s already-exited case,
  * finish()'s own detached self-cleanup, and pthread_create()'s
@@ -341,6 +352,11 @@ int __plat_thread_suspend(__plat_handle_t h);
  * (or immediately, if it is already inside an alertable wait). */
 int __plat_thread_queue_apc(__plat_handle_t h, __plat_apc_fn fn, void *arg1,
                             void *arg2);
+/* Nonzero once the calling thread's static TLS exists. NT delivers a user
+ * APC queued to a new thread before the loader allocates that thread's
+ * TLS, so an APC routine or exception handler must check this before it
+ * touches any __thread variable. Always nonzero on Linux and Darwin. */
+int __plat_thread_tls_ready(void);
 /* Force `h` -- which the caller has already suspended -- to resume
  * execution at `target` (a _Noreturn trampoline) rather than wherever it
  * was interrupted.  The GetContextThread/patch-one-field/SetContextThread

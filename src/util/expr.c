@@ -103,7 +103,15 @@
  * Bound it the same way: a shared depth counter checked at the one
  * self-recursion site, failing the expression cleanly instead of
  * recursing further once the cap is hit. */
+/* PE executables have a 1 MiB stack reserve. TinyCC's ARM64 parser
+ * frames alone use about 1.75 KiB per level of parentheses. */
+#if defined(_WIN32) && defined(__aarch64__)
+#define EXPR_MAX_DEPTH 256
+#elif defined(_WIN32)
+#define EXPR_MAX_DEPTH 512
+#else
 #define EXPR_MAX_DEPTH 2500
+#endif
 
 struct expr_ctx {
 	char **v;

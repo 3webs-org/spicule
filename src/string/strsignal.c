@@ -50,7 +50,7 @@ char *strsignal(int sig)
 {
 	char *result;
 	if (sig < 0 || (size_t)sig >= sizeof __sigmsgs / sizeof *__sigmsgs)
-		return (char *)"Unknown signal";
+		sig = 0;
 	result = (char *)__sigmsgs[sig];
 	unsafe_assume_string_terminated(result);
 	return result;

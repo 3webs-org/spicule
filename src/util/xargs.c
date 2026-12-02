@@ -43,14 +43,37 @@
 #include "util.h"
 #include "libc.h" /* __find_program()/__spawn() -- src/process/, the same primitives sh's own execute.c uses */
 
-struct tok { char *text; size_t line; };
+struct tok { char *text withtok(heap_allocated); size_t line; };
+struct tokens {
+	struct tok *entries withtok(heap_allocated);
+	size_t n, cap;
+};
 
-struct buf { char *p withtok(readable_span(len)) withtok(writable_span(cap)); size_t len, cap; };
+static void free_token(struct tok *token consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void free_token(struct tok *token consume(heap_allocated))
+{
+	free(token->text);
+	token->text = NULL;
+}
+
+static void free_tokens(struct tokens *tokens consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void free_tokens(struct tokens *tokens consume(heap_allocated))
+{
+	if (tokens->entries)
+		for (size_t i = 0; i < tokens->n; i++) free_token(&tokens->entries[i]);
+	free(tokens->entries);
+	tokens->entries = NULL;
+	tokens->n = tokens->cap = 0;
+}
+
+struct buf { char *p withtok(heap_allocated) withtok(readable_span(len)) withtok(writable_span(cap)); size_t len, cap; };
 
 static int buf_putc(struct buf *b, int ch) __attribute__((nonnull(1)));
 static int buf_putc(struct buf *b, int ch)
 {
-	if (b->len + 1 > b->cap) {
+	if (b->len >= b->cap) {
 		size_t ncap;
 		char *np;
 		if (!__util_array_capacity(b->cap, b->len, 1, 64, 1, &ncap)) return -1;
@@ -63,18 +86,21 @@ static int buf_putc(struct buf *b, int ch)
 	return 0;
 }
 
-static int emit_token(struct tok **arrp, size_t *np, size_t *capp, struct buf *cur, size_t tokline)
-    __attribute__((nonnull(1, 2, 3, 4)));
-static int emit_token(struct tok **arrp, size_t *np, size_t *capp, struct buf *cur, size_t tokline)
+static int emit_token(struct tokens *tokens, struct buf *cur, size_t tokline)
+    __attribute__((nonnull(1, 2)));
+static int emit_token(struct tokens *tokens, struct buf *cur, size_t tokline)
 {
 	size_t ncap;
 	char *restrict text;
-	if (!__util_array_capacity(*capp, *np, 1, 16, sizeof(struct tok), &ncap)) return -1;
-	if (ncap != *capp) {
-		struct tok *grown = __util_reallocarray(*arrp, ncap, sizeof(struct tok));
+	struct tok *arr = tokens->entries;
+	if (!__util_array_capacity(tokens->cap, tokens->n, 1, 16, sizeof(struct tok), &ncap)) return -1;
+	if (ncap <= tokens->n) { errno = ENOMEM; return -1; }
+	if (ncap != tokens->cap || !arr) {
+		struct tok *grown = __util_reallocarray(arr, ncap, sizeof *arr);
 		if (!grown) return -1;
-		*arrp = grown;
-		*capp = ncap;
+		arr = grown;
+		tokens->entries = arr;
+		tokens->cap = ncap;
 	}
 	{
 		size_t bytes;
@@ -84,31 +110,32 @@ static int emit_token(struct tok **arrp, size_t *np, size_t *capp, struct buf *c
 	if (!text) return -1;
 	for (size_t i = 0; i < cur->len; i++) text[i] = cur->p[i];
 	text[cur->len] = 0;
-	(*arrp)[*np].text = text;
-	(*arrp)[*np].line = tokline;
-	(*np)++;
+	arr[tokens->n].text = text;
+	arr[tokens->n].line = tokline;
+	tokens->n++;
 	cur->len = 0;
 	return 0;
 }
 
-/* On success, *outp and *np are a malloc()'d array of *np tokens (each
- * .text malloc()'d too). On failure (-1, diagnostic already written)
- * *outp and *np are untouched and everything allocated so far is
- * freed. */
-static int read_tokens(FILE *in, struct tok **outp, size_t *np) __attribute__((nonnull(1, 2, 3)));
-static int read_tokens(FILE *in, struct tok **outp, size_t *np)
+/* A successful read transfers all tokens; a failed read releases them. */
+out_on_success
+static int read_tokens(FILE *in, struct tokens *out out_only) __attribute__((nonnull(1, 2)));
+out_on_success
+static int read_tokens(FILE *in, struct tokens *out out_only)
 {
-	struct tok *arr = NULL;
-	size_t n = 0, cap = 0;
+	struct tokens items = { 0 };
 	struct buf cur;
 	int state = 0; /* 0 = between tokens, 1 = bare, 2 = "...", 3 = '...' */
 	size_t line = 0, tokline = 0;
 	int c;
 
+	out->entries = NULL;
+	out->n = out->cap = 0;
 	cur.p = NULL; cur.len = 0; cur.cap = 0;
 
 	for (;;) {
 		c = fgetc(in);
+		if (c == EOF && ferror(in)) goto input_error;
 		if (state == 0) {
 			if (c == EOF) break;
 			if (c == ' ' || c == '\t') continue;
@@ -127,13 +154,17 @@ static int read_tokens(FILE *in, struct tok **outp, size_t *np)
 		if (state == 1) {
 			if (c == ' ' || c == '\t' || c == '\n') {
 				if (c == '\n') line++;
-				if (emit_token(&arr, &n, &cap, &cur, tokline) < 0) goto fail;
+				if (emit_token(&items, &cur, tokline) < 0) goto fail;
 				state = 0;
 				continue;
 			}
 			if (c == '\\') {
 				int e = fgetc(in);
-				if (e == EOF) { __util_diagf("xargs: unterminated backslash escape\n"); goto fail; }
+				if (e == EOF) {
+					if (ferror(in)) goto input_error;
+					__util_diagf("xargs: unterminated backslash escape\n");
+					goto fail;
+				}
 				if (buf_putc(&cur, e) < 0) goto fail;
 				if (e == '\n') line++;
 				continue;
@@ -155,20 +186,19 @@ static int read_tokens(FILE *in, struct tok **outp, size_t *np)
 		if (c == '\n') line++;
 	}
 
-	if (state == 1 && emit_token(&arr, &n, &cap, &cur, tokline) < 0) goto fail;
+	if (state == 1 && emit_token(&items, &cur, tokline) < 0) goto fail;
 
 	free(cur.p);
-	*outp = arr;
-	*np = n;
+	out->entries = items.entries;
+	out->n = items.n;
+	out->cap = items.cap;
 	return 0;
 
+input_error:
+	__util_diagf("xargs: standard input: %s\n", strerror(errno ? errno : EIO));
 fail:
 	free(cur.p);
-	{
-		size_t i;
-		for (i = 0; i < n; i++) free(arr[i].text);
-	}
-	free(arr);
+	free_tokens(&items);
 	return -1;
 }
 
@@ -287,6 +317,8 @@ static void run_one(char *const argv2[], const struct xopts *o, int *xstatus)
 }
 
 static size_t argv_bytes(char *const *v, size_t n)
+    __attribute__((nonnull(1)));
+static size_t argv_bytes(char *const *v, size_t n)
 {
 	size_t total = 0, i;
 	for (i = 0; i < n; i++) total += strlen(v[i]) + 1;
@@ -301,7 +333,8 @@ int __util_xargs_main(
 	char **prog_argv;
 	int prog_argc;
 	static char *default_argv[] = { (char *)"echo", 0 };
-	struct tok *toks = NULL;
+	struct tokens items;
+	struct tok *toks;
 	size_t ntok = 0, ntok_used, ti;
 	long arg_max, line_max, envbytes = 0, ceiling, byte_limit;
 	size_t base_bytes;
@@ -361,7 +394,10 @@ int __util_xargs_main(
 	if (i < argc) { prog_argv = argv + i; prog_argc = argc - i; }
 	else { prog_argv = default_argv; prog_argc = 1; }
 
-	if (read_tokens(stdin, &toks, &ntok) < 0) return 1; /* read_tokens() already freed everything on failure */
+	if (read_tokens(stdin, &items) < 0) return 1; /* read_tokens() already freed everything on failure */
+
+	toks = items.entries;
+	ntok = items.n;
 
 	/* -E: stop at (and drop) the first token equal to eofstr -- disabled
 	 * by default, see this file's header comment. */
@@ -509,7 +545,6 @@ int __util_xargs_main(
 	}
 
 done:
-	for (ti = 0; ti < ntok; ti++) free(toks[ti].text);
-	free(toks);
+	free_tokens(&items);
 	return xstatus;
 }

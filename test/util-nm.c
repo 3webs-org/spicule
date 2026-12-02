@@ -175,15 +175,8 @@ static int typed_contains(char letter, const char *name)
 {
 	char want[256];
 	int macho = is_macho64(fixture_path);
-	if (macho && letter == 'B') letter = 'C';
 	snprintf(want, sizeof want, "%c %s%s", letter, macho ? "_" : "", name);
 	return out_contains(want);
-}
-
-static int run_sh_c(const char *cmd)
-{
-	char *argv[] = { (char *)"sh", (char *)"-c", (char *)cmd, 0 };
-	return run(sh_path, argv);
 }
 
 /* Runs nm and captures its stdout/stderr for the CHECK()s that follow
@@ -256,7 +249,10 @@ static void test_nm_fixture_default(void)
 	CHECK(typed_contains('T', "nmfix_global_func"));
 	CHECK(typed_contains('t', "nmfix_local_func"));
 	CHECK(typed_contains('D', "nmfix_global_data"));
-	CHECK(typed_contains('B', "nmfix_global_bss"));
+	/* Mach-O compilers can emit a tentative definition as a common
+	 * symbol or allocate it in a zero-fill section. */
+	CHECK(typed_contains('B', "nmfix_global_bss") ||
+	      (is_macho64(fixture_path) && typed_contains('C', "nmfix_global_bss")));
 	CHECK(typed_contains('U', "nmfix_external_undefined"));
 
 	/* Default order is alphabetical by name:
@@ -328,9 +324,9 @@ static void test_nm_no_sort_and_value_sort_smoke(void)
 
 static void test_nm_builtin(void)
 {
-	char cmd[512];
-	snprintf(cmd, sizeof cmd, "nm %s", fixture_path);
-	CHECK(run_sh_c(cmd) == 0);
+	char *argv[] = { (char *)"sh", (char *)"-c", (char *)"nm \"$1\"",
+	                 (char *)"sh", fixture_path, 0 };
+	CHECK(run(sh_path, argv) == 0);
 	capture();
 	if (fixture_readable(fixture_path)) {
 		CHECK(out_contains("nmfix_global_func"));

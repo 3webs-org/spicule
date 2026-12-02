@@ -26,6 +26,7 @@ SUITE = ROOT / "third_party" / "ltp" / "testcases" / "open_posix_testsuite"
 IFACES = SUITE / "conformance" / "interfaces"
 EXPECTED = ROOT / "test" / "posix-opts-expected.txt"
 CENSUS = 1610
+COUNTS_PROFILE = ("runtime=wine", "target_arch=x86_64", "kernel32=no")
 
 # Interfaces whose assertions are about elapsed time rather than about a
 # return value.  These are the only cases that cannot absorb machine load:
@@ -219,10 +220,8 @@ def resolved_policy(profile_terms: list[str],
 def parse_counts_header(text: str) -> dict[str, int] | None:
     """Pull the `# COUNTS ...` line's disposition tally out of EXPECTED.
 
-    Purely a cross-check against what gets resolved for the full, real case
-    list (see resolved_policy()) -- nothing downstream depends on this
-    value, it exists so a hand-edited header can never silently drift from
-    what the file actually implies once defaulting is applied.
+    Cross-check the stated baseline profile against the full case list,
+    including cases covered by the wildcard rule.
     """
     for line in text.splitlines():
         if line.startswith("# COUNTS"):
@@ -457,7 +456,9 @@ def main() -> int:
     header_counts = parse_counts_header(EXPECTED.read_text(encoding="utf-8"))
     if header_counts is not None:
         actual_counts: dict[str, int] = {disposition: 0 for disposition in DISPOSITIONS}
-        for disposition, _reason in policy.values():
+        baseline = (policy if set(profile_terms) == set(COUNTS_PROFILE)
+                    else resolved_policy(list(COUNTS_PROFILE), discovered))
+        for disposition, _reason in baseline.values():
             actual_counts[disposition] = actual_counts.get(disposition, 0) + 1
         compare_header = {disposition: header_counts.get(disposition, 0)
                           for disposition in DISPOSITIONS}

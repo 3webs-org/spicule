@@ -522,18 +522,16 @@ TEST_RUN = $(filter-out %-win.exe,$(TEST_EXES))
 # exactly the two cases the rules name, moving as the rules specify.
 #
 # WHAT WOULD FALSIFY EACH, since nothing here checks:
-#   capability.symlink=no  a runner where symlink()/symlinkat() can
-#                          build a loop -- i.e. real Windows with
-#                          SeCreateSymbolicLinkPrivilege, or Developer
-#                          Mode.  Wine's is not that.
+#   capability.symlink=no  a runner where symlink()/symlinkat() cannot
+#                          build a loop. CI's pinned Wine can build
+#                          one and sets this capability to yes.
 #   capability.console=no  a runner whose stdin is a real console input
 #                          queue rather than a pipe or NUL, so that
 #                          tcflush(TCIFLUSH) has a queue to discard.
 #                          Any interactive run is that.
 #
-# So this default describes a headless CI-shaped runner, which is what
-# both this project's Wine legs and its windows-test legs are.  Override
-# it on the command line if yours is not:
+# The default describes a headless runner without symlink support.
+# Override it to match the capabilities of the runner:
 #     make check-pedantic TEST_PROFILE="capability.console=yes"
 # check-pedantic prints any capability term the rules use and the
 # profile leaves unset, so a third term added later cannot go missing
@@ -607,7 +605,10 @@ else
 # comment below). NT/tcc is unaffected (tcc supplies no such compiler-rt
 # split, and the ifeq above already keeps this out of that branch
 # entirely), so this is added only in this PLATFORM=linux else-branch.
-PROG_LIBS = -lc -lgcc
+# The Linux startup objects run without a dynamic linker or static-PIE
+# relocation pass. Link an ordinary static executable even when the
+# compiler driver defaults to PIE.
+PROG_LIBS = -static -lc -lgcc
 # PLATFORM=linux's own crt is two objects, not one: crt/linux/$(ARCH)/
 # start.S's real _start (sets up the stack, finds argc/argv/envp/auxv,
 # calls __linux_start_main) is a SEPARATE object from crt/linux/crt1.c's
@@ -646,9 +647,8 @@ endif
 # The tests are written against what tcc, the NT compiler, sees: C99
 # without __STRICT_ANSI__, so <features.h> grants its default BSD/XSI
 # visibility. clang's -std=c99 defines __STRICT_ANSI__ and hides it;
-# -std=gnu99 is the same language without that macro. Linux's native test
-# builds (tools/linux-build-*.sh) set their own flags.
-ifeq ($(PLATFORM),darwin)
+# -std=gnu99 is the same language without that macro.
+ifneq ($(filter $(PLATFORM),darwin linux),)
 TEST_STD = -std=gnu99
 else
 TEST_STD =
@@ -1064,8 +1064,8 @@ TEST_SRCS += $(srcdir)/test/posix-signal-fault-linux.c
 TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 endif
 
-# PLATFORM=darwin's test set. Kept out: the tests that drive Windows
-# internals directly rather than through this library's POSIX surface --
+# The native Unix test sets omit tests that drive Windows internals
+# directly rather than through this library's POSIX surface --
 # entry-arg (the PE entry point's own arguments), posix-errno (the
 # NTSTATUS/DOS error tables), sparse-zerodata (NT FSCTLs),
 # spawn-stdhandle-attr (NT handle attributes), rpath (PE DLL search), and
@@ -1073,17 +1073,18 @@ endif
 # driver protocol (see each file's banner), and posix-pipe-wquota-win,
 # which measures spicule's own NT pipe quota and so, as its banner says
 # of Wine, cannot be exercised by a kernel pipe, and posix-kill-perm-win,
-# whose target is NT's System process (pid 4). posix-dl audits the NT
-# loader against NT system DLLs; test/posix-dl-darwin.c below covers the
-# Darwin one. posix-signal-fault-linux.c is plain POSIX apart from its
-# name -- real hardware faults through the kernel's signal delivery --
-# and runs here too.
-ifeq ($(PLATFORM),darwin)
-DARWIN_SKIP_TESTS = entry-arg posix-errno sparse-zerodata spawn-stdhandle-attr rpath posix-dl posix-pipe-wquota-win posix-kill-perm-win \
+# whose target is NT's System process (pid 4). Each Unix test set
+# includes its own dynamic-loader and hardware-fault tests.
+ifneq ($(filter $(PLATFORM),darwin linux),)
+NT_ONLY_TESTS = entry-arg posix-errno sparse-zerodata spawn-stdhandle-attr rpath posix-dl posix-pipe-wquota-win posix-kill-perm-win \
 	posix-socket-accept posix-socket-bind posix-socket-connect posix-socket-ea \
 	posix-socket-getname posix-socket-poll posix-socket-pollmulti posix-socket-shape
-TEST_SRCS := $(filter-out $(DARWIN_SKIP_TESTS:%=$(srcdir)/test/%.c),$(TEST_SRCS)) \
-	$(srcdir)/test/posix-signal-fault-linux.c $(srcdir)/test/posix-dl-darwin.c
+TEST_SRCS := $(filter-out $(NT_ONLY_TESTS:%=$(srcdir)/test/%.c),$(TEST_SRCS))
+TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
+endif
+
+ifeq ($(PLATFORM),darwin)
+TEST_SRCS += $(srcdir)/test/posix-signal-fault-linux.c $(srcdir)/test/posix-dl-darwin.c
 TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 
 # test/posix-dl-darwin.c's fixtures, test/dl-darwin-fixtures/*.c, built
@@ -1136,6 +1137,10 @@ obj/test:
 test-exes: $(TEST_EXES)
 
 .PHONY: test-exes
+
+.PHONY: print-policy-test-sources
+print-policy-test-sources:
+	@printf '%s\n' $(TEST_SRCS)
 
 check: $(TEST_EXES)
 ifneq ($(DELAY_ALL),yes)

@@ -53,6 +53,8 @@ static long long add_sat(long long a, long long b, long long bound)
 }
 
 static void read_name(const char **input, char *out, size_t cap)
+    __attribute__((nonnull(1)));
+static void read_name(const char **input, char *out, size_t cap)
 {
 	const char *p = *input;
 	size_t n = 0;

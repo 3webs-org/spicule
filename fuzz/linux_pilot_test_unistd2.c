@@ -230,11 +230,10 @@ int main(void)
 		long long t1 = __plat_time_now();
 		long long t2 = __plat_time_now();
 		CHECK(t1 > 0 && t2 >= t1, "__plat_time_now() is positive and monotonic-ish across two calls");
-		CHECK(__plat_alarm_arm(t1 + 10000000LL, 1, 0) == -1,
-		      "__plat_alarm_arm() honestly reports 'could not arm' (SIGALRM/timer infra out of scope, see banner)");
-		__plat_alarm_cancel();   /* must not crash with nothing armed */
+		CHECK(__plat_alarm_arm(t1 + 100000000LL, 1, 0) == 0,
+		      "__plat_alarm_arm() arms the kernel timer");
+		__plat_alarm_cancel();
 		__plat_alarm_reset_after_fork(); /* must not crash either */
-		printf("ok   - __plat_alarm_cancel()/__plat_alarm_reset_after_fork() are safe no-ops\n");
 	}
 
 	/* ---- unistd/chdir.c: chdir() through the REAL front door, now that it no longer calls __vfs_resolve_at() itself --- */

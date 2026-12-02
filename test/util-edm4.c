@@ -320,8 +320,12 @@ static void test_m4_define_with_args(void)
 {
 	char *argv[] = { (char *)"m4", 0 };
 	mkpath(p1, "m4-2.m4");
-	write_file(p1, "define(`ADD2', `$1 and $2')ADD2(`x', `y')\n");
-	check_ok_output(run(m4_path, argv, p1), "x and y\n");
+	write_file(p1,
+	           "define(`ADD2', `$1 and $2')ADD2(`x', `y')\n"
+	           "define(`LABEL', `old:$1')dnl\n"
+	           "LABEL(define(`LABEL', `new:$1'))\n"
+	           "LABEL(value)\n");
+	check_ok_output(run(m4_path, argv, p1), "x and y\nold:\nnew:value\n");
 }
 
 /* ifdef()/ifelse(): both branches of ifdef, and ifelse's true/false

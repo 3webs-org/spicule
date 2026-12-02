@@ -502,6 +502,8 @@ struct linux_new_utsname {
 };
 
 static void copy_field(char *dst, size_t dstsz, const char *src, size_t srcsz)
+    __attribute__((nonnull(1, 3)));
+static void copy_field(char *dst, size_t dstsz, const char *src, size_t srcsz)
 {
 	size_t n = strnlen(src, srcsz);
 	if (n >= dstsz) n = dstsz - 1;

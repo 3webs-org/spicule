@@ -33,6 +33,8 @@
  * recoverable from the character.  A pushback slot delivery consumes
  * nothing and reports 0. */
 static wint_t getwc_core(FILE *f, int *nbytes)
+    __attribute__((nonnull(1)));
+static wint_t getwc_core(FILE *f, int *nbytes)
 {
 	char b;
 	size_t i = 0, r;
@@ -89,6 +91,8 @@ static wint_t getwc_core(FILE *f, int *nbytes)
 }
 
 /* Write one wide character.  WEOF on error. */
+static wint_t putwc_core(wchar_t wc, FILE *f)
+    __attribute__((nonnull(2)));
 static wint_t putwc_core(wchar_t wc, FILE *f)
 {
 	char buf[MB_LEN_MAX];

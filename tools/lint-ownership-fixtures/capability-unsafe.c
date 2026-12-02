@@ -36,7 +36,7 @@ void lock_twice(void)
 		return;
 	if (mutex_lock(&mutex) == 0)
 		mutex_lock(&mutex); /* ownership-expect: capability-lock-twice */
-}
+} /* ownership-expect: construct-leak (never destroyed on this path) */
 
 void unlock_twice(void)
 {
@@ -44,10 +44,10 @@ void unlock_twice(void)
 	if (mutex_init(&mutex) != 0)
 		return;
 	if (mutex_lock(&mutex) != 0)
-		return;
+		return; /* ownership-expect: construct-leak (never destroyed on this path) */
 	if (mutex_unlock(&mutex) == 0)
 		mutex_unlock(&mutex); /* ownership-expect: capability-unlock-twice */
-}
+} /* ownership-expect: construct-leak (never destroyed on this path) */
 
 void destroy_while_locked(void)
 {
@@ -56,7 +56,7 @@ void destroy_while_locked(void)
 		return;
 	if (mutex_lock(&mutex) == 0)
 		mutex_destroy(&mutex); /* ownership-expect: capability-destroy-locked */
-}
+} /* ownership-expect: construct-leak (never destroyed on this path) */
 
 void duplicate_linear_token(void)
 {

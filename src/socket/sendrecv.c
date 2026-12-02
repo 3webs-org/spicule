@@ -16,15 +16,11 @@
  * file keeps only POSIX validation and fd-table bookkeeping, the same
  * split read()/write() already make.
  *
- * sendto()/recvfrom(): every SOCK_DGRAM socket this project can produce
- * is used connected (socketpair() hands back an already-connected
- * pair), and sendto.html says dest_addr is ignored on a connected
- * socket -- so both reduce to send()/recv() plus reporting the cached
- * peer address (struct __fd's peer/peer_len). An unconnected socket
- * gets the same ENOTCONN send()/recv() already give it; a real
- * per-datagram destination path is not implemented.
+ * Connected sockets use send()/recv() and their cached peer. Datagram
+ * sockets can also send and receive independently addressed messages.
  */
 #include <sys/socket.h>
+#include <netinet/in.h>
 #include <errno.h>
 #include <string.h>
 #include "libc.h"
@@ -39,7 +35,7 @@ ssize_t recv(int fd, void *buf withtok(writable_span(len)), size_t len,
 
 	if (!f) return -1;
 	if (f->type != __FD_SOCKET) { errno = ENOTSOCK; return -1; }
-	if (!(f->pad & AFD_ST_CONNECTED)) { errno = ENOTCONN; return -1; }
+	if (!(f->pad & (AFD_ST_CONNECTED | AFD_ST_DGRAM))) { errno = ENOTCONN; return -1; }
 	if (len > 0x7fffffff) len = 0x7fffffff;
 
 	return __plat_sock_recv(f->h, buf, len, flags);
@@ -63,13 +59,19 @@ ssize_t sendto(int fd, const void *buf withtok(readable_span(len)), size_t len,
 {
 	struct __fd *f = __fd_get(fd);
 
-	(void)dest_addr;
-	(void)addrlen;
-
 	if (!f) return -1;
 	if (f->type != __FD_SOCKET) { errno = ENOTSOCK; return -1; }
-	if (!(f->pad & AFD_ST_CONNECTED)) { errno = ENOTCONN; return -1; }
 	if (len > 0x7fffffff) len = 0x7fffffff;
+	if (!(f->pad & AFD_ST_CONNECTED)) {
+		ssize_t sent;
+		if (!(f->pad & AFD_ST_DGRAM)) { errno = ENOTCONN; return -1; }
+		if (!dest_addr) { errno = EDESTADDRREQ; return -1; }
+		if (addrlen < sizeof(struct sockaddr_in)) { errno = EINVAL; return -1; }
+		if (dest_addr->sa_family != AF_INET) { errno = EAFNOSUPPORT; return -1; }
+		sent = __plat_sock_sendto(f->h, buf, len, flags, dest_addr, sizeof(struct sockaddr_in));
+		if (sent >= 0) f->pad |= AFD_ST_BOUND;
+		return sent;
+	}
 
 	/* sendto.html: dest_addr is ignored on a connected socket -- every
 	 * socket reaching here is connected, so it plays no further part. */
@@ -85,8 +87,12 @@ ssize_t recvfrom(int fd, void *buf withtok(writable_span(len)), size_t len,
 
 	if (!f) return -1;
 	if (f->type != __FD_SOCKET) { errno = ENOTSOCK; return -1; }
-	if (!(f->pad & AFD_ST_CONNECTED)) { errno = ENOTCONN; return -1; }
 	if (len > 0x7fffffff) len = 0x7fffffff;
+	if (!(f->pad & AFD_ST_CONNECTED)) {
+		if (!(f->pad & AFD_ST_DGRAM)) { errno = ENOTCONN; return -1; }
+		if (src_addr && !addrlen) { errno = EINVAL; return -1; }
+		return __plat_sock_recvfrom(f->h, buf, len, flags, src_addr, src_addr ? addrlen : 0);
+	}
 
 	n = __plat_sock_recv(f->h, buf, len, flags);
 	if (n < 0) return -1;

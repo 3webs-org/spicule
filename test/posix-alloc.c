@@ -481,14 +481,18 @@ static void test_setenv_copies_putenv_aliases(void)
 static void test_environ_reflects_state(void)
 {
 	char **e;
+	char *name;
 	int seen;
 
-	CHECK(setenv("SPICULE_ALLOC_ENVWALK", "v", 1) == 0);
+	CHECK(setenv("SPICULE_ALLOC_ENVWALK", "SPICULE_ALLOC_ENVWALK", 1) == 0);
 	seen = 0;
 	for (e = environ; e && *e; e++) if (!strncmp(*e, "SPICULE_ALLOC_ENVWALK=", 21)) seen = 1;
 	CHECK(seen);
 
-	CHECK(unsetenv("SPICULE_ALLOC_ENVWALK") == 0);
+	/* The name argument can alias the value that unsetenv releases. */
+	name = getenv("SPICULE_ALLOC_ENVWALK");
+	CHECK(name != 0);
+	if (name) CHECK(unsetenv(name) == 0);
 	seen = 0;
 	for (e = environ; e && *e; e++) if (!strncmp(*e, "SPICULE_ALLOC_ENVWALK=", 21)) seen = 1;
 	CHECK(!seen);

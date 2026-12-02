@@ -109,6 +109,7 @@ static void test_getid_always_successful(void)
 	CHECK(eu != (uid_t)-1);
 	CHECK(g != (gid_t)-1);
 	CHECK(eg != (gid_t)-1);
+#if (!defined(__linux__) && !defined(__APPLE__)) || defined(_SPICULE_NATIVE_BUILD)
 	/* 1000 is detect_uid()'s no-error fallback.  Every real NT token
 	 * user SID maps elsewhere, so observing it means token detection did
 	 * not run successfully and would leave the old bug indistinguishable. */
@@ -124,8 +125,9 @@ static void test_getid_always_successful(void)
 	 * that they *can* differ is unconstructible, not unimplemented. */
 	CHECK(u == eu);
 	CHECK(g == eg);
+#endif
 
-#ifdef __linux__
+#ifdef _SPICULE_NATIVE_BUILD
 	/* fuzz/ntstubs.c supplies a local SAM SID ending in RID 4242.  This
 	 * independent fixture distinguishes the token/RID mapping from the
 	 * old hardcoded 1000 while exercising Cygwin's local 0x30000 range. */
@@ -516,27 +518,87 @@ static void test_process_group_and_session(const char *exe)
 	 * is an additional case, and the clause assertions above do not
 	 * depend on a child existing. */
 	{
-		char *av[3];
-		int pid, status;
+		char *av[4];
+		int pid, status = 0;
 
 		av[0] = (char *)exe;
 		av[1] = (char *)"--child";
 		av[2] = NULL;
+#ifdef __APPLE__
+		{
+			int gate[2];
+			char descriptor[16];
+			int opened = pipe(gate);
+			CHECK(opened == 0);
+			pid = -1;
+			if (opened == 0) {
+				int cloexec = fcntl(gate[1], F_SETFD, FD_CLOEXEC);
+				CHECK(cloexec == 0);
+				if (cloexec == 0) {
+					snprintf(descriptor, sizeof descriptor, "%d", gate[0]);
+					av[2] = descriptor;
+					av[3] = NULL;
+					pid = __spawn(exe, av, environ);
+					CHECK(pid > 0);
+					if (pid > 0)
+						CHECK(setpgid(pid, getpgrp()) == -1 && errno == EACCES);
+				}
+				close(gate[0]);
+				close(gate[1]);
+			}
+		}
+#else
 		pid = __spawn(exe, av, environ);
+#endif
 		if (pid < 0) {
 			printf("note: cannot spawn \"%s\" (errno %d); setpgid()'s child clause not probed\n",
 			       exe, errno);
 		} else {
 			errno = 0;
+#ifndef __APPLE__
 			CHECK(setpgid(pid, getpgrp()) == 0 && errno == 0);
 			/* ...and the pgid range check applies to a child too */
 			errno = 0;
 			CHECK(setpgid(pid, -1) == -1 && errno == EINVAL);
+#endif
 			CHECK(waitpid(pid, &status, 0) == pid);
+			CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 			errno = 0;
 			CHECK(setpgid(pid, getpgrp()) == -1 && errno == ESRCH);
 		}
 	}
+
+#ifdef __APPLE__
+	/* A fresh fork, kept alive until the parent finishes, exercises the
+	 * successful setpgid() path before the child has executed a new image. */
+	{
+		int gate[2], status = 0;
+		int opened = pipe(gate);
+		CHECK(opened == 0);
+		if (opened == 0) {
+			pid_t pid = fork();
+			if (pid == 0) {
+				char byte;
+				close(gate[1]);
+				_exit(read(gate[0], &byte, 1) == 0 ? 0 : 1);
+			}
+			close(gate[0]);
+			CHECK(pid > 0);
+			if (pid > 0) {
+				CHECK(setpgid(pid, pid) == 0);
+				CHECK(getpgid(pid) == pid);
+				CHECK(getsid(pid) == getsid(0));
+				errno = 0;
+				CHECK(setpgid(pid, -1) == -1 && errno == EINVAL);
+			}
+			close(gate[1]);
+			if (pid > 0) {
+				CHECK(waitpid(pid, &status, 0) == pid);
+				CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+			}
+		}
+	}
+#endif
 
 	/* setsid.html DESCRIPTION: "The setsid() function shall create a
 	 * new session, if the calling process is not a process group
@@ -622,19 +684,16 @@ static void test_chown_family(void)
 	fd = open("chf.txt", O_CREAT | O_RDWR | O_TRUNC, 0644);
 	CHECK(fd >= 0);
 	if (fd < 0) return;
-	CHECK(stat("chf.txt", &before) == 0);
-
 	/* chown.html RETURN VALUE: "Upon successful completion, these
 	 * functions shall return 0."  DESCRIPTION: "If owner or group is
 	 * specified as (uid_t)-1 or (gid_t)-1, respectively, the
 	 * corresponding ID of the file shall not be changed."
 	 *
-	 * The success path is already asserted by test/posix-unistd.c's
-	 * test_id_session_stubs(); what is added here is the clause
-	 * *pair* that a stub can still be held to -- a successful chown to
-	 * the ids the file already has must leave st_uid/st_gid exactly
-	 * where they were, and so must the (uid_t)-1 form. */
+	 * Capture the baseline after setting the IDs because a fresh file
+	 * can inherit its parent directory's group. */
 	CHECK(chown("chf.txt", getuid(), getgid()) == 0);
+	CHECK(stat("chf.txt", &before) == 0);
+	CHECK(before.st_uid == getuid() && before.st_gid == getgid());
 	CHECK(chown("chf.txt", (uid_t)-1, (gid_t)-1) == 0);
 	CHECK(lchown("chf.txt", (uid_t)-1, (gid_t)-1) == 0);
 	CHECK(fchown(fd, (uid_t)-1, (gid_t)-1) == 0);
@@ -1077,7 +1136,15 @@ int main(int argc, char **argv)
 	 * child has nothing to check and exits 0.  Handled before the
 	 * fixture directory below so a child never creates or removes
 	 * one. */
-	if (argc > 1 && !strcmp(argv[1], "--child")) return 0;
+	if (argc > 1 && !strcmp(argv[1], "--child")) {
+#ifdef __APPLE__
+		if (argc == 3) {
+			char byte;
+			return read(atoi(argv[2]), &byte, 1) == 0 ? 0 : 1;
+		}
+#endif
+		return 0;
+	}
 
 	CHECK(getcwd(origcwd, sizeof origcwd) == origcwd);
 
@@ -1104,7 +1171,29 @@ int main(int argc, char **argv)
 	test_res_ids();
 	test_euidaccess();
 #endif
+#ifdef __APPLE__
+	/* A shell can start this executable as a session or group leader.
+	 * The transition checks need a process that starts as a member. */
+	{
+		int status = 0;
+		pid_t pid;
+		fflush(stdout);
+		pid = fork();
+		CHECK(pid >= 0);
+		if (pid == 0) {
+			int prior_failures = fails;
+			test_process_group_and_session(self);
+			fflush(stdout);
+			_exit(fails != prior_failures);
+		}
+		if (pid > 0) {
+			CHECK(waitpid(pid, &status, 0) == pid);
+			CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+		}
+	}
+#else
 	test_process_group_and_session(self);
+#endif
 	test_chown_family();
 	test_alarm();
 	test_nice();

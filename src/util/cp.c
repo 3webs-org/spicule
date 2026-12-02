@@ -113,7 +113,6 @@ int __util_copy_regular_file(const char *src, const char *dst, int force)
 
 	while ((n = read(in, buf, sizeof buf)) > 0) {
 		if ((size_t)n > sizeof buf) { errno = EIO; n = -1; break; }
-		unsafe_assume_readable_span(buf, (size_t)n);
 		size_t off = 0;
 		while (off < (size_t)n) {
 			ssize_t w = write(out, buf + off, (size_t)n - off);
@@ -163,6 +162,7 @@ withtok(heap_allocated)
 static char *cpt_dst_path(const char *srcpath withtok(null_terminated))
 {
 	const char *rel = srcpath + cpt_src_root_len;
+	const char *root;
 	size_t dstlen, rellen, bytes;
 	char *out;
 	int n;
@@ -176,19 +176,21 @@ static char *cpt_dst_path(const char *srcpath withtok(null_terminated))
 	 * a static-global boundary or through pointer-offset arithmetic, so
 	 * both are restated here the same way src/util/find.c's argv-derived
 	 * locals restate theirs. */
-	unsafe_assume_string_terminated(cpt_dst_root);
+	root = cpt_dst_root;
+	if (!root) return 0;
+	unsafe_assume_string_terminated(root);
 	unsafe_assume_string_terminated(rel);
-	dstlen = strlen(cpt_dst_root);
+	dstlen = strlen(root);
 
 	while (*rel == '/' || *rel == '\\') rel++;
-	if (!*rel) return strdup(cpt_dst_root);
+	if (!*rel) return strdup(root);
 
 	rellen = strlen(rel);
 	if (!__util_size_add(dstlen, rellen, &bytes) ||
 	    !__util_size_add(bytes, 2, &bytes)) { errno = ENOMEM; return NULL; }
 	out = malloc(bytes);
 	if (!out) { errno = ENOMEM; return NULL; }
-	n = snprintf(out, bytes, "%s/%s", cpt_dst_root, rel);
+	n = snprintf(out, bytes, "%s/%s", root, rel);
 	if (n < 0 || (size_t)n >= bytes) {
 		free(out);
 		if (n >= 0) errno = EOVERFLOW;
@@ -197,6 +199,8 @@ static char *cpt_dst_path(const char *srcpath withtok(null_terminated))
 	return out;
 }
 
+static int cpt_cb(const char *path, const struct stat *st, int type, struct FTW *ftwbuf)
+    __attribute__((nonnull(1)));
 static int cpt_cb(const char *path, const struct stat *st, int type, struct FTW *ftwbuf)
 {
 	int saved_errno = errno;
@@ -213,10 +217,12 @@ static int cpt_cb(const char *path, const struct stat *st, int type, struct FTW 
 	switch (type) {
 	case FTW_D: {
 		struct stat existing;
-		if (mkdir(dstpath, 0777) < 0 &&
-		    !(errno == EEXIST && stat(dstpath, &existing) == 0 && S_ISDIR(existing.st_mode))) {
-			__util_diagf("cp: cannot create directory '%s': %s\n", dstpath, strerror(errno));
-			cpt_tree_failed = 1;
+		if (mkdir(dstpath, 0777) < 0) {
+			int err = errno;
+			if (!(err == EEXIST && stat(dstpath, &existing) == 0 && S_ISDIR(existing.st_mode))) {
+				__util_diagf("cp: cannot create directory '%s': %s\n", dstpath, strerror(err));
+				cpt_tree_failed = 1;
+			}
 		}
 		break;
 	}

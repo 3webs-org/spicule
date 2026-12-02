@@ -465,7 +465,7 @@ static void test_alarm_cleared_in_child(void)
 
 int main(void)
 {
-#ifndef _WIN32
+#if !defined(_WIN32) && (!defined(__APPLE__) || defined(_SPICULE_NATIVE_BUILD))
 	/* tools/asan-build.sh compiles this suite natively against
 	 * fuzz/ntstubs.c.  That file's RtlCloneUserProcess is a real host
 	 * fork(2) -- which is why fork tests are no longer on its

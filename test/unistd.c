@@ -553,6 +553,28 @@ int main(void)
 		ts[0].tv_sec = LLONG_MAX;
 		ts[0].tv_nsec = 0;
 		ts[1].tv_nsec = UTIME_OMIT;
+#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+		/* Linux filesystems may clamp timestamps to their inode range.
+		 * A successful update must preserve mtime and must not wrap. */
+		int result = utimensat(AT_FDCWD, "a.txt", ts, 0);
+		if (result == 0) {
+			CHECK(fstat(fd, &st) == 0);
+			CHECK(st.st_atime >= 1300000000 && st.st_mtime == 1500000000);
+		} else CHECK(errno == EINVAL || errno == EOVERFLOW);
+
+		result = futimens(fd, ts);
+		if (result == 0) {
+			CHECK(fstat(fd, &st) == 0);
+			CHECK(st.st_atime >= 1300000000 && st.st_mtime == 1500000000);
+		} else CHECK(errno == EINVAL || errno == EOVERFLOW);
+
+		ts[0].tv_sec = LLONG_MIN;
+		result = utimensat(AT_FDCWD, "a.txt", ts, 0);
+		if (result == 0) {
+			CHECK(fstat(fd, &st) == 0);
+			CHECK(st.st_atime <= 1300000000 && st.st_mtime == 1500000000);
+		} else CHECK(errno == EINVAL || errno == EOVERFLOW);
+#else
 		errno = 0;
 		CHECK(utimensat(AT_FDCWD, "a.txt", ts, 0) == -1 && errno == EOVERFLOW);
 		errno = 0;
@@ -560,6 +582,7 @@ int main(void)
 		ts[0].tv_sec = LLONG_MIN;
 		errno = 0;
 		CHECK(utimensat(AT_FDCWD, "a.txt", ts, 0) == -1 && errno == EOVERFLOW);
+#endif
 		ts[0].tv_sec = 0;
 		ts[0].tv_nsec = -1;
 		errno = 0;

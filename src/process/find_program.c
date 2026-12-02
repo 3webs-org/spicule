@@ -64,12 +64,16 @@ int __is_program(const char *path)
 }
 
 static int has_dir(const char *name)
+    __attribute__((nonnull(1)));
+static int has_dir(const char *name)
 {
 	if (strchr(name, '/') || strchr(name, '\\')) return 1;
 	if (((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z')) && name[1] == ':') return 1;
 	return 0;
 }
 
+static char *try_dir(const char *dir, size_t dlen, const char *name)
+    __attribute__((nonnull(1, 3)));
 withtok(heap_allocated)
 static char *try_dir(const char *dir, size_t dlen, const char *name)
 {

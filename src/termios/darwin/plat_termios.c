@@ -271,19 +271,13 @@ int tcsendbreak(int fd, int duration)
 	return term_ioctl(kfd, DW_TIOCCBRK, 0);
 }
 
-/* Darwin has no TIOCGSID: the session is that of the terminal's
- * foreground process group. */
+/* XNU's tty compatibility handler returns the terminal's session ID.
+ * The foreground process group can outlive its group leader. */
 pid_t tcgetsid(int fd)
 {
-	struct dw_termios kt;
-	int pgrp = 0, sid, kfd = term_fd(fd);
+	int sid = 0, kfd = term_fd(fd);
 	if (kfd < 0) return (pid_t)-1;
-	/* XNU answers TIOCGPGRP on pipes and sockets too (their SIGIO
-	 * owner), so ask whether this is a terminal at all first. */
-	if (term_ioctl(kfd, DW_TIOCGETA, &kt) < 0) return (pid_t)-1;
-	if (term_ioctl(kfd, DW_TIOCGPGRP, &pgrp) < 0) return (pid_t)-1;
-	sid = __k_getsid(pgrp);
-	if (sid < 0) return (pid_t)__darwin_fail();
+	if (term_ioctl(kfd, DW_TIOCGSID, &sid) < 0) return (pid_t)-1;
 	return (pid_t)sid;
 }
 

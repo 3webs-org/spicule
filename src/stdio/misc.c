@@ -45,6 +45,8 @@ int remove(const char *path)
 }
 
 static int final_dot_component(const char *path)
+    __attribute__((nonnull(1)));
+static int final_dot_component(const char *path)
 {
 	const char *end = path + strlen(path), *start;
 	while (end > path && (end[-1] == '/' || end[-1] == '\\')) end--;

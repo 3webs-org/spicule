@@ -36,7 +36,7 @@ void recompile_without_free(void) {
   regex_t re;
   if (regcomp(&re, "a*b", 0) == 0)
     regcomp(&re, "c*d", 0); /* ownership-expect: regex-recompiled */
-}
+} /* ownership-expect: construct-leak (the second compilation is never freed either) */
 
 /* Matching against a freed regex_t. */
 void match_after_free(void) {
@@ -54,4 +54,35 @@ void free_twice(void) {
     return;
   regfree(&re);
   regfree(&re); /* ownership-expect: regex-double-free */
+}
+
+/* A compiled regex_t is an obligation like an allocation: its storage
+ * going out of scope while it is still compiled leaks what regcomp
+ * built. */
+void compile_and_drop(void) {
+  regex_t re;
+  if (regcomp(&re, "a*b", 0) != 0)
+    return;
+} /* ownership-expect: construct-leak */
+
+struct parsed_address {
+  regex_t re;
+  int have_re;
+};
+
+static int parse_address(struct parsed_address *a, int ok) {
+  if (regcomp(&a->re, "a*b", 0) != 0)
+    return -1;
+  a->have_re = 1;
+  return ok ? 1 : -1;
+}
+
+/* src/util/sed.c's old parse_script(): the helper compiled into the
+ * caller's local and then reported failure, and the caller returned
+ * without regfree(). */
+void parse_then_drop(int ok) {
+  struct parsed_address a;
+  if (parse_address(&a, ok) < 0)
+    return; /* ownership-expect: construct-leak */
+  regfree(&a.re);
 }

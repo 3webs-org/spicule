@@ -49,7 +49,8 @@
  * at all. 0 on success, -1 with errno set on failure (this library's own
  * [EOVERFLOW] if a field NT computed does not fit `u`'s buffer; Linux's
  * real uname(2) cannot fail once `u` is known non-NULL). */
-int __plat_uname(struct utsname *u);
+int __plat_uname(struct utsname *u)
+    __attribute__((nonnull(1)));
 
 /* sched_yield(): relinquish the processor.  No return value -- see
  * sched.c's own banner on why NtYieldExecution's "did I actually switch

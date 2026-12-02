@@ -406,37 +406,28 @@ struct buf {
 	size_t len, cap;
 };
 
-static int buf_reserve(struct buf *b, size_t extra)
-	__attribute__((nonnull(1)));
-static int buf_reserve(struct buf *b, size_t extra)
-{
-	size_t need;
-	if (!__util_size_add(b->len, extra, &need)) { errno = ENOMEM; return -1; }
-	if (need + 1 <= b->cap) return 0;
-	{
-		size_t newcap;
-		char *g;
-		if (!__util_array_capacity(b->cap, b->len, extra + 1, 64, 1, &newcap)) return -1;
-		g = realloc(b->data, newcap);
-		if (!g) return -1;
-		b->data = g;
-		b->cap = newcap;
-	}
-	return 0;
-}
-
-/* b->data[b->len + i]'s nonnull/extent proof depends on buf_reserve()
- * above having already grown b->cap, which isn't visible to the checker
- * here. Tried restating writable_span() by hand and a fields_established
- * parameter; both traded this finding for several new ones. Left open. */
 static int buf_append(struct buf *b, const char *s, size_t n)
 	__attribute__((nonnull(1, 2)));
 static int buf_append(struct buf *b, const char *s, size_t n)
 {
-	if (buf_reserve(b, n) < 0) return -1;
-	for (size_t i = 0; i < n; i++) b->data[b->len + i] = s[i];
+	size_t extra, newcap;
+	char *data = b->data;
+
+	if (!__util_size_add(n, 1, &extra) ||
+	    !__util_array_capacity(b->cap, b->len, extra, 64, 1, &newcap) || !newcap) {
+		errno = ENOMEM;
+		return -1;
+	}
+	if (newcap != b->cap || !data) {
+		char *grown = realloc(data, newcap);
+		if (!grown) return -1;
+		data = grown;
+		b->data = data;
+		b->cap = newcap;
+	}
+	for (size_t i = 0; i < n; i++) data[b->len + i] = s[i];
 	b->len += n;
-	b->data[b->len] = 0;
+	data[b->len] = 0;
 	return 0;
 }
 
@@ -462,6 +453,7 @@ static int script_buf_append(struct buf *b, const char *s, int need_leading_newl
 	return buf_append_str(b, s);
 }
 
+/* 0, or the error number: the fopen() or read failure, or ENOMEM. */
 static int script_buf_append_file(struct buf *b, const char *path, int need_leading_newline)
 {
 	/* use_stdin, not `f != stdin`, decides the fclose() below -- the
@@ -472,13 +464,20 @@ static int script_buf_append_file(struct buf *b, const char *path, int need_lead
 	char chunk[4096];
 	size_t got;
 
-	if (need_leading_newline && b->len) if (buf_append_char(b, '\n') < 0) return -1;
+	int rc = 0;
+
+	if (need_leading_newline && b->len) if (buf_append_char(b, '\n') < 0) return ENOMEM;
 	f = use_stdin ? stdin : fopen(path, "rb");
-	if (!f) return -1;
-	while ((got = fread(chunk, 1, sizeof chunk, f)) > 0)
-		if (buf_append(b, chunk, got) < 0) { if (!use_stdin) (void)fclose(f); return -1; }
+	if (!f) return errno ? errno : EIO;
+	if (use_stdin && ferror(f)) return EIO;
+	for (;;) {
+		got = fread(chunk, 1, sizeof chunk, f);
+		if (ferror(f)) { rc = errno ? errno : EIO; break; }
+		if (!got) break;
+		if (buf_append(b, chunk, got) < 0) { rc = ENOMEM; break; }
+	}
 	if (!use_stdin) (void)fclose(f);
-	return 0;
+	return rc;
 }
 
 /* ==== parser =============================================================== */
@@ -1446,7 +1445,7 @@ static void do_list(const struct buf *ps)
 static void do_list(const struct buf *ps)
 {
 	size_t i, col = 0;
-	/* ps->len > i here implies ps->data != NULL: buf_reserve()'s own
+	/* ps->len > i here implies ps->data != NULL: buf_append()'s own
 	 * 0-capacity-forces-first-growth pattern (see buf_append()'s own
 	 * comment) means ps->cap > 0 whenever anything has ever been
 	 * appended, and ps->len <= ps->cap always. */
@@ -1713,7 +1712,11 @@ int __util_sed_main(
 			const char *val;
 			if (a[2]) val = a + 2;
 			else {
-				if (++i >= argc) { __util_diagf("sed: -e: option requires an argument\n"); return 1; }
+				if (++i >= argc) {
+					__util_diagf("sed: -e: option requires an argument\n");
+					buf_free(&script);
+					return 1;
+				}
 				val = argv[i];
 			}
 			if (script_buf_append(&script, val, last_was_e) < 0) {
@@ -1729,11 +1732,16 @@ int __util_sed_main(
 			const char *val;
 			if (a[2]) val = a + 2;
 			else {
-				if (++i >= argc) { __util_diagf("sed: -f: option requires an argument\n"); return 1; }
+				if (++i >= argc) {
+					__util_diagf("sed: -f: option requires an argument\n");
+					buf_free(&script);
+					return 1;
+				}
 				val = argv[i];
 			}
-			if (script_buf_append_file(&script, val, last_was_e) < 0) {
-				__util_diagf("sed: %s: %s\n", val, strerror(errno));
+			int err = script_buf_append_file(&script, val, last_was_e);
+			if (err) {
+				__util_diagf("sed: %s: %s\n", val, strerror(err));
 				buf_free(&script);
 				return 1;
 			}

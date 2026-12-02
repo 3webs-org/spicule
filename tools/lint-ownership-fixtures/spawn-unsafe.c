@@ -30,7 +30,7 @@ void initialize_twice(void) {
   posix_spawn_file_actions_t fa;
   if (posix_spawn_file_actions_init(&fa) == 0)
     posix_spawn_file_actions_init(&fa); /* ownership-expect: construct-twice */
-}
+} /* ownership-expect: construct-leak (never destroyed on this path) */
 
 /* Recording an action against a destroyed object. */
 void record_action_after_destroy(void) {

@@ -141,6 +141,9 @@ int iconv_close(iconv_t cd consume(iconv_opened))
  * Never consumes anything on failure -- the caller has not advanced. */
 static size_t decode_utf8(const unsigned char *p, size_t n,
                           uint32_t *cp, int *err)
+    __attribute__((nonnull(1, 3, 4)));
+static size_t decode_utf8(const unsigned char *p, size_t n,
+                          uint32_t *cp, int *err)
 {
 	unsigned char b = p[0];
 	size_t len, i;
@@ -180,6 +183,9 @@ static size_t decode_utf8(const unsigned char *p, size_t n,
 
 static size_t decode_utf16le(const unsigned char *p, size_t n,
                              uint32_t *cp, int *err)
+    __attribute__((nonnull(1, 3, 4)));
+static size_t decode_utf16le(const unsigned char *p, size_t n,
+                             uint32_t *cp, int *err)
 {
 	uint32_t hi, lo;
 
@@ -198,6 +204,8 @@ static size_t decode_utf16le(const unsigned char *p, size_t n,
 /* Encode one character.  Returns the number of bytes it needs; writes
  * only if that many are available, and writes nothing otherwise, so the
  * caller can treat a short return as "stop just prior to" this input. */
+static size_t encode_utf8(uint32_t cp, unsigned char *p, size_t n)
+    __attribute__((nonnull(2)));
 static size_t encode_utf8(uint32_t cp, unsigned char *p, size_t n)
 {
 	size_t len = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
@@ -218,6 +226,8 @@ static size_t encode_utf8(uint32_t cp, unsigned char *p, size_t n)
 	return len;
 }
 
+static size_t encode_utf16le(uint32_t cp, unsigned char *p, size_t n)
+    __attribute__((nonnull(2)));
 static size_t encode_utf16le(uint32_t cp, unsigned char *p, size_t n)
 {
 	if (cp < 0x10000) {
@@ -258,16 +268,6 @@ size_t iconv(iconv_t cd, char **restrict inbuf, size_t *restrict inbytesleft,
 	ip = (unsigned char *)*inbuf;
 	il = inbytesleft ? *inbytesleft : 0;
 	op = outbuf && *outbuf ? (unsigned char *)*outbuf : 0;
-	/* ol must be 0 whenever op is null: encode_utf8()/encode_utf16le()
-	 * only dereference p once n (their length budget, passed ol here)
-	 * is large enough to hold what they write, and nothing else ties
-	 * "large enough" to "non-null" -- outbuf and outbytesleft are two
-	 * independent caller-supplied pointers, so without this a caller
-	 * that passes *outbuf == NULL alongside a positive *outbytesleft
-	 * would reach a null `p[0] = ...` inside those encoders. Making the
-	 * pairing explicit here, rather than only in the encoders, is what
-	 * lets a caller with real output space (op non-null) actually use
-	 * all of ol -- deriving ol from op instead would truncate that. */
 	ol = op && outbytesleft ? *outbytesleft : 0;
 
 	while (il > 0) {
@@ -278,6 +278,7 @@ size_t iconv(iconv_t cd, char **restrict inbuf, size_t *restrict inbytesleft,
 		size_t need;
 
 		if (!used) break;
+		if (!op) { err = E2BIG; break; }
 
 		need = st->to == CS_UTF8 ? encode_utf8(cp, op, ol)
 		                         : encode_utf16le(cp, op, ol);

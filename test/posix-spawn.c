@@ -931,7 +931,7 @@ static void test_attr_flags_acted_on(void)
 	 * "[EINVAL] The value specified by file_actions or attrp is
 	 * invalid" is the only channel POSIX gives this flag to refuse
 	 * through. */
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__linux__)
 	CHECK(spawn_with_flags(POSIX_SPAWN_SETSIGMASK, &one, 0) == EINVAL);
 #else
 	CHECK(spawn_with_flags(POSIX_SPAWN_SETSIGMASK, &one, 0) == 0);
@@ -943,14 +943,15 @@ static void test_attr_flags_acted_on(void)
 	 * lack of a POSIX scheduling policy no longer means nothing can be
 	 * done with sched_priority, only that nothing has a specified
 	 * mapping onto it -- see nice_from_sched_priority() (posix_spawn.c)
-	 * for the one used.  Still refused on Linux with ERRORS' "[EINVAL]
+	 * for the one used. Darwin sets that nice value before exec.
+	 * Still refused on Linux with ERRORS' "[EINVAL]
 	 * The value of the policy parameter is invalid", which -- unlike
 	 * NT -- is not an honest answer to a real POSIX scheduling policy
 	 * existing there; it just is not one this platform's own posix_
 	 * spawn() has built or verified applying yet.  (Issue 6 deleted
 	 * [ENOSYS] from sched_setscheduler(), so EINVAL is the specified
 	 * shape where refused at all.) */
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__linux__)
 	CHECK(spawn_with_flags(POSIX_SPAWN_SETSCHEDPARAM, 0, 0) == EINVAL);
 	CHECK(spawn_with_flags(POSIX_SPAWN_SETSCHEDULER, 0, 0) == EINVAL);
 	CHECK(spawn_with_flags(POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER, 0, 0) == EINVAL);
@@ -1146,25 +1147,24 @@ static void test_null_actions_and_argv(void)
 	offsets were hand-traced against __fd_runtime_data()'s writer and
 	__fd_init()'s reader (src/internal/nt/plat_fd_init.c) rather than
 	confirmed by running either. */
-static void test_setsigmask_nonempty_is_delivered(void)
+static void check_spawn_sigmask(const sigset_t *mask, const char *expected)
 {
 	posix_spawnattr_t at;
 	posix_spawn_file_actions_t fa;
-	sigset_t m;
 	pid_t pid;
 	int p[2], status;
 	char buf[16];
 	size_t got = 0;
 	ssize_t r;
 
-	CHECK(sigemptyset(&m) == 0);
-	CHECK(sigaddset(&m, SIGINT) == 0);
 	CHECK(pipe(p) == 0);
 	CHECK(posix_spawnattr_init(&at) == 0);
 	CHECK(posix_spawn_file_actions_init(&fa) == 0);
 	CHECK(posix_spawn_file_actions_adddup2(&fa, p[1], 1) == 0);
-	CHECK(posix_spawnattr_setsigmask(&at, &m) == 0);
-	CHECK(posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK) == 0);
+	if (mask) {
+		CHECK(posix_spawnattr_setsigmask(&at, mask) == 0);
+		CHECK(posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK) == 0);
+	}
 
 	{
 		char *argv[3];
@@ -1182,10 +1182,26 @@ static void test_setsigmask_nonempty_is_delivered(void)
 	/* The mechanism this fence is about: a mask observed from *inside*
 	 * the child itself, not merely inferred from posix_spawn()'s own
 	 * success. */
-	CHECK(!strcmp(buf, "blocked"));
+	CHECK(!strcmp(buf, expected));
 
 	posix_spawn_file_actions_destroy(&fa);
 	posix_spawnattr_destroy(&at);
+}
+
+static void test_setsigmask_nonempty_is_delivered(void)
+{
+	sigset_t mask;
+	CHECK(sigemptyset(&mask) == 0);
+	CHECK(sigaddset(&mask, SIGINT) == 0);
+	check_spawn_sigmask(&mask, "blocked");
+#ifdef __APPLE__
+	sigset_t old, empty;
+	CHECK(sigprocmask(SIG_BLOCK, &mask, &old) == 0);
+	check_spawn_sigmask(NULL, "blocked");
+	CHECK(sigemptyset(&empty) == 0);
+	check_spawn_sigmask(&empty, "unblocked");
+	CHECK(sigprocmask(SIG_SETMASK, &old, NULL) == 0);
+#endif
 }
 #endif
 

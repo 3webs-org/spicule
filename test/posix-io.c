@@ -592,6 +592,9 @@ static void test_dup_fcntl(void)
 	errno = 0;
 	CHECK(fcntl(fd, F_DUPFD, 999999) == -1 && errno == EINVAL);
 	close(fd);
+
+	errno = 0;
+	CHECK(open("/dev/fd/4294967296", O_RDONLY) == -1 && errno == EBADF);
 }
 
 /* ---- pipe ---- */

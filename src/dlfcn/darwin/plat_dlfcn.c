@@ -696,7 +696,8 @@ static int pick_slice(int fd, const char *path withtok(null_terminated), uint64_
 	n = __builtin_bswap32(fh.nfat_arch);
 	for (i = 0; i < n && i < 64; i++) {
 		struct dw_fat_arch fa;
-		if (__k_pread(fd, &fa, sizeof fa, (long long)(sizeof fh + i * sizeof fa)) != (ssize_t)sizeof fa) break;
+		long long offset = (long long)sizeof fh + (long long)i * (long long)sizeof fa;
+		if (__k_pread(fd, &fa, sizeof fa, offset) != (ssize_t)sizeof fa) break;
 		if ((int32_t)__builtin_bswap32((uint32_t)fa.cputype) == OWN_CPU &&
 		    ((int32_t)__builtin_bswap32((uint32_t)fa.cpusubtype) & DW_CPU_SUBTYPE_MASK) != DW_CPU_SUBTYPE_ARM64E) {
 			*slice_off = __builtin_bswap32(fa.offset);
@@ -749,9 +750,9 @@ static int parse_commands(int fd, uint64_t slice_off, struct image *img)
 			sg->filesize = sc->filesize;
 			sg->initprot = sc->initprot;
 			sg->flags = sc->flags;
-			sg->is_linkedit = !strncmp(sc->segname, "__LINKEDIT", 16);
+			sg->is_linkedit = !memcmp(sc->segname, "__LINKEDIT", sizeof "__LINKEDIT");
 			if (sg->filesize > sg->vmsize) goto bad;
-			if (!strncmp(sc->segname, "__TEXT", 16)) {
+			if (!memcmp(sc->segname, "__TEXT", sizeof "__TEXT")) {
 				img->text_vmaddr = sc->vmaddr;
 				have_text = 1;
 			}
@@ -1050,7 +1051,6 @@ static struct dlobj *load_object(const char *file withtok(null_terminated), int 
 	}
 	if (map_segments(fd, slice_off, &img) != 0) goto fail_fd;
 	__k_close(fd);
-	fd = -1;
 	o->has_trie = __darwin_trie_open(o->mh, &o->trie) == 0;
 
 	if (load_dependencies(&img, depth, up) != 0) goto fail;
