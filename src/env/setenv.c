@@ -36,7 +36,7 @@ int __putenv(char *s, size_t l, char *owned)
 	char **e = __env_find(s, l);
 	if (e) {
 		char *old = *e;
-		if (old && !is_putenv(old)) free(old);
+		if (old && old != s && !is_putenv(old)) free(old);
 		*e = s;
 	} else {
 		size_t n = env_count(), total;
@@ -80,13 +80,14 @@ int putenv(char *s)
 	size_t l = strcspn(s, "="), total;
 	char **np;
 	if (!l || !s[l]) return unsetenv(s);
-	if (!__size_add_checked(nputenv, 1, &total)) return -1;
+	if (!__size_add_checked(nputenv, 1, &total)) { errno = ENOMEM; return -1; }
 	np = (char **)reallocarray((void *)putenv_strings, total, sizeof(char *));
 	if (!np) return -1;
-	np[total - 1] = s;
 	putenv_strings = np;
+	if (__putenv(s, l, 0) < 0) return -1;
+	np[total - 1] = s;
 	nputenv = total;
-	return __putenv(s, l, 0);
+	return 0;
 }
 
 int unsetenv(const char *name)
