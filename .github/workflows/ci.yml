@@ -3,10 +3,8 @@
 
 name: CI
 
-# A pushed PR branch used to run the whole suite twice, once per event,
-# on the same commit. Pushes to main run here (each main commit is its own
-# bisect point, see below); every other branch runs through its pull
-# request, or on demand through workflow_dispatch.
+# Pushes run CI on main. Other branches run through their pull request
+# or on demand through workflow_dispatch.
 on:
   push:
     branches: [main]
@@ -21,14 +19,12 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request supersedes the run still going for its
-# previous head; dispatched runs and pushes to main are never cancelled.
+# A PR update replaces obsolete checks for that PR. Main keeps its running
+# check and only the newest pending check. Manual dispatches run independently.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.head_ref || github.run_id }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.number || github.event_name == 'push' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Do not cancel superseded runs: each commit on main remains useful bisect
-# evidence, and the real-Windows jobs are the only oracle for native NT.
 jobs:
   reuse:
     runs-on: ubuntu-26.04
