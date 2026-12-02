@@ -222,6 +222,15 @@ int __darwin_kimport_init(void);
  * crt/darwin/crt1.c: executable_path= names the program's own file. */
 extern char **__darwin_apple;
 
+/* crt/darwin/crt1.c: seed __stack_chk_guard (src/exit/darwin/stack_chk.c). */
+void __darwin_stack_chk_init(void);
+/* The compiler's stack-protector failure hook, defined by spicule. */
+_Noreturn void __stack_chk_fail(void);
+/* src/thread/darwin/plat_thread.c: install the SIGEMT handler APC wakes
+ * use (src/signal/darwin/plat_signal.c). */
+void __darwin_install_apc_wake(void);
+void __darwin_sigmask_init(void);
+
 /* The pending libsystem_kernel errno, translated to spicule's numbering. */
 int __darwin_errno(void);
 int __darwin_errno_from(int darwin_errno);

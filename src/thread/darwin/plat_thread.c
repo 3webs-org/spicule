@@ -697,7 +697,6 @@ static void apc_unlock(struct darwin_thread *t)
 	__atomic_store_n(&t->apc_lock, 0, __ATOMIC_RELEASE);
 }
 
-void __darwin_install_apc_wake(void);
 
 int __plat_thread_tls_ready(void)
 {
