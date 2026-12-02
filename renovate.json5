@@ -26,9 +26,6 @@
   // cuts a patch release.
   "schedule": ["* 0-6 * * 1"],
 
-  // A dashboard issue is the low-noise half of this: everything Renovate
-  // knows about is listed there even when it is not opening a PR.
-  "dependencyDashboard": true,
   "prConcurrentLimit": 3,
   "prHourlyLimit": 2,
 
