@@ -565,6 +565,9 @@ class AllocationLifetimeChecker
    * frame; otherwise handed out of the analysis as before. */
   static ProgramStateRef moveIntoSlot(ProgramStateRef State, SymbolRef Symbol,
                                       const MemRegion *Destination) {
+    /* An unresolved destination cannot prove an ownership transfer. */
+    if (!Destination)
+      return State;
     const StackFrameContext *Frame = localStorageFrame(Destination);
     if (!Frame)
       return forget(State, Symbol)
