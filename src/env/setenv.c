@@ -40,15 +40,16 @@ int __putenv(char *s, size_t l, char *owned)
 		*e = s;
 	} else {
 		size_t n = env_count(), total;
-		if (!__size_add_checked(n, 2, &total)) {
+		if (n > SIZE_MAX / sizeof(char *) - 2) {
 			errno = ENOMEM;
 			free(owned);
 			return -1;
 		}
+		total = n + 2;
 		char **ne = (char **)reallocarray((void *)__environ, total, sizeof(char *));
 		if (!ne) { free(owned); return -1; }
-		ne[n] = s;
-		ne[n+1] = 0;
+		ne[total - 2] = s;
+		ne[total - 1] = 0;
 		__environ = ne;
 	}
 	(void)owned;
