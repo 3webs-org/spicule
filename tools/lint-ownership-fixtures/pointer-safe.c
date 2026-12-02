@@ -839,3 +839,17 @@ int inits_checked(char **words)
 	struct nonnull_pair p = { words, 1 };
 	return p.n;
 }
+
+struct union_record {
+	int header;
+	union {
+		int tag;
+		struct { int first, second; } payload;
+	};
+};
+
+int fixed_union_member(struct union_record *record)
+{
+	if (!record) return 0;
+	return record->payload.second;
+}

@@ -4,6 +4,7 @@
 #include "clang/AST/Attr.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ParentMapContext.h"
+#include "clang/AST/RecordLayout.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/StaticAnalyzer/Core/BugReporter/BugReporter.h"
 #include "clang/StaticAnalyzer/Core/BugReporter/BugType.h"
@@ -4656,6 +4657,44 @@ class ValidPointerChecker
   }
 #endif
 
+  struct UnionMemberOffset {
+    const SymbolicRegion *Base;
+    uint64_t Bits;
+  };
+
+  // Clang marks the offset through a union field symbolic even when every
+  // step selects a named field or an element at index zero. Recover the
+  // record-layout offset for that shape. A pointer or array index with a
+  // different offset still needs its own bounds proof.
+  static std::optional<UnionMemberOffset>
+  fixedUnionMemberOffset(const MemRegion *Region, ASTContext &Ctx) {
+    bool ThroughUnion = false;
+    uint64_t Bits = 0;
+    while (true) {
+      if (const auto *Field = dyn_cast<FieldRegion>(Region)) {
+        const FieldDecl *Decl = Field->getDecl();
+        const RecordDecl *Parent = Decl->getParent();
+        uint64_t Next =
+            Ctx.getASTRecordLayout(Parent).getFieldOffset(Decl->getFieldIndex());
+        if (Next > UINT64_MAX - Bits)
+          return std::nullopt;
+        Bits += Next;
+        ThroughUnion |= Parent->isUnion();
+        Region = Field->getSuperRegion();
+      } else if (const auto *Element = dyn_cast<ElementRegion>(Region)) {
+        auto Index = Element->getIndex().getAs<nonloc::ConcreteInt>();
+        if (!Index || !Index->getValue().isZero())
+          return std::nullopt;
+        Region = Element->getSuperRegion();
+      } else {
+        const auto *Base = dyn_cast<SymbolicRegion>(Region);
+        if (ThroughUnion && Base)
+          return UnionMemberOffset{Base, Bits};
+        return std::nullopt;
+      }
+    }
+  }
+
   static bool alignmentProven(const MemRegion *Region, QualType Type,
                               ASTContext &Ctx) {
     if (Type.isNull() || Type->isIncompleteType())
@@ -4693,6 +4732,15 @@ class ValidPointerChecker
         return true;
       }
       return false;
+    }
+    if (auto Member = fixedUnionMemberOffset(Region, Ctx)) {
+      QualType BaseType = Member->Base->getSymbol()->getType();
+      if (!BaseType->isPointerType())
+        return false;
+      QualType Pointee = BaseType->getPointeeType();
+      return !Pointee->isIncompleteType() &&
+             Ctx.getTypeAlign(Pointee) >= Required &&
+             Member->Bits % Required == 0;
     }
     const auto *Element = dyn_cast<ElementRegion>(Region);
     if (!Element)
@@ -5372,7 +5420,8 @@ public:
       // with no real extent to relate n to, that risk is real and still
       // reported.
       RegionOffset Offset = Region->getAsOffset();
-      if (!Offset.isValid() || Offset.hasSymbolicOffset()) {
+      if ((!Offset.isValid() || Offset.hasSymbolicOffset()) &&
+          !fixedUnionMemberOffset(Region, C.getASTContext())) {
         report("dereference extent is not proven sufficient", Statement, State,
                C);
         return;

@@ -282,3 +282,24 @@ int inits_zeroed(void)
 	struct nonnull_pair p = { 0 }; /* ownership-expect: pointer-null (words left zero) */
 	return p.n;
 }
+
+struct union_record {
+	int header;
+	union {
+		int tag;
+		struct { int first, second; } payload;
+	};
+};
+
+int union_member_outside_allocation(void)
+{
+	struct union_record *record = __malloc(sizeof(int));
+	if (!record) return 0;
+	return record->payload.second; /* ownership-expect: pointer-extent */
+}
+
+int union_member_at_unproved_index(struct union_record *record, int index)
+{
+	if (!record) return 0;
+	return record[index].payload.second; /* ownership-expect: pointer-extent */
+}

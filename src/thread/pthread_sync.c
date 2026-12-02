@@ -48,6 +48,7 @@ struct barrierattr_data {
  * (duplicated in three files, not shared, but the reasoning is
  * identical) and for the aarch64/tcc (PLATFORM=nt ARCH=aarch64) branch
  * below's own story -- src/thread/nt/aarch64/atomic32.S's banner. */
+static int compare_exchange(volatile int *, int, int) __attribute__((nonnull(1)));
 static int compare_exchange(volatile int *address, int old_value, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 	int new_value)
 {
