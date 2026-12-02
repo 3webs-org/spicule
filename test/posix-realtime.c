@@ -932,6 +932,7 @@ static void test_posix_realtime_timer_settime_gettime(void)
 }
 #endif
 
+#include <errno.h>
 #include <pthread.h>
 #include <signal.h>
 #include <time.h>
