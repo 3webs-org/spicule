@@ -29,6 +29,9 @@
  * covers every name this subsystem builds (the longest is capped at 112
  * bytes -- mqueue.c's struct mq_header). */
 static void build_object_attributes(const char *ascii, OBJECT_ATTRIBUTES *oa,
+	UNICODE_STRING *us, WCHAR *wide, size_t cap, int openif)
+	__attribute__((nonnull(1, 2, 3, 4)));
+static void build_object_attributes(const char *ascii, OBJECT_ATTRIBUTES *oa,
 	UNICODE_STRING *us, WCHAR *wide, size_t cap, int openif) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	size_t i, n = strlen(ascii);
@@ -44,6 +47,66 @@ static void build_object_attributes(const char *ascii, OBJECT_ATTRIBUTES *oa,
 }
 
 /* ---- waiting -------------------------------------------------------- */
+
+#ifndef _SPICULE_NATIVE_BUILD
+static PVOID address_wait_export(ANSI_STRING symbol)
+{
+	UNICODE_STRING module;
+	PVOID ntdll, address;
+	RtlInitUnicodeString(&module, L"ntdll.dll");
+	if (!NT_SUCCESS(LdrGetDllHandle(0, 0, &module, &ntdll)) ||
+	    !NT_SUCCESS(LdrGetProcedureAddress(ntdll, &symbol, 0, &address))) return 0;
+	return address;
+}
+#endif
+
+void __plat_shared_word_wait(volatile int *word, int expected, long long ticks)
+{
+	LARGE_INTEGER timeout = -ticks;
+#ifndef _SPICULE_NATIVE_BUILD
+	typedef NTSTATUS (NTAPI *wait_fn)(volatile void *, void *, SIZE_T, LARGE_INTEGER *);
+	static __thread wait_fn wait;
+	static __thread int resolved;
+	if (!resolved) {
+		char name[] = "RtlWaitOnAddress";
+		ANSI_STRING symbol = {sizeof name - 1, sizeof name, name};
+		wait = (wait_fn)address_wait_export(symbol);
+		resolved = 1;
+	}
+	if (wait) {
+		wait(word, &expected, sizeof expected, &timeout);
+		return;
+	}
+#else
+	(void)word;
+	(void)expected;
+#endif
+	NtDelayExecution(FALSE, &timeout);
+}
+
+void __plat_shared_word_wake(volatile int *word, int all)
+{
+#ifndef _SPICULE_NATIVE_BUILD
+	typedef void (NTAPI *wake_fn)(void *);
+	static __thread wake_fn wake_one, wake_all;
+	static __thread int resolved;
+	if (!resolved) {
+		char single_name[] = "RtlWakeAddressSingle";
+		char broadcast_name[] = "RtlWakeAddressAll";
+		ANSI_STRING single = {sizeof single_name - 1, sizeof single_name, single_name};
+		ANSI_STRING broadcast = {sizeof broadcast_name - 1, sizeof broadcast_name,
+			broadcast_name};
+		wake_one = (wake_fn)address_wait_export(single);
+		wake_all = (wake_fn)address_wait_export(broadcast);
+		resolved = 1;
+	}
+	wake_fn wake = all ? wake_all : wake_one;
+	if (wake) wake((void *)word);
+#else
+	(void)word;
+	(void)all;
+#endif
+}
 
 int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 	long long relative_ticks)

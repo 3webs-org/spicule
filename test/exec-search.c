@@ -108,13 +108,16 @@ static int writefile(const char *p, const char *data)
 static int test_mode_bits(const char *self)
 {
 	struct stat st;
+	int linked;
 
 	/* A linker-created PE has no spicule $LXMOD stream.  Its image header,
 	 * not its .exe suffix, supplies the default execute bits; the same file
 	 * remains executable through a hard-link name with no suffix at all. */
 	CHECK(stat(self, &st) == 0 && S_ISREG(st.st_mode));
 	CHECK((st.st_mode & 0111) == 0111);
-	CHECK(link(self, "xs-pe-no-suffix") == 0);
+	linked = link(self, "xs-pe-no-suffix");
+	if (linked < 0) printf("exec-search: hard link failed (%s)\n", strerror(errno));
+	CHECK(linked == 0);
 	CHECK(stat("xs-pe-no-suffix", &st) == 0 && S_ISREG(st.st_mode));
 	CHECK((st.st_mode & 0111) == 0111);
 	CHECK(access("xs-pe-no-suffix", X_OK) == 0);
@@ -325,7 +328,7 @@ int main(int argc, char **argv)
 
 	if (!test_mode_bits(argv[0])) {
 		if (chdir(origcwd) == 0) rmtree(dir);
-		return 77;
+		return fails ? 1 : 77;
 	}
 	test_explicit_path_still_enoexec();
 	test_path_search(argv[0]);

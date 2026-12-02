@@ -101,6 +101,10 @@ unsigned alarm(unsigned s)
 	alarm_seq++;
 
 	if (s) {
+#ifdef __linux__
+		/* Route the kernel signal through spicule's logical signal mask. */
+		__sig_sync_timer_delivery(SIGALRM);
+#endif
 		due = now + (long long)s * __TICKS_PER_SEC;
 		/* alarm() is always successful (no error return), so a silent
 		 * arming failure just leaves alarm_due at 0. */
@@ -159,6 +163,11 @@ int __alertable_delay(long long ticks, long long *left, const char *operation)
 		/* The signal-delivery event closes the check/wait race and wakes this
 		 * thread as soon as a background source queues or catches a signal. */
 		t = -ticks;
+#ifdef __linux__
+		/* The Linux thread backend cannot interrupt this wait on
+		 * pthread_cancel. Recheck deferred cancellation periodically. */
+		if (t < -500000) t = -500000;
+#endif
 		if (!t) t = -1;   /* a 0 timeout means "yield", not "no wait" */
 		__sig_wait_delivery(&t);
 		__pthread_testcancel();

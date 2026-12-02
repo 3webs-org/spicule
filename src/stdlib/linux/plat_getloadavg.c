@@ -22,16 +22,20 @@
 int getloadavg(double *a, int n)
 {
 	FILE *f;
-	double v[3];
-	int got, i;
+	char line[128], *field, *end;
+	int got = 0;
 
 	if (n <= 0) return 0;
 	f = fopen("/proc/loadavg", "r");
 	if (!f) return -1;
-	got = fscanf(f, "%lf %lf %lf", &v[0], &v[1], &v[2]);
+	field = fgets(line, sizeof line, f);
 	(void)fclose(f);
-	if (got < 1) return -1;
-	if (got > n) got = n; /* caller asked for fewer samples than the file has */
-	for (i = 0; i < got; i++) a[i] = v[i];
-	return got;
+	if (!field) return -1;
+	while (got < n && got < 3) {
+		double value = strtod(field, &end);
+		if (end == field) break;
+		a[got++] = value;
+		field = end;
+	}
+	return got ? got : -1;
 }

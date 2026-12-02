@@ -69,6 +69,8 @@ int __verify_ldbl_layout(void);
  * already-checked name); owned is deliberately left unmarked, since NULL
  * is its documented, legitimate "no ownership to transfer" value. */
 char **__env_find(const char *name, size_t l) __attribute__((nonnull(1)));
+int __env_name_matches(const char *entry, const char *name, size_t length)
+    __attribute__((nonnull(1, 2)));
 int __putenv(char *s, size_t l, char *owned) __attribute__((nonnull(1)));
 
 PTEB __teb(void) __attribute__((returns_nonnull)); /* this thread's TEB */
@@ -89,6 +91,7 @@ extern void *__entry_arg1;                   /* raw arg 2 slot; the control for 
  * tools/ntdll.def. */
 int __nt_os_version(unsigned *major, unsigned *minor); /* 1 if measured, 0 if assumed */
 int __nt_version_at_least(unsigned major, unsigned minor);
+int __nt_running_under_wine(void);
 
 /* ---- errno ------------------------------------------------------------- */
 int __errno_from_status(NTSTATUS);           /* map, do not set */
@@ -100,13 +103,16 @@ int __errno_from_doserror(unsigned);
  * NUL-terminated UTF-16 one; NULL with errno on failure.  *wlen, if not
  * NULL, receives the length in WCHARs excluding the terminator. */
 withtok(internal_heap_allocated)
-WCHAR *__utf8_to_utf16(const char *, size_t *wlen);
+WCHAR *__utf8_to_utf16(const char *, size_t *wlen)
+    __attribute__((nonnull(1)));
 /* Convert n WCHARs into a freshly malloc'd NUL-terminated UTF-8 string. */
 withtok(internal_heap_allocated)
-char *__utf16_to_utf8(const WCHAR *, size_t n);
+char *__utf16_to_utf8(const WCHAR *, size_t n)
+    __attribute__((nonnull(1)));
 /* Convert into a caller-supplied buffer; returns bytes written excluding
  * the terminator, or -1 with errno (ERANGE if the buffer is too small). */
-int __utf16_to_utf8_buf(const WCHAR *, size_t n, char *, size_t);
+int __utf16_to_utf8_buf(const WCHAR *, size_t n, char *, size_t)
+    __attribute__((nonnull(1, 3)));
 /* Required, the same as libc's own strlen -- no caller in this tree
  * passes it a possibly-null buffer, and its body dereferences s
  * unconditionally with no NUL/NULL special case. */
@@ -184,30 +190,23 @@ struct __ntpath {
  * UNICODE_STRING, calls it directly.  See src/internal/path.c for why
  * this is NOT the whole-path __US_MAX_WCHARS bound next to it. */
 int __name_too_long(const char *path);
-int __ntpath(const char *path, struct __ntpath *out, ULONG attributes);
-int __ntpath_native(const char *path, struct __ntpath *out, ULONG attributes);
+int __ntpath(const char *path, struct __ntpath *out, ULONG attributes)
+    __attribute__((nonnull(2)));
+int __ntpath_native(const char *path, struct __ntpath *out, ULONG attributes)
+    __attribute__((nonnull(2)));
 /* Like __ntpath but the path is relative to the directory handle dirfd
  * refers to (AT_FDCWD for the current directory). */
-int __ntpath_at(int dirfd, const char *path, struct __ntpath *out, ULONG attributes);
-int __ntpath_at_native(int dirfd, const char *path, struct __ntpath *out, ULONG attributes);
+int __ntpath_at(int dirfd, const char *path, struct __ntpath *out, ULONG attributes)
+    __attribute__((nonnull(3)));
+int __ntpath_at_native(int dirfd, const char *path, struct __ntpath *out, ULONG attributes)
+    __attribute__((nonnull(3)));
 void __ntpath_free(struct __ntpath *);
-/* POSIX's [ENOTDIR] for a path prefix component that exists and is not a
- * directory, which NT reports identically to a prefix that is not there
- * (STATUS_OBJECT_PATH_NOT_FOUND for both).  Walks the prefix of an
- * already-built NT path with handle-less queries; root is the
- * RootDirectory the path is relative to, or 0.  Returns 1 for the
- * ENOTDIR case, 0 otherwise, and leaves errno alone.  __ntpath() and
- * __ntpath_at() apply it themselves; chdir(), which builds its own NT
- * path, calls it directly.
- *
- * nt is required: src/internal/nt/path.c's own body dereferences it
- * unconditionally, starting with its very first statement
- * (`UNICODE_STRING cut = *nt;`), with no NULL check anywhere. Both
- * real call sites -- that same file's reject_if_prefix_not_dir()
- * (`&out->nt`, a struct field's address) and src/unistd/nt/
- * plat_unistd.c's own call (`&nt`, a local's address) -- always pass
- * the address of a real object, never NULL. */
-int __nt_prefix_not_dir(const UNICODE_STRING *nt, HANDLE root)
+/* Inspect an NT pathname's directory prefixes. A positively identified
+ * non-directory or symlink loop returns ENOTDIR or ELOOP, respectively.
+ * Return zero if the normal open should decide. This does not set errno. */
+int __nt_prefix_error(const UNICODE_STRING *nt, HANDLE root)
+    __attribute__((nonnull(1)));
+int __nt_parent_denies_write(const struct __ntpath *path)
     __attribute__((nonnull(1)));
 /* The DOS-form absolute path of a handle, UTF-8, malloc'd. */
 withtok(internal_heap_allocated)
@@ -280,12 +279,33 @@ enum {
 #define __VFS_KIND(v) ((v) & 0xff)
 
 struct __fd {
+	/* NT: a pipe's st_ino, fixed when pipe2() made it; 0 means ask the
+	 * handle. Asking a synchronous pipe handle waits behind any read
+	 * pending on the same file object, in this process or a fork child,
+	 * so fstat() of a pipe uses this instead. */
+	unsigned long long pipe_ino;
+	long long pos;         /* the position of an O_APPEND/async-opened handle; -1 = use the kernel's */
 	__plat_handle_t h;     /* NULL when the slot is free */
+	/* getdents()'s own continuation state (src/dirent/getdents.c),
+	 * separate from a DIR's (dirent_internal.h's __dirstream, which
+	 * owns its buffer for its own lifetime): getdents() reads directly
+	 * off a bare fd with no such object to hold one, and a single
+	 * backend fill can legitimately decode into more records than the
+	 * caller's own buffer has room for -- see getdents.c's own comment
+	 * on why the leftover has to survive to the fd's NEXT getdents()
+	 * call rather than being re-fetched (the backend's read position
+	 * has already moved past it by then). dbuf is lazily __malloc()'d
+	 * on this fd's first getdents() call, NULL until then; freed by
+	 * __fd_release_dynamic() before this slot is ever repurposed. */
+	unsigned char *dbuf;
+	size_t dbufpos;         /* byte offset in dbuf of the next undecoded record */
+	size_t dbuflen;         /* bytes of dbuf holding real records; 0 = empty */
 	unsigned flags;        /* O_ACCMODE, O_APPEND, O_NONBLOCK, O_CLOEXEC as given
 	                        * to open -- the access mode is load-bearing, not
 	                        * decorative: write() refuses an O_RDONLY descriptor,
 	                        * and O_RDONLY is 0, so a slot filled in without it
 	                        * silently reads back as read-only */
+	unsigned short shm_mode;
 	unsigned char type;    /* __FD_* */
 	unsigned char eof;     /* a pipe/console that has reported end of input */
 	unsigned char dirflag; /* for directories: 0 or FILE_OPEN_REPARSE_POINT used */
@@ -301,28 +321,7 @@ struct __fd {
 	 * sufficient and avoids depending on that ioctl. */
 	unsigned char peer[16];
 	unsigned char peer_len;
-	unsigned char shm_mode_valid; /* mode below came from shm_open metadata */
-	unsigned short shm_mode;
-	/* NT: a pipe's st_ino, fixed when pipe2() made it; 0 means ask the
-	 * handle. Asking a synchronous pipe handle waits behind any read
-	 * pending on the same file object, in this process or a fork child,
-	 * so fstat() of a pipe uses this instead. */
-	unsigned long long pipe_ino;
-	long long pos;         /* the position of an O_APPEND/async-opened handle; -1 = use the kernel's */
-	/* getdents()'s own continuation state (src/dirent/getdents.c),
-	 * separate from a DIR's (dirent_internal.h's __dirstream, which
-	 * owns its buffer for its own lifetime): getdents() reads directly
-	 * off a bare fd with no such object to hold one, and a single
-	 * backend fill can legitimately decode into more records than the
-	 * caller's own buffer has room for -- see getdents.c's own comment
-	 * on why the leftover has to survive to the fd's NEXT getdents()
-	 * call rather than being re-fetched (the backend's read position
-	 * has already moved past it by then). dbuf is lazily __malloc()'d
-	 * on this fd's first getdents() call, NULL until then; freed by
-	 * __fd_release_dynamic() before this slot is ever repurposed. */
-	unsigned char *dbuf;
-	size_t dbufpos;         /* byte offset in dbuf of the next undecoded record */
-	size_t dbuflen;         /* bytes of dbuf holding real records; 0 = empty */
+	unsigned char shm_mode_valid; /* shm_mode came from shm_open metadata */
 };
 
 extern struct __fd __fds[FD_MAX];
@@ -514,19 +513,9 @@ void __fd_wait_or_delay(__plat_handle_t *console_handles, int ncons, long long w
 struct __child {
 	int pid;
 	__plat_handle_t h;
-	/* The NT job object this child (and, transitively, anything it goes
-	 * on to spawn itself) was placed in at creation time, before its
-	 * first instruction ever ran -- __PLAT_HANDLE_NULL if job creation/
-	 * assignment failed (best-effort, same tolerance as
-	 * src/misc/resource.c's own job for RLIMIT_NPROC/CPU/AS/DATA) or on
-	 * a backend that has no such concept (Linux: always
-	 * __PLAT_HANDLE_NULL).  wait.c's fill_child_rusage() reads this
-	 * job's JobObjectBasicAccountingInformation instead of a bare
-	 * NtQueryInformationProcess(ProcessTimes) so that a grandchild this
-	 * child already reaped -- CPU time this process has no other way to
-	 * read out of the child's own address space -- is folded in too;
-	 * see that function's own comment. */
-	__plat_handle_t job;
+	/* Optional NT section holding the child's own reaped-child usage. */
+	__plat_handle_t usage;
+	unsigned long long kernel100ns, user100ns;
 	int done;               /* reaped status is available */
 	int status;
 	/* Job control.  A stop sent by this parent is recorded by kill(); a
@@ -551,7 +540,7 @@ struct __child {
 #define __W_CONTINUED    0xffff
 extern struct __child *__children;   /* __child_cap entries, pid==0 is free */
 extern int __child_cap;
-int __child_add(int pid, __plat_handle_t, __plat_handle_t job);
+int __child_add(int pid, __plat_handle_t, __plat_handle_t usage);
 struct __child *__child_find(int pid);
 /* c required: src/process/children.c's own __child_remove() dereferences
  * c->h unconditionally at entry, with no NULL check anywhere in its
@@ -613,7 +602,7 @@ unsigned __lxmod_create_buffer(
  * search (src/sh/execute.c), so the two clauses are one mechanism.  See
  * src/sh/script.c, and src/process/exec.c for why it is a call and not
  * a second image. */
-int __sh_run_script(int argc, char *const argv[]);
+int __sh_run_script(int argc, char *const argv[]) __attribute__((nonnull(2)));
 
 /* ---- the in-process shell (src/sh/, see test/sh-design.md) -------------
  *
@@ -632,16 +621,16 @@ int __sh_run_script(int argc, char *const argv[]);
  * subshell environment, and hands back its standard output with
  * trailing <newline> sequences removed, exactly as XCU 2.6.3 requires.
  *
- * On success returns 0 with *out a __malloc'd, NUL-terminated capture
- * the caller owns and *status the command's exit status (2.9.1's "the
- * exit status of the last command substitution performed").  Returns -1
- * with *out NULL and *status untouched for a syntax error in `program`,
- * for a construct src/sh/execute.c still cannot execute (its own -1
- * convention -- see sh.h), or on resource failure; there is no way to
- * distinguish those here and no caller that would act differently.
+ * Returns the __malloc'd, NUL-terminated capture the caller owns, with
+ * *status the command's exit status (2.9.1's "the exit status of the last
+ * command substitution performed").  Returns NULL with *status untouched
+ * for a syntax error in `program`, for a construct src/sh/execute.c still
+ * cannot execute (its own -1 convention -- see sh.h), or on resource
+ * failure; there is no way to distinguish those here and no caller that
+ * would act differently.
  */
-int __sh_cmdsub(const char *program, char **out, int *status)
-    __attribute__((nonnull(2, 3)));
+char *__sh_cmdsub(const char *program, int *status)
+    __attribute__((nonnull(1, 2)));
 
 /* The other direction: the shell asks wordexp() to expand a word *as a
  * shell would*, which differs from the public wordexp() in exactly one
@@ -657,14 +646,15 @@ int __sh_cmdsub(const char *program, char **out, int *status)
  *
  * Same arguments, same return values and same wordexp_t ownership rules
  * as wordexp(); see <wordexp.h>. */
-int __wordexp_sh(const char *words, wordexp_t *pwordexp, int flags);
+int __wordexp_sh(const char *words, wordexp_t *pwordexp, int flags)
+	__attribute__((nonnull(1, 2)));
 
 /* The three read-only accessors that expansion needs, and only those:
  * src/sh/param.c owns the list and src/sh/sh.h declares the rest of its
  * interface (replace/shift/save/restore), which is private to src/sh/.
  * These are here for the same reason __sh_cmdsub() is -- they cross a
  * source-directory boundary, into src/wordexp/wordexp.c's scan. */
-const char *__sh_param_zero(void);
+const char *__sh_param_zero(void) __attribute__((returns_nonnull));
 int __sh_param_count(void);
 const char *__sh_param_get(int n);
 /* XCU 2.5.2 '?': "Expands to the decimal exit status of the most recent
@@ -702,6 +692,7 @@ static inline long __ticks_to_unix_nsec(long long t)
 	delta = (unsigned long long)__TICKS_1601_TO_1970 - (unsigned long long)t;
 	return -(long)(delta % __TICKS_PER_SEC) * 100;
 }
+static inline int __unix_to_ticks(long long sec, long nsec, long long *result) __attribute__((nonnull(3)));
 static inline int __unix_to_ticks(long long sec, long nsec, long long *result)
 {
 	long long ticks, subsecond = nsec / 100;
@@ -720,6 +711,8 @@ static inline int __unix_to_ticks(long long sec, long nsec, long long *result)
  * counters out of unchecked arithmetic so a malformed response cannot turn
  * into libc UB before it can be rejected. */
 static inline int __clock_combine_cpu_ticks(long long kernel,
+	long long user, long long *result) __attribute__((nonnull(3)));
+static inline int __clock_combine_cpu_ticks(long long kernel,
 	long long user, long long *result)
 {
 	if (kernel < 0 || user < 0 || kernel > INT64_MAX - user) return 0;
@@ -727,6 +720,8 @@ static inline int __clock_combine_cpu_ticks(long long kernel,
 	return 1;
 }
 
+static inline int __clock_qpc_to_timespec(long long count, long long freq,
+	long long *sec, long *nsec) __attribute__((nonnull(3, 4)));
 static inline int __clock_qpc_to_timespec(long long count, long long freq,
 	long long *sec, long *nsec)
 {
@@ -741,6 +736,8 @@ static inline int __clock_qpc_to_timespec(long long count, long long freq,
 	return 1;
 }
 
+static inline int __clock_qpc_resolution(long long freq,
+	long long *sec, long *nsec) __attribute__((nonnull(2, 3)));
 static inline int __clock_qpc_resolution(long long freq,
 	long long *sec, long *nsec)
 {
@@ -760,6 +757,8 @@ static inline int __clock_qpc_resolution(long long freq,
  * the successful operation should only produce nonnegative values.  Keep a
  * malformed kernel/stub response out of signed arithmetic in the callers. */
 static inline int __file_offset_add(long long base, long long delta,
+	long long *result) __attribute__((nonnull(3)));
+static inline int __file_offset_add(long long base, long long delta,
 	long long *result)
 {
 	if (base < 0) return 0;
@@ -769,6 +768,8 @@ static inline int __file_offset_add(long long base, long long delta,
 	return 1;
 }
 
+static inline int __file_remaining_count(long long end, long long pos,
+	int *result) __attribute__((nonnull(3)));
 static inline int __file_remaining_count(long long end, long long pos,
 	int *result)
 {
@@ -781,6 +782,8 @@ static inline int __file_remaining_count(long long end, long long pos,
 }
 
 static inline int __file_allocation_blocks(long long allocation,
+	long long *result) __attribute__((nonnull(2)));
+static inline int __file_allocation_blocks(long long allocation,
 	long long *result)
 {
 	if (allocation < 0) return 0;
@@ -788,6 +791,7 @@ static inline int __file_allocation_blocks(long long allocation,
 	return 1;
 }
 
+static inline int __size_add_checked(size_t left, size_t right, size_t *result) __attribute__((nonnull(3)));
 static inline int __size_add_checked(size_t left, size_t right, size_t *result)
 {
 	if (right > (size_t)-1 - left) return 0;
@@ -795,6 +799,7 @@ static inline int __size_add_checked(size_t left, size_t right, size_t *result)
 	return 1;
 }
 
+static inline int __size_mul_checked(size_t left, size_t right, size_t *result) __attribute__((nonnull(3)));
 static inline int __size_mul_checked(size_t left, size_t right, size_t *result)
 {
 	if (right && left > (size_t)-1 / right) return 0;
@@ -805,6 +810,7 @@ static inline int __size_mul_checked(size_t left, size_t right, size_t *result)
 /* Size the buffers passed through ntdll's ULONG-length UTF conversion
  * interfaces.  These checks cover both size_t arithmetic and the narrower
  * length fields before either value is cast. */
+static inline int __utf8_to_utf16_allocation(size_t bytes, size_t *allocation) __attribute__((nonnull(2)));
 static inline int __utf8_to_utf16_allocation(size_t bytes, size_t *allocation)
 {
 	size_t units;
@@ -813,12 +819,14 @@ static inline int __utf8_to_utf16_allocation(size_t bytes, size_t *allocation)
 	       __size_mul_checked(units, sizeof(WCHAR), allocation);
 }
 
+static inline int __utf16_input_bytes(size_t units, size_t *bytes) __attribute__((nonnull(2)));
 static inline int __utf16_input_bytes(size_t units, size_t *bytes)
 {
 	return units <= UINT32_MAX / sizeof(WCHAR) &&
 	       __size_mul_checked(units, sizeof(WCHAR), bytes);
 }
 
+static inline int __utf16_to_utf8_capacity(size_t units, size_t *capacity) __attribute__((nonnull(2)));
 static inline int __utf16_to_utf8_capacity(size_t units, size_t *capacity)
 {
 	size_t bytes;
@@ -835,23 +843,26 @@ static inline int __nt_is_drive_letter(int c)
 	return (c | 0x20) >= 'a' && (c | 0x20) <= 'z';
 }
 
-/* Appends the 8 lowercase hex digits of val, most significant first, to
- * name starting at index i, and returns the index just past them.  Used
- * to build the fixed-width hex-pid/serial suffix of named NT kernel
- * objects (pipes, mutants, events) from several unrelated call sites. */
-static inline int __nt_append_hex32(WCHAR *name, int i, unsigned val)
+/* Writes the 8 lowercase hex digits of val, most significant first, to
+ * out[0..7].  Used to build the fixed-width hex-pid/serial suffix of named
+ * NT kernel objects (pipes, mutants, events) from several unrelated call
+ * sites, each of which passes the position to write at. */
+static inline void __nt_append_hex32(WCHAR *out withtok(writable_elements(8)), unsigned val) __attribute__((nonnull(1)));
+static inline void __nt_append_hex32(WCHAR *out withtok(writable_elements(8)), unsigned val)
 {
 	static const char digits[] = "0123456789abcdef";
-	int shift;
-	for (shift = 28; shift >= 0; shift -= 4)
-		name[i++] = (unsigned char)digits[(val >> shift) & 15];
-	return i;
+	int k;
+	for (k = 0; k < 8; k++)
+		out[k] = (unsigned char)digits[(val >> (28 - 4 * k)) & 15];
 }
 
 /* Choose a geometrically grown array capacity without letting either the
  * requested element count or its byte size wrap.  Growth is bounded by the
  * machine word width: when another doubling would exceed the representable
  * byte limit, use the exact requested capacity instead. */
+static inline int __array_next_capacity(size_t current, size_t used, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+	size_t additional, size_t initial, size_t element_size, size_t *result) __attribute__((nonnull(6)));
+capacity_on_success(result, used, additional)
 static inline int __array_next_capacity(size_t current, size_t used, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 	size_t additional, size_t initial, size_t element_size, size_t *result)
 {
@@ -991,6 +1002,11 @@ int __fsize_exceeded(void);
 int __raise_internal(int) SPICULE_REQUIRES(__spicule_sig_lock_token);
 int __raise_internal_info(int, const void *)
     SPICULE_REQUIRES(__spicule_sig_lock_token);
+#ifdef __linux__
+void __sig_dispatch_kernel(int, const void *)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+void __sig_sync_timer_delivery(int sig);
+#endif
 int __sig_queue_process_info(int, const void *);
 /* How many times a signal-catching function has been entered.  Compared
  * across an alertable wait by src/unistd/sleep.c to tell a caught signal
@@ -1011,21 +1027,18 @@ struct __sigset_t;
  * in either body. */
 void __sig_current_mask_copy(struct __sigset_t *) __attribute__((nonnull(1)));
 void __sig_current_mask_install(const struct __sigset_t *) __attribute__((nonnull(1)));
-/* posix_spawn()'s POSIX_SPAWN_SETSIGMASK, for a non-empty mask: the one
+/* posix_spawn()'s POSIX_SPAWN_SETSIGMASK: the one
  * piece of state src/process/posix_spawn.c has that __spawn() itself
  * (src/process/spawn.c) takes no parameter for.  spawn_common() sets
  * this immediately before calling __spawn() and clears it immediately
  * after, success or failure, so it can never leak onto an unrelated
- * spawn.  The NT __fd_runtime_data()/__fd_init() pair
- * (src/internal/nt/plat_fd_init.c) is the only consumer: it rides the
+ * spawn. The NT __fd_runtime_data()/__fd_init() pair
+ * (src/internal/nt/plat_fd_init.c) rides the
  * mask to the child in a trailer appended to the same RuntimeData blob
  * that already carries the inherited-descriptor table, and __fd_init()
  * installs it (__sig_current_mask_install(), above) before main() ever
- * runs. Defined in src/internal/fd.c, the portable file, so
- * posix_spawn.c needs no NT-specific include -- Linux's own
- * __fd_runtime_data() (src/internal/linux/plat_fd_init.c) simply never
- * calls the getter, the same "set but never consulted" shape
- * struct __plat_fork_result.job (plat_process.h) uses on that backend. */
+ * runs. Darwin translates the mask to kernel signal numbers and sets it
+ * in the fork child before exec. */
 void __spawn_set_pending_sigmask(const struct __sigset_t *) __attribute__((nonnull(1)));
 void __spawn_clear_pending_sigmask(void);
 const struct __sigset_t *__spawn_pending_sigmask(void);
@@ -1038,19 +1051,14 @@ const struct __sigset_t *__spawn_pending_sigmask(void);
  * Unlike the sigmask, no cross-process channel is needed: NT's
  * __plat_process_spawn() (src/process/nt/plat_process.c) already has
  * the suspended child's own process handle in hand at the point it
- * would call this, in the very same window create_child_job() uses, so
+ * would call this, in the very same window child accounting setup uses, so
  * it applies the priority itself, directly, with
  * __plat_priority_set() (plat_misc.h) -- the identical call
  * src/misc/resource.c's own setpriority() makes for a non-self target.
- * Linux's __plat_process_spawn() never calls the getter, the same
- * "declared, only the NT backend consults it" shape as the sigmask
- * pair. */
+ * Darwin captures the value before fork and applies it before exec. */
 void __spawn_set_pending_priority(int nice_value);
 void __spawn_clear_pending_priority(void);
-/* 1 with *out set if a priority is pending, 0 otherwise. out required:
- * the one real call site (src/process/nt/plat_process.c) only ever
- * passes the address of its own local, never NULL, and this always
- * writes through it before returning 1. */
+/* 1 with *out set if a priority is pending, 0 otherwise. */
 int __spawn_pending_priority(int *out) __attribute__((nonnull(1)));
 
 /* One posix_spawn_file_actions_adddup2() target above 2, as it stood
@@ -1150,7 +1158,6 @@ __plat_handle_t __sig_delivery_event(void);
 NTSTATUS __sig_wait_delivery(LARGE_INTEGER *timeout);
 void __sig_notify_delivery(void);
 int __sig_try_deliver_remote(int pid, int sig);
-int __sig_try_deliver_remote_info(int pid, int sig, const void *);
 int __sig_try_deliver_remote_nondefault(int pid, int sig);
 int __sig_disposition_is_default(int sig)
     SPICULE_REQUIRES(__spicule_sig_lock_token);
@@ -1181,7 +1188,7 @@ unsigned __rand_next(void);
 void __getopt_msg(const char *msg withtok(null_terminated),
     const char *optname, size_t l);
 /* The strerror table lookup, shared with strerror_r.  Never NULL. */
-const char *__strerror_msg(int e);
+const char *__strerror_msg(int e) __attribute__((returns_nonnull));
 
 /* ---- WOW64 clone repair (see arch/i386/src/wow64_fixup.c) -------------- */
 /* Repair the FS-base and stuck-SRW-lock damage RtlCloneUserProcess leaves

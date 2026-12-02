@@ -25,9 +25,12 @@
 
 struct mutex_data {
 	ULONG_PTR magic;
-	__plat_handle_t semaphore;
+	union {
+		__plat_handle_t semaphore;
+		volatile int shared_guard;
+	};
 	pthread_t owner;
-	pid_t owner_pid;
+	volatile int owner_pid;
 	unsigned recursion;
 	unsigned waiters;
 	unsigned char type;
@@ -53,20 +56,29 @@ typedef char mutexattr_data_fits_public_storage[
 	sizeof(struct mutexattr_data) <= sizeof(pthread_mutexattr_t) ? 1 : -1];
 
 static struct mutex_data *mutex_data(pthread_mutex_t *mutex)
+    __attribute__((nonnull(1), returns_nonnull));
+static struct mutex_data *mutex_data(pthread_mutex_t *mutex)
 {
 	return (struct mutex_data *)(void *)mutex; // NOLINT(bugprone-casting-through-void) -- public pthread_mutex_t is opaque storage for this ABI-defined internal layout
 }
 
+static const struct mutex_data *const_mutex_data(const pthread_mutex_t *mutex)
+    __attribute__((nonnull(1), returns_nonnull));
 static const struct mutex_data *const_mutex_data(const pthread_mutex_t *mutex)
 {
 	return (const struct mutex_data *)(const void *)mutex; // NOLINT(bugprone-casting-through-void) -- public pthread_mutex_t is opaque storage for this ABI-defined internal layout
 }
 
 static struct mutexattr_data *mutexattr_data(pthread_mutexattr_t *attr)
+    __attribute__((nonnull(1), returns_nonnull));
+static struct mutexattr_data *mutexattr_data(pthread_mutexattr_t *attr)
 {
 	return (struct mutexattr_data *)(void *)attr; // NOLINT(bugprone-casting-through-void) -- public pthread_mutexattr_t is opaque storage for this ABI-defined internal layout
 }
 
+static const struct mutexattr_data *const_mutexattr_data(
+	const pthread_mutexattr_t *attr)
+    __attribute__((nonnull(1), returns_nonnull));
 static const struct mutexattr_data *const_mutexattr_data(
 	const pthread_mutexattr_t *attr)
 {
@@ -102,10 +114,14 @@ static int valid_ceiling(int value)
 }
 
 static int create_semaphore(__plat_handle_t *output)
+    __attribute__((nonnull(1)));
+static int create_semaphore(__plat_handle_t *output)
 {
 	return __plat_semaphore_create(0, 0x7fffffff, 0, output) == 0 ? 0 : EAGAIN;
 }
 
+static int owned_by(const struct mutex_data *data, struct __pthread *thread)
+    __attribute__((nonnull(1)));
 static int owned_by(const struct mutex_data *data, struct __pthread *thread)
 {
 	/* fork() preserves addresses, so the child's pthread control block can
@@ -114,13 +130,33 @@ static int owned_by(const struct mutex_data *data, struct __pthread *thread)
 	return data->owner == thread && data->owner_pid == getpid();
 }
 
-static int mutex_ready(pthread_mutex_t *mutex)
+/* Clang's thread-safety attributes cannot express which lock protects an
+ * object when the choice depends on its process-sharing attribute. */
+static void lock_mutex_data(struct mutex_data *data)
+	__attribute__((nonnull(1))) SPICULE_NO_THREAD_SAFETY_ANALYSIS;
+static void lock_mutex_data(struct mutex_data *data)
 {
-	struct mutex_data *data;
+	if (data->pshared == PTHREAD_PROCESS_SHARED)
+		__pthread_shared_lock(&data->shared_guard);
+	else
+		__plat_fast_lock();
+}
+
+static void unlock_mutex_data(struct mutex_data *data)
+	__attribute__((nonnull(1))) SPICULE_NO_THREAD_SAFETY_ANALYSIS;
+static void unlock_mutex_data(struct mutex_data *data)
+{
+	if (data->pshared == PTHREAD_PROCESS_SHARED)
+		__pthread_shared_unlock(&data->shared_guard);
+	else
+		__plat_fast_unlock();
+}
+
+static int mutex_ready(struct mutex_data *data) __attribute__((nonnull(1)));
+static int mutex_ready(struct mutex_data *data)
+{
 	__plat_handle_t semaphore;
 	int error;
-	if (!mutex) return EINVAL;
-	data = mutex_data(mutex);
 	__plat_fast_lock();
 	if (data->magic == MUTEX_MAGIC) {
 		__plat_fast_unlock();
@@ -157,15 +193,17 @@ int pthread_mutex_init(pthread_mutex_t *__restrict mutex construct(pthread_mutex
 {
 	struct mutex_data *data;
 	const struct mutexattr_data *attributes = 0;
-	__plat_handle_t semaphore;
+	__plat_handle_t semaphore = 0;
 	int error;
 	if (!mutex) return EINVAL;
 	if (attr) {
 		attributes = const_mutexattr_data(attr);
 		if (attributes->magic != MUTEXATTR_MAGIC) return EINVAL;
 	}
-	error = create_semaphore(&semaphore);
-	if (error) return error;
+	if (!attributes || attributes->pshared == PTHREAD_PROCESS_PRIVATE) {
+		error = create_semaphore(&semaphore);
+		if (error) return error;
+	}
 	memset(mutex, 0, sizeof *mutex); // NOLINT(cert-fio38-c,misc-non-copyable-objects) -- initializes caller-supplied opaque storage before constructing the mutex; no live object is copied
 	data = mutex_data(mutex);
 	data->magic = MUTEX_MAGIC;
@@ -180,25 +218,27 @@ int pthread_mutex_init(pthread_mutex_t *__restrict mutex construct(pthread_mutex
 	return 0;
 }
 
-/* mutex is deliberately not marked nonnull: mutex_ready() already NULL-checks
- * it, and marking it here would make that check look like dead code. */
-
 int pthread_mutex_destroy(pthread_mutex_t *mutex destroy(pthread_mutex) static_handle(pthread_mutex) consume(pthread_mutex_unlocked))
 {
 	struct mutex_data *data;
 	__plat_handle_t semaphore;
-	int error = mutex_ready(mutex);
-	if (error) return error;
+	int error;
+	if (!mutex) return EINVAL;
 	data = mutex_data(mutex);
-	__plat_fast_lock();
+	error = mutex_ready(data);
+	if (error) return error;
+	lock_mutex_data(data);
 	if (data->owner || data->waiters) {
-		__plat_fast_unlock();
+		unlock_mutex_data(data);
 		return EBUSY;
 	}
-	semaphore = data->semaphore;
-	data->semaphore = 0;
+	semaphore = 0;
+	if (data->pshared == PTHREAD_PROCESS_PRIVATE) {
+		semaphore = data->semaphore;
+		data->semaphore = 0;
+	}
 	data->magic = MUTEX_DEAD;
-	__plat_fast_unlock();
+	unlock_mutex_data(data);
 	if (semaphore) __plat_sync_close(semaphore);
 	unsafe_assume_pthread_mutex_destroyed(mutex);
 	return 0;
@@ -212,19 +252,21 @@ static int mutex_acquire(pthread_mutex_t *mutex consume(pthread_mutex_unlocked) 
 	struct __pthread *self;
 	int error;
 	__sig_drain_pending();
-	error = mutex_ready(mutex);
+	if (!mutex) return EINVAL;
+	data = mutex_data(mutex);
+	error = mutex_ready(data);
 	if (error) return error;
 	if (absolute && (absolute->tv_sec < 0 || absolute->tv_nsec < 0 ||
 	    absolute->tv_nsec >= 1000000000L)) return EINVAL;
 	self = __pthread_current();
 	if (!self) return EAGAIN;
-	data = mutex_data(mutex);
 	for (;;) {
 		__plat_handle_t semaphore;
+		int owner_pid;
 		long long timeout = 0;
 		int has_timeout = 0;
 		int wait_result;
-		__plat_fast_lock();
+		lock_mutex_data(data);
 		if (data->robust == PTHREAD_MUTEX_ROBUST && data->owner &&
 		    data->owner_pid == getpid() &&
 		    data->owner->exited) {
@@ -232,19 +274,19 @@ static int mutex_acquire(pthread_mutex_t *mutex consume(pthread_mutex_unlocked) 
 			data->owner_pid = getpid();
 			data->recursion = 1;
 			data->robust_state = ROBUST_OWNER_DEAD;
-			__plat_fast_unlock();
+			unlock_mutex_data(data);
 			return EOWNERDEAD;
 		}
 		if (!data->owner) {
 			if (data->robust == PTHREAD_MUTEX_ROBUST &&
 			    data->robust_state == ROBUST_NOT_RECOVERABLE) {
-				__plat_fast_unlock();
+				unlock_mutex_data(data);
 				return ENOTRECOVERABLE;
 			}
 			data->owner = self;
 			data->owner_pid = getpid();
 			data->recursion = 1;
-			__plat_fast_unlock();
+			unlock_mutex_data(data);
 			if (data->robust == PTHREAD_MUTEX_ROBUST &&
 			    data->robust_state == ROBUST_OWNER_DEAD) {
 				unsafe_assume_pthread_mutex_locked(mutex);
@@ -256,17 +298,17 @@ static int mutex_acquire(pthread_mutex_t *mutex consume(pthread_mutex_unlocked) 
 		if (owned_by(data, self)) {
 			if (data->type == PTHREAD_MUTEX_RECURSIVE) {
 				data->recursion++;
-				__plat_fast_unlock();
+				unlock_mutex_data(data);
 				unsafe_assume_pthread_mutex_locked(mutex);
 				return 0;
 			}
 			if (data->type == PTHREAD_MUTEX_ERRORCHECK || try_only) {
-				__plat_fast_unlock();
+				unlock_mutex_data(data);
 				return try_only ? EBUSY : EDEADLK;
 			}
 		}
 		if (try_only) {
-			__plat_fast_unlock();
+			unlock_mutex_data(data);
 			return EBUSY;
 		}
 		if (absolute) {
@@ -276,7 +318,7 @@ static int mutex_acquire(pthread_mutex_t *mutex consume(pthread_mutex_unlocked) 
 			ticks = __timespec_diff_ticks(absolute->tv_sec,
 				absolute->tv_nsec, now.tv_sec, now.tv_nsec);
 			if (ticks <= 0) {
-				__plat_fast_unlock();
+				unlock_mutex_data(data);
 				return ETIMEDOUT;
 			}
 			timeout = -ticks;
@@ -288,12 +330,23 @@ static int mutex_acquire(pthread_mutex_t *mutex consume(pthread_mutex_unlocked) 
 			has_timeout = 1;
 		}
 		data->waiters++;
-		semaphore = data->semaphore;
-		__plat_fast_unlock();
-		wait_result = __plat_wait_one(semaphore, 1, has_timeout, timeout);
-		__plat_fast_lock();
+		semaphore = data->pshared == PTHREAD_PROCESS_PRIVATE ? data->semaphore : 0;
+		owner_pid = data->owner_pid;
+		unlock_mutex_data(data);
+		if (semaphore) {
+			wait_result = __plat_wait_one(semaphore, 1, has_timeout, timeout);
+		} else {
+			/* A same-process owner can wake us even on backends with
+			 * process-local wakes. Poll remote owners more often. */
+			long long delay = owner_pid == getpid() ? PTHREAD_SHARED_WAIT_LIMIT_TICKS :
+				PTHREAD_SHARED_POLL_TICKS;
+			if (has_timeout && -timeout < delay) delay = -timeout;
+			__plat_shared_word_wait(&data->owner_pid, owner_pid, delay);
+			wait_result = __PLAT_WAIT_OK;
+		}
+		lock_mutex_data(data);
 		if (data->waiters) data->waiters--;
-		__plat_fast_unlock();
+		unlock_mutex_data(data);
 		if (wait_result == __PLAT_WAIT_TIMEOUT) {
 			/* Recheck a robust owner's exit before deciding that an
 			 * absolute deadline has expired. */
@@ -330,14 +383,16 @@ int pthread_mutex_unlock(pthread_mutex_t *mutex handle(pthread_mutex) static_han
 	struct mutex_data *data;
 	struct __pthread *self = __pthread_current();
 	int wake = 0;
-	int error = mutex_ready(mutex);
+	int error;
+	if (!mutex) return EINVAL;
+	data = mutex_data(mutex);
+	error = mutex_ready(data);
 	if (error) return error;
 	if (!self) return EINVAL;
-	data = mutex_data(mutex);
-	__plat_fast_lock();
+	lock_mutex_data(data);
 	if (!owned_by(data, self) && (data->type != PTHREAD_MUTEX_NORMAL ||
 	    data->robust == PTHREAD_MUTEX_ROBUST)) {
-		__plat_fast_unlock();
+		unlock_mutex_data(data);
 		return EPERM;
 	}
 	if (--data->recursion == 0) {
@@ -348,8 +403,11 @@ int pthread_mutex_unlock(pthread_mutex_t *mutex handle(pthread_mutex) static_han
 		data->owner_pid = 0;
 		wake = data->waiters != 0;
 	}
-	__plat_fast_unlock();
-	if (wake) __plat_semaphore_post(data->semaphore);
+	unlock_mutex_data(data);
+	if (wake) {
+		if (data->pshared == PTHREAD_PROCESS_PRIVATE) __plat_semaphore_post(data->semaphore);
+		else __plat_shared_word_wake(&data->owner_pid, 0);
+	}
 	unsafe_assume_pthread_mutex_unlocked(mutex);
 	return 0;
 }
@@ -374,7 +432,7 @@ int pthread_mutex_setprioceiling(pthread_mutex_t *__restrict mutex handle(pthrea
 {
 	struct mutex_data *data;
 	int error;
-	if (!old_ceiling || !valid_ceiling(ceiling)) return EINVAL;
+	if (!mutex || !old_ceiling || !valid_ceiling(ceiling)) return EINVAL;
 	error = pthread_mutex_lock(mutex);
 	if (error) return error;
 	data = mutex_data(mutex);
@@ -393,13 +451,13 @@ int pthread_mutex_consistent(pthread_mutex_t *mutex handle(pthread_mutex) static
 	self = __pthread_current();
 	if (!self) return EINVAL;
 	data = mutex_data(mutex);
-	__plat_fast_lock();
+	lock_mutex_data(data);
 	if (data->robust == PTHREAD_MUTEX_ROBUST && owned_by(data, self) &&
 	    data->robust_state == ROBUST_OWNER_DEAD) {
 		data->robust_state = ROBUST_CONSISTENT;
 		error = 0;
 	}
-	__plat_fast_unlock();
+	unlock_mutex_data(data);
 	return error;
 }
 

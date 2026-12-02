@@ -78,6 +78,7 @@ NtOpenFile                              ; 3.51
 NtOpenKey                               ; 3.51
 NtOpenProcess                           ; 3.51
 NtOpenProcessToken                      ; 3.51
+NtOpenSection                           ; 3.51
 NtOpenSemaphore                         ; 3.51
 NtOpenSymbolicLinkObject                ; 3.51
 NtQuerySymbolicLinkObject               ; 3.51

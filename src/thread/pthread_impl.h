@@ -94,6 +94,10 @@ void __pthread_cancel_unsafe_leave(void);
 int __pthread_cancel_unsafe_active(pthread_t);
 void __pthread_cancel_defer_enter(void);
 void __pthread_cancel_defer_leave(void);
+void __pthread_shared_lock(volatile int *guard) __attribute__((nonnull(1)));
+void __pthread_shared_unlock(volatile int *guard) __attribute__((nonnull(1)));
+#define PTHREAD_SHARED_POLL_TICKS 100000LL /* 10 ms */
+#define PTHREAD_SHARED_WAIT_LIMIT_TICKS 1000000LL /* 100 ms */
 
 #endif
 

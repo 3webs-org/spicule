@@ -48,7 +48,8 @@ int __condrv_call(HANDLE client, ULONG api, void *body, ULONG body_size)
 	ULONG nbuf, reqlen;
 	NTSTATUS st;
 
-	if (!condrv || body_size > CONDRV_MAX_DESCRIPTOR) return -1;
+	if (!condrv || body_size > CONDRV_MAX_DESCRIPTOR || (body_size && !body))
+		return -1;
 
 	/* Both cross the syscall boundary whole -- the request directly,
 	 * the message through the pointers in it -- and both have bytes

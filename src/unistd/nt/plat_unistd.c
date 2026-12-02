@@ -169,10 +169,12 @@ NTSTATUS __pipe_handles(HANDLE *rp, HANDLE *wp, int inherit, unsigned long long 
 
 	for (; pfx[i]; i++) name[i] = (unsigned char)pfx[i];
 	/* "<pid>.<serial>" in hex */
-	i = __nt_append_hex32(name, i, pid);
+	__nt_append_hex32(name + i, pid);
+	i += 8;
 	name[i++] = '.';
 	serial++;
-	i = __nt_append_hex32(name, i, serial);
+	__nt_append_hex32(name + i, serial);
+	i += 8;
 	name[i] = 0;
 	us.Buffer = name;
 	if ((size_t)i > __US_MAX_WCHARS) return STATUS_NAME_TOO_LONG;
@@ -376,9 +378,9 @@ int __plat_chdir(const char *path, int *vfsout)
 	if (st == STATUS_OBJECT_PATH_NOT_FOUND) {
 		UNICODE_STRING nt;
 		if (NT_SUCCESS(RtlDosPathNameToNtPathName_U_WithStatus(w, &nt, 0, 0))) {
-			int notdir = __nt_prefix_not_dir(&nt, 0);
+			int error = __nt_prefix_error(&nt, 0);
 			RtlFreeHeap(__process_heap(), 0, nt.Buffer);
-			if (notdir) { __free(w); errno = ENOTDIR; return -1; }
+			if (error) { __free(w); errno = error; return -1; }
 		}
 	}
 	__free(w);
@@ -453,6 +455,7 @@ int __plat_link(int olddirfd, const char *oldpath, int newdirfd, const char *new
 	}
 
 	if (__ntpath_at(newdirfd, newpath, &np, OBJ_CASE_INSENSITIVE) < 0) { NtClose(h); return -1; }
+	if (!np.nt.Buffer) { NtClose(h); __ntpath_free(&np); errno = ENOMEM; return -1; }
 	sz = sizeof *li + np.nt.Length;
 	li = __malloc(sz);
 	if (!li) { NtClose(h); __ntpath_free(&np); return -1; }
@@ -940,7 +943,8 @@ static void pgid_event_name(pid_t pid, WCHAR name[48], UNICODE_STRING *us)
 	int i = 0;
 
 	for (; prefix[i]; i++) name[i] = (unsigned char)prefix[i];
-	i = __nt_append_hex32(name, i, (unsigned)pid);
+	__nt_append_hex32(name + i, (unsigned)pid);
+	i += 8;
 	name[i] = 0;
 	us->Buffer = name;
 	if ((size_t)i > __US_MAX_WCHARS) {

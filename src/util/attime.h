@@ -107,7 +107,8 @@
  * a caller-visible error (extra trailing garbage) -- at.c checks
  * that, this function does not, so a partial match against a longer,
  * unrelated argument list is never silently accepted as a prefix. */
-int __attime_parse(char *const *words, int n, time_t now, time_t *out);
+int __attime_parse(char *const *words, int n, time_t now, time_t *out)
+    __attribute__((nonnull(1, 4)));
 
 #endif
 

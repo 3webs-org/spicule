@@ -153,7 +153,11 @@ def report(result: Result, timeout: int) -> None:
         suffix = f" (rc={result.returncode})"
     print(f"{result.outcome:<7} {result.executable.name}{suffix}")
     if result.outcome not in {"PASS"} and result.output:
-        for line in result.output.splitlines()[-40:]:
+        lines = result.output.splitlines()
+        for line in lines[:-40]:
+            if line.startswith("FAIL "):
+                print(f"        {line}")
+        for line in lines[-40:]:
             print(f"        {line}")
         return
     # A passing test's output is normally noise.  It is not noise when the
@@ -234,10 +238,18 @@ def main() -> int:
         )
 
     results: dict[Path, Result] = {}
-    serial = [path for path in executables if is_serial(path)]
-    parallel = [path for path in executables if not is_serial(path)]
+    # The shell suite has stalled in console setup on x86 Windows hosts
+    # while other spawn-heavy tests ran. Run it before opening the pool.
+    isolate_shell = (profile_values.get("runtime") == "windows" and
+                     profile_values["host_arch"] == "x86_64")
+    isolated = [path for path in executables if isolate_shell and path.name == "sh-main.exe"]
+    serial = [path for path in executables if path not in isolated and is_serial(path)]
+    parallel = [path for path in executables if path not in isolated and not is_serial(path)]
     with tempfile.TemporaryDirectory(prefix="spicule-run-tests.") as tmp:
         root = Path(tmp)
+        for path in isolated:
+            results[path] = run_one(path, runner, root,
+                                    timeout_for(path, args.timeout), profile_values)
         # The process-sensitive tests are one sequential task, overlapping
         # the independent pool without ever overlapping each other.
         with ThreadPoolExecutor(max_workers=args.jobs + bool(serial)) as pool:

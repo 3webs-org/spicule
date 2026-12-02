@@ -54,6 +54,8 @@ static long g_page_no; /* continuous across every file operand */
 static int pr_output_failed;
 
 static void emit_offset(const struct pr_opts *o)
+    __attribute__((nonnull(1)));
+static void emit_offset(const struct pr_opts *o)
 {
 	int i;
 	for (i = 0; i < o->offset; i++) putchar(' ');
@@ -62,11 +64,15 @@ static void emit_offset(const struct pr_opts *o)
 /* Every blank output line in the header/trailer/filler machinery is
  * offset+newline, so that pair is folded into one call here. */
 static void emit_blank_line(const struct pr_opts *o)
+    __attribute__((nonnull(1)));
+static void emit_blank_line(const struct pr_opts *o)
 {
 	emit_offset(o);
 	putchar('\n');
 }
 
+static void emit_header(const struct pr_opts *o, const char *fname)
+    __attribute__((nonnull(1)));
 static void emit_header(const struct pr_opts *o, const char *fname)
 {
 	char datebuf[64];
@@ -87,6 +93,8 @@ static void emit_header(const struct pr_opts *o, const char *fname)
 }
 
 static void emit_trailer(const struct pr_opts *o)
+    __attribute__((nonnull(1)));
+static void emit_trailer(const struct pr_opts *o)
 {
 	int i;
 	if (o->opt_F) { putchar('\f'); return; }
@@ -94,7 +102,7 @@ static void emit_trailer(const struct pr_opts *o)
 }
 
 struct prstate {
-	const struct pr_opts *o;
+	const struct pr_opts *never_null o;
 	const char *fname;
 	long lineno;
 	long long lines_on_page;
@@ -102,6 +110,8 @@ struct prstate {
 	int page_open;
 };
 
+static int increment_long(long *value, const char *what)
+    __attribute__((nonnull(1)));
 static int increment_long(long *value, const char *what)
 {
 	if (*value < 0 || *value >= LONG_MAX) {
@@ -114,6 +124,8 @@ static int increment_long(long *value, const char *what)
 }
 
 static int start_page(struct prstate *st)
+    __attribute__((nonnull(1)));
+static int start_page(struct prstate *st)
 {
 	if (increment_long(&g_page_no, "page count") < 0) return -1;
 	if (!st->o->opt_t) emit_header(st->o, st->fname);
@@ -122,6 +134,8 @@ static int start_page(struct prstate *st)
 	return 0;
 }
 
+static int page_body_fits(const struct prstate *st)
+    __attribute__((nonnull(1)));
 static int page_body_fits(const struct prstate *st)
 {
 	long long limit = st->o->opt_d ? (long long)INT_MAX - 1 : INT_MAX;
@@ -135,6 +149,8 @@ static int page_body_fits(const struct prstate *st)
 }
 
 static void end_page(struct prstate *st)
+    __attribute__((nonnull(1)));
+static void end_page(struct prstate *st)
 {
 	while (st->lines_on_page < st->budget) {
 		emit_blank_line(st->o);
@@ -144,6 +160,8 @@ static void end_page(struct prstate *st)
 	st->page_open = 0;
 }
 
+static int process_stream(const struct pr_opts *o, FILE *f, const char *fname)
+    __attribute__((nonnull(1, 2)));
 static int process_stream(const struct pr_opts *o, FILE *f, const char *fname)
 {
 	struct prstate st;
@@ -202,6 +220,8 @@ done:
 }
 
 static int process_file(const struct pr_opts *o, const char *path)
+    __attribute__((nonnull(1, 2)));
+static int process_file(const struct pr_opts *o, const char *path)
 {
 	FILE *f;
 	int rc;
@@ -228,6 +248,8 @@ static int process_file(const struct pr_opts *o, const char *path)
 	return rc;
 }
 
+static int parse_n_opt(const char *rest, struct pr_opts *o)
+    __attribute__((nonnull(1, 2)));
 static int parse_n_opt(const char *rest, struct pr_opts *o)
 {
 	o->opt_n = 1;

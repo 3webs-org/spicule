@@ -499,6 +499,7 @@ static void test_loopback_roundtrip(int listener)
 	struct sockaddr_in addr, peer;
 	socklen_t peerlen;
 	int client, accepted;
+	int connected;
 	char buf[32];
 	ssize_t n;
 
@@ -509,7 +510,9 @@ static void test_loopback_roundtrip(int listener)
 	/* connect.html: "the initiating socket is not bound, it will be
 	 * bound" -- exercised implicitly here since `client` never called
 	 * bind() itself. */
-	CHECK(connect(client, (struct sockaddr *)&addr, make_loopback_addr(&addr)) == 0);
+	connected = connect(client, (struct sockaddr *)&addr, make_loopback_addr(&addr));
+	CHECK(connected == 0);
+	if (connected != 0) { close(client); return; }
 
 	errno = 0;
 	CHECK(connect(client, (struct sockaddr *)&addr, sizeof addr) == -1); /* connect.html: EISCONN */
@@ -756,15 +759,21 @@ int main(void)
 	carries (sendto.html: "If the socket is connected, the dest_addr
 	argument shall be ignored"; recvfrom.html's address is that same
 	peer coming back the other way) -- src/socket/sendrecv.c
-	implements exactly that reduction.  sendmsg()/recvmsg() (ancillary
-	data) and a real per-datagram destination on an unconnected socket
-	remain out of scope -- see the comment above this case. */
+	implements that reduction. This case exercises connected sockets. */
 	{
 		int sv[2];
 		char b[4];
-		socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
-		sendto(sv[0], "ping", 4, 0, 0, 0);
-		recvfrom(sv[1], b, sizeof b, 0, 0, 0);
+		int result = socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+		CHECK(result == 0);
+		if (result == 0) {
+			result = sendto(sv[0], "ping", 4, 0, 0, 0) == 4;
+			CHECK(result);
+			if (result)
+				CHECK(recvfrom(sv[1], b, sizeof b, 0, 0, 0) == 4 &&
+				      !memcmp(b, "ping", sizeof b));
+			CHECK(close(sv[0]) == 0);
+			CHECK(close(sv[1]) == 0);
+		}
 	}
 #endif
 #if SPICULE_TEST(PASS, posix_socket_ipv6_address_types) /* netinet_in.h.html's struct sockaddr_in6, the IN6_IS_ADDR_

@@ -146,9 +146,9 @@ int __vfprintf(FILE *f, const char *fmt, va_list ap) __attribute__((nonnull(1, 2
 /* __vfscanf/__vfwscanf forward fmt straight into vfscanf_st(), which
  * requires it; f is left unmarked the same way stdio.h's own
  * fscanf/vfscanf/vscanf are (see that header's comment). */
-int __vfscanf(FILE *f, const char *fmt, va_list ap) __attribute__((nonnull(2)));
+int __vfscanf(FILE *f, const char *fmt, va_list ap) __attribute__((nonnull(1, 2)));
 int __vfwprintf(FILE *f, const wchar_t *fmt, va_list ap) __attribute__((nonnull(1, 2)));
-int __vfwscanf(FILE *f, const wchar_t *fmt, va_list ap) __attribute__((nonnull(2)));
+int __vfwscanf(FILE *f, const wchar_t *fmt, va_list ap) __attribute__((nonnull(1, 2)));
 
 /* The magnitude of a signed value that might be LLONG_MIN, whose
  * positive counterpart does not fit in any signed type.  -(unsigned long

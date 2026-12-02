@@ -108,6 +108,8 @@ struct ar_member {
 /* ==== raw 60-byte header <-> struct ar_member ============================ */
 
 static void put_field(char *field, size_t width, const char *fmt, long value)
+    __attribute__((nonnull(1, 3)));
+static void put_field(char *field, size_t width, const char *fmt, long value)
 {
 	char tmp[32];
 	size_t len;
@@ -121,6 +123,8 @@ static void put_field(char *field, size_t width, const char *fmt, long value)
 
 /* Writes one 60-byte header to `out`. Returns 0, or -1 with errno set
  * on a write failure. */
+static int write_header(FILE *out, const struct ar_member *m)
+    __attribute__((nonnull(2)));
 static int write_header(FILE *out, const struct ar_member *m)
 {
 	char hdr[AR_HDR_LEN];
@@ -205,15 +209,18 @@ static int ar_foreach(const char *path, ar_visit_fn visit, void *ctx)
 {
 	FILE *ar;
 	char magic[AR_MAGIC_LEN];
+	size_t got;
 	int rc = 0;
+	int err;
 
 	ar = fopen(path, "rb");
 	if (!ar) {
 		__util_diagf("ar: %s: %s\n", path, strerror(errno));
 		return -1;
 	}
-	if (fread(magic, 1, AR_MAGIC_LEN, ar) != AR_MAGIC_LEN ||
-	    memcmp(magic, AR_MAGIC, AR_MAGIC_LEN) != 0) {
+	got = fread(magic, 1, AR_MAGIC_LEN, ar);
+	if (ferror(ar)) { err = errno; goto io_error; }
+	if (got != AR_MAGIC_LEN || memcmp(magic, AR_MAGIC, AR_MAGIC_LEN) != 0) {
 		__util_diagf("ar: %s: not an archive (bad magic)\n", path);
 		(void)fclose(ar);
 		return -1;
@@ -223,7 +230,8 @@ static int ar_foreach(const char *path, ar_visit_fn visit, void *ctx)
 		char raw[AR_HDR_LEN];
 		struct ar_member m;
 		long data_off, skip;
-		size_t got = fread(raw, 1, AR_HDR_LEN, ar);
+		got = fread(raw, 1, AR_HDR_LEN, ar);
+		if (ferror(ar)) { err = errno; goto io_error; }
 		if (got == 0) break; /* clean EOF between members */
 		if (got != AR_HDR_LEN) {
 			__util_diagf("ar: %s: truncated archive header\n", path);
@@ -236,20 +244,28 @@ static int ar_foreach(const char *path, ar_visit_fn visit, void *ctx)
 			break;
 		}
 		data_off = ftell(ar);
-		if (m.name[0] == 0) {
-			/* Foreign special member (GNU "/" symtab, "//" long-name
-			 * table, ...); skip rather than fail the whole archive. */
-			(void)0;
-		} else {
+		if (data_off < 0) { err = errno; goto io_error; }
+		skip = m.size + (m.size & 1);
+		if (skip > LONG_MAX - data_off) {
+			err = EOVERFLOW;
+			goto io_error;
+		}
+		/* Foreign special members such as GNU symbol and long-name
+		 * tables have no ordinary member name. */
+		if (m.name[0] != 0) {
 			rc = visit(ar, &m, data_off, ctx);
 			if (rc != 0) break;
 		}
-		skip = m.size + (m.size & 1);
-		if (fseek(ar, data_off + skip, SEEK_SET) != 0) break;
+		if (fseek(ar, data_off + skip, SEEK_SET) != 0) { err = errno; goto io_error; }
 	}
 
 	(void)fclose(ar);
 	return rc;
+
+io_error:
+	__util_diagf("ar: %s: %s\n", path, strerror(err ? err : EIO));
+	(void)fclose(ar);
+	return -1;
 }
 
 /* ==== name-list matching (the `file...` operands) ======================= */
@@ -258,6 +274,8 @@ static int ar_foreach(const char *path, ar_visit_fn visit, void *ctx)
  * be compared", and this project's own libgen.h basename() would
  * modify its argument in place -- avoided here since argv strings are
  * reused across multiple name_wanted() calls in the same run. */
+static const char *basename_of(const char *path)
+    __attribute__((nonnull(1), returns_nonnull));
 static const char *basename_of(const char *path)
 {
 	const char *slash;
@@ -284,7 +302,7 @@ static int name_wanted(const char *name, char **files, int nfiles)
 
 /* ==== -t: table of contents ============================================= */
 
-struct t_ctx { char **files; int nfiles; int verbose; int any; };
+struct t_ctx { char **never_null files; int nfiles; int verbose; int any; };
 
 /* m and ctxp are never NULL (ar_foreach() always passes &m and &ctx),
  * but reached only through the ar_visit_fn function pointer, so the
@@ -312,12 +330,12 @@ static int t_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctx
 
 /* ==== -p: print contents ================================================ */
 
-struct p_ctx { char **files; int nfiles; int verbose; };
+struct p_ctx { char **never_null files; int nfiles; int verbose; };
 
 /* m and ctxp are never NULL -- see t_visit()'s identical comment above for
  * why (same ar_foreach()/ar_visit_fn shape). */
 static int p_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctxp)
-	__attribute__((nonnull(2, 4)));
+	__attribute__((nonnull(1, 2, 4)));
 static int p_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctxp)
 {
 	struct p_ctx *ctx = ctxp;
@@ -332,7 +350,7 @@ static int p_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctx
 		size_t want = remain < (long)sizeof buf ? (size_t)remain : sizeof buf;
 		size_t got = fread(buf, 1, want, ar);
 		if (got == 0) break;
-		unsafe_assume_readable_span(buf, got);
+		if (got > sizeof buf) { errno = EIO; return -1; }
 		if (fwrite(buf, 1, got, stdout) != got) {
 			__util_diagf("ar: error writing to standard output: %s\n", strerror(errno));
 			return -1;
@@ -344,12 +362,12 @@ static int p_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctx
 
 /* ==== -x: extract ======================================================= */
 
-struct x_ctx { char **files; int nfiles; int verbose; int failed; };
+struct x_ctx { char **never_null files; int nfiles; int verbose; int failed; };
 
 /* m and ctxp are never NULL -- see t_visit()'s identical comment above for
  * why (same ar_foreach()/ar_visit_fn shape). */
 static int x_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctxp)
-	__attribute__((nonnull(2, 4)));
+	__attribute__((nonnull(1, 2, 4)));
 static int x_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctxp)
 {
 	struct x_ctx *ctx = ctxp;
@@ -372,7 +390,7 @@ static int x_visit(FILE *ar, const struct ar_member *m, long data_off, void *ctx
 		size_t want = remain < (long)sizeof buf ? (size_t)remain : sizeof buf;
 		size_t got = fread(buf, 1, want, ar);
 		if (got == 0) break;
-		unsafe_assume_readable_span(buf, got);
+		if (got > sizeof buf) { ctx->failed = 1; break; }
 		if (fwrite(buf, 1, got, out) != got) {
 			__util_diagf("ar: error writing '%s': %s\n", m->name, strerror(errno));
 			ctx->failed = 1;
@@ -403,45 +421,88 @@ struct rewrite_member { struct ar_member m; long data_off; };
  * to keep the original bytes, replace them, or drop them, then writes
  * a fresh archive to a temp file and renames it over the original --
  * the only way to change an archive member's size in place without a
- * hole-punching filesystem this build does not assume. */
+ * hole-punching filesystem this build does not assume.
+ *
+ * Returns 0, -1 when the archive cannot be opened, -2 or -3 when it is not
+ * a valid archive, or -4 when reading it failed part way; for -1 and -4,
+ * *err is the error number. */
 static int read_all_headers(const char *path,
-                            struct rewrite_member **out withtok(heap_allocated),
-                            int *nout)
+                            struct rewrite_member **out withtok(heap_allocated) out_only,
+                            int *nout, int *err)
+    __attribute__((nonnull(2, 3, 4)));
+static int read_all_headers(const char *path,
+                            struct rewrite_member **out withtok(heap_allocated) out_only,
+                            int *nout, int *err)
 {
 	FILE *ar;
 	char magic[AR_MAGIC_LEN];
 	struct rewrite_member *arr = NULL;
 	size_t cap = 0, n = 0;
+	size_t got;
 
+	*out = NULL;
+	*nout = 0;
 	ar = fopen(path, "rb");
-	if (!ar) { *out = NULL; *nout = 0; return -1; }
-	if (fread(magic, 1, AR_MAGIC_LEN, ar) != AR_MAGIC_LEN ||
-	    memcmp(magic, AR_MAGIC, AR_MAGIC_LEN) != 0) {
+	if (!ar) { *err = errno ? errno : EIO; return -1; }
+	got = fread(magic, 1, AR_MAGIC_LEN, ar);
+	if (ferror(ar)) {
+		*err = errno ? errno : EIO;
 		(void)fclose(ar);
-		*out = NULL; *nout = 0;
+		return -4;
+	}
+	if (got != AR_MAGIC_LEN || memcmp(magic, AR_MAGIC, AR_MAGIC_LEN) != 0) {
+		(void)fclose(ar);
 		return -2;
 	}
 	for (;;) {
 		char raw[AR_HDR_LEN];
 		struct rewrite_member rm;
 		long skip;
-		size_t got = fread(raw, 1, AR_HDR_LEN, ar);
+		got = fread(raw, 1, AR_HDR_LEN, ar);
+		if (ferror(ar)) {
+			*err = errno ? errno : EIO;
+			(void)fclose(ar); free(arr);
+			return -4;
+		}
 		if (got == 0) break;
-		if (got != AR_HDR_LEN || parse_header(raw, &rm.m) < 0) { (void)fclose(ar); free(arr); *out = NULL; *nout = 0; return -3; }
+		if (got != AR_HDR_LEN || parse_header(raw, &rm.m) < 0) { (void)fclose(ar); free(arr); return -3; }
 		rm.data_off = ftell(ar);
+		if (rm.data_off < 0) {
+			*err = errno ? errno : EIO;
+			(void)fclose(ar); free(arr);
+			return -4;
+		}
+		skip = rm.m.size + (rm.m.size & 1);
+		if (skip > LONG_MAX - rm.data_off) {
+			*err = EOVERFLOW;
+			(void)fclose(ar); free(arr);
+			return -4;
+		}
 		if (rm.m.name[0] != 0) {
+			if (n == INT_MAX) {
+				*err = EOVERFLOW;
+				(void)fclose(ar);
+				free(arr);
+				return -4;
+			}
 			if (n == cap) {
 				size_t newcap;
 				struct rewrite_member *na;
-				if (!__util_array_capacity(cap, n, 1, 16, sizeof *arr, &newcap)) { (void)fclose(ar); free(arr); return -4; }
-				na = __util_reallocarray(arr, newcap, sizeof *arr);
-				if (!na) { (void)fclose(ar); free(arr); return -4; }
+				if (!__util_array_capacity(cap, n, 1, 16, sizeof *arr, &newcap) ||
+				    !(na = __util_reallocarray(arr, newcap, sizeof *arr))) {
+					*err = ENOMEM;
+					(void)fclose(ar); free(arr);
+					return -4;
+				}
 				arr = na; cap = newcap;
 			}
 			arr[n++] = rm;
 		}
-		skip = rm.m.size + (rm.m.size & 1);
-		if (fseek(ar, rm.data_off + skip, SEEK_SET) != 0) break;
+		if (fseek(ar, rm.data_off + skip, SEEK_SET) != 0) {
+			*err = errno ? errno : EIO;
+			(void)fclose(ar); free(arr);
+			return -4;
+		}
 	}
 	(void)fclose(ar);
 	*out = arr;
@@ -450,14 +511,15 @@ static int read_all_headers(const char *path,
 }
 
 static int copy_bytes(FILE *src, FILE *dst, long off, long len)
+    __attribute__((nonnull(1)));
+static int copy_bytes(FILE *src, FILE *dst, long off, long len)
 {
 	char buf[65536];
 	if (fseek(src, off, SEEK_SET) != 0) return -1;
 	while (len > 0) {
 		size_t want = len < (long)sizeof buf ? (size_t)len : sizeof buf;
 		size_t got = fread(buf, 1, want, src);
-		if (got == 0) return -1;
-		unsafe_assume_readable_span(buf, got);
+		if (got == 0 || got > sizeof buf) return -1;
 		if (fwrite(buf, 1, got, dst) != got) return -1;
 		len -= (long)got;
 	}
@@ -470,6 +532,8 @@ static int copy_bytes(FILE *src, FILE *dst, long off, long len)
  * length. Returns 0, or -1 on any I/O error (diagnostic already
  * printed by the caller's context, not here). */
 static int emit_member(FILE *out, const struct ar_member *m, FILE *src_ar, long off, const char *path)
+    __attribute__((nonnull(1, 2)));
+static int emit_member(FILE *out, const struct ar_member *m, FILE *src_ar, long off, const char *path)
 {
 	if (write_header(out, m) < 0) return -1;
 	if (path) {
@@ -480,12 +544,14 @@ static int emit_member(FILE *out, const struct ar_member *m, FILE *src_ar, long 
 		if (copy_bytes(in, out, 0, m->size) < 0) { (void)fclose(in); return -1; }
 		(void)fclose(in);
 	} else {
-		if (copy_bytes(src_ar, out, off, m->size) < 0) return -1;
+		if (!src_ar || copy_bytes(src_ar, out, off, m->size) < 0) return -1;
 	}
 	if (m->size & 1) fputc('\n', out);
 	return 0;
 }
 
+static int build_member(const char *filepath, struct ar_member *m)
+    __attribute__((nonnull(1, 2)));
 static int build_member(const char *filepath, struct ar_member *m)
 {
 	struct stat st;
@@ -520,13 +586,15 @@ static int do_delete(const char *archive, char **files, int nfiles, int verbose)
 static int do_delete(const char *archive, char **files, int nfiles, int verbose)
 {
 	struct rewrite_member *arr;
-	int n, i, rc;
+	int n, i, rc, err = 0;
 	FILE *src, *tmp;
 	char tmppath[4096];
 
-	rc = read_all_headers(archive, &arr, &n);
+	rc = read_all_headers(archive, &arr, &n, &err);
 	if (rc < 0) {
-		__util_diagf("ar: %s: %s\n", archive, rc == -1 ? strerror(errno) : "not a valid archive");
+		__util_diagf("ar: %s: %s\n", archive,
+		             rc == -1 || rc == -4 ? strerror(err) : "not a valid archive");
+		free(arr);
 		return 1;
 	}
 	src = fopen(archive, "rb");
@@ -585,19 +653,24 @@ static int do_append_or_replace(const char *archive, char **files, int nfiles,
                                   int quick, int update, int suppress_diag, int verbose)
 {
 	struct rewrite_member *arr = NULL;
-	int n = 0, rc, i, status = 0;
+	int n = 0, rc, i, status = 0, err = 0;
 	FILE *tmp;
 	char tmppath[4096];
 	int *consumed;
 
-	rc = read_all_headers(archive, &arr, &n);
+	rc = read_all_headers(archive, &arr, &n, &err);
 	if (rc == -1) {
 		/* Archive does not exist yet (or cannot be opened at all --
 		 * treated the same, and reported below). */
 		if (!suppress_diag)
 			__util_diagf("ar: creating %s\n", archive);
+	} else if (rc == -4) {
+		__util_diagf("ar: %s: %s\n", archive, strerror(err));
+		free(arr);
+		return 1;
 	} else if (rc < 0) {
 		__util_diagf("ar: %s: not a valid archive\n", archive);
+		free(arr);
 		return 1;
 	}
 
@@ -624,7 +697,9 @@ static int do_append_or_replace(const char *archive, char **files, int nfiles,
 			int fi, replaced = 0;
 			if (!quick) {
 				for (fi = 0; fi < nfiles; fi++) {
-					const char *bn = basename_of(files[fi]);
+					const char *bn;
+					if (!files[fi]) continue;
+					bn = basename_of(files[fi]);
 					unsafe_assume_string_terminated(bn);
 					unsafe_assume_string_terminated(arr[i].m.name);
 					if (strcmp(bn, arr[i].m.name) != 0) continue;
@@ -647,7 +722,7 @@ static int do_append_or_replace(const char *archive, char **files, int nfiles,
 
 	for (i = 0; i < nfiles; i++) {
 		struct ar_member nm;
-		if (consumed[i]) continue;
+		if (consumed[i] || !files[i]) continue;
 		if (build_member(files[i], &nm) < 0) { status = 1; continue; }
 		if (verbose) printf("%c - %s\n", quick ? 'q' : 'a', nm.name);
 		if (emit_member(tmp, &nm, NULL, 0, files[i]) < 0) status = 1;

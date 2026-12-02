@@ -19,6 +19,7 @@
  * needs no OS-specific support).
  */
 #include <mntent.h>
+#include <limits.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -65,6 +66,17 @@ int addmntent(FILE *__restrict f, const struct mntent *__restrict mnt)
 	return 0;
 }
 
+/* Missing fields and values outside the int range default to zero. */
+static int mount_number(const char *field)
+{
+	long long value;
+
+	if (!field) return 0;
+	value = strtoll(field, 0, 10);
+	if (value < INT_MIN || value > INT_MAX) return 0;
+	return (int)value;
+}
+
 struct mntent *getmntent_r(FILE *__restrict f, struct mntent *__restrict mnt,
                             char *__restrict buf, int buflen)
 {
@@ -94,8 +106,8 @@ struct mntent *getmntent_r(FILE *__restrict f, struct mntent *__restrict mnt,
 	mnt->mnt_dir    = dir;
 	mnt->mnt_type   = type;
 	mnt->mnt_opts   = opts;
-	mnt->mnt_freq   = freq   ? atoi(freq)   : 0;
-	mnt->mnt_passno = passno ? atoi(passno) : 0;
+	mnt->mnt_freq   = mount_number(freq);
+	mnt->mnt_passno = mount_number(passno);
 	return mnt;
 }
 

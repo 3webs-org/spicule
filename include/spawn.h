@@ -94,11 +94,13 @@ typedef struct {
 int posix_spawn(pid_t *__restrict, const char *__restrict,
 	const posix_spawn_file_actions_t *,
 	const posix_spawnattr_t *__restrict,
-	char *const *__restrict, char *const *__restrict);
+	char *const *__restrict, char *const *__restrict)
+	__attribute__((nonnull(2)));
 int posix_spawnp(pid_t *__restrict, const char *__restrict,
 	const posix_spawn_file_actions_t *,
 	const posix_spawnattr_t *__restrict,
-	char *const *__restrict, char *const *__restrict);
+	char *const *__restrict, char *const *__restrict)
+	__attribute__((nonnull(2)));
 
 /* posix_spawn_file_actions_t's __actions array (src/process/
  * spawn_file_actions.c's fa_push()) is real heap storage, grown by
@@ -106,16 +108,17 @@ int posix_spawnp(pid_t *__restrict, const char *__restrict,
  * the same construct()/destroy()/handle() shape as sem_init/sem_destroy/
  * sem_wait (semaphore.h) and pthread_mutex_init/destroy/lock
  * (pthread.h), giving real initialize-before-use and no-double-destroy
- * proof coverage. The add*() functions are still deliberately NOT
- * marked nonnull for fa: each only forwards it into fa_push(), never
- * dereferencing it directly. */
+ * proof coverage. The add*() functions take fa nonnull too: each hands
+ * it to fa_push(), which writes through it. */
 int posix_spawn_file_actions_init(posix_spawn_file_actions_t * construct(spawn_file_actions)) __attribute__((nonnull(1)));
 int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t * destroy(spawn_file_actions)) __attribute__((nonnull(1)));
-int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t * handle(spawn_file_actions), int);
-int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t * handle(spawn_file_actions), int, int);
+int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t * handle(spawn_file_actions), int)
+	__attribute__((nonnull(1)));
+int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t * handle(spawn_file_actions), int, int)
+	__attribute__((nonnull(1)));
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *__restrict handle(spawn_file_actions),
 	int, const char *__restrict withtok(null_terminated), int, mode_t)
-	__attribute__((nonnull(3)));
+	__attribute__((nonnull(1, 3)));
 
 /* destroy() is deliberately NOT marked: its body is `(void)a;`, never
  * dereferencing a at all. */

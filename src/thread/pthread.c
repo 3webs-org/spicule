@@ -109,6 +109,8 @@ void __pthread_cleanup_pop(struct __pthread_cleanup *cleanup, int execute)
 }
 
 static void finish(struct __pthread *self, void *result)
+    __attribute__((nonnull(1)));
+static void finish(struct __pthread *self, void *result)
 {
 	int detached;
 	int last;

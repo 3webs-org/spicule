@@ -85,6 +85,11 @@
 
 ssize_t __plat_sock_recv(__plat_handle_t h, void *buf, size_t len, int flags);
 ssize_t __plat_sock_send(__plat_handle_t h, const void *buf, size_t len, int flags);
+ssize_t __plat_sock_recvfrom(__plat_handle_t, void *, size_t, int, struct sockaddr *, socklen_t *);
+ssize_t __plat_sock_sendto(__plat_handle_t, const void *, size_t, int, const struct sockaddr *, socklen_t);
+struct timeval;
+int __plat_socket_set_rcvtimeo(__plat_handle_t, const struct timeval *) __attribute__((nonnull(2)));
+int __plat_socket_get_rcvtimeo(__plat_handle_t, struct timeval *) __attribute__((nonnull(2)));
 
 /* Per-socket connection-state bits stashed in struct __fd's `pad` byte
  * for __FD_SOCKET descriptors -- this library's own bookkeeping, not
@@ -123,8 +128,10 @@ ssize_t __plat_sock_send(__plat_handle_t h, const void *buf, size_t len, int fla
  * actually open; before SOCK_DGRAM existed there was only ever one
  * choice, so this took no parameter at all. */
 int __plat_socket_open(__plat_handle_t *out, int type) __attribute__((nonnull(1)));
-int __plat_socket_bind(__plat_handle_t h, int reuseaddr, const struct sockaddr *addr, socklen_t len);
-int __plat_socket_connect(__plat_handle_t h, const struct sockaddr *addr, socklen_t len);
+int __plat_socket_bind(__plat_handle_t h, int reuseaddr, const struct sockaddr *addr, socklen_t len)
+    __attribute__((nonnull(3)));
+int __plat_socket_connect(__plat_handle_t h, const struct sockaddr *addr, socklen_t len)
+    __attribute__((nonnull(2)));
 int __plat_socket_listen(__plat_handle_t h, unsigned long backlog);
 /* out required, same shape as __plat_socket_open()'s own: both real
  * implementations write `*out = ...` unconditionally on the success
@@ -146,59 +153,25 @@ int __plat_socket_accept(__plat_handle_t h, struct sockaddr *addr, socklen_t *le
  * unbound socket's wildcard-address short-circuit stays in the front
  * door, exactly like bind()'s auto-bind-before-connect/listen stays in
  * listen.c/connect.c rather than moving here). */
-int __plat_socket_getsockname(__plat_handle_t h, struct sockaddr *addr, socklen_t *len);
+int __plat_socket_getsockname(__plat_handle_t h, struct sockaddr *addr, socklen_t *len)
+    __attribute__((nonnull(2, 3)));
 /* shutdown(): `how` is the plain SHUT_RD/SHUT_WR/SHUT_RDWR value from
  * <sys/socket.h> -- validating it against those three values and
  * checking __SOCK_ST_CONNECTED both stay in the front door; only the
  * actual disconnect step is here. */
 int __plat_socket_shutdown(__plat_handle_t h, int how);
 
-/* getsockopt(SOL_SOCKET, SO_SNDBUF/SO_RCVBUF): added for SOCK_DGRAM --
- * third_party/ltp's aio_test.h setup_aio() (the shared fixture behind
- * aio_cancel/2-1..7-1 and lio_listio/2-1) calls getsockopt(SO_SNDBUF)
- * on a socketpair()'d datagram socket immediately after creating it and
- * needs a real, finite answer to size the messages it then queues
- * (deliberately more of them than the buffer holds, so at least one
- * aio_write() blocks and is left cancelable -- the whole point of the
- * fixture).  Returns the buffer size in bytes on success, or -1 with
- * errno set.
- *
- * The two backends answer this honestly in different senses, and each
- * one says so in its own body: the Linux backend queries the real
- * kernel value off the real socket a SOCK_DGRAM fd is genuinely backed
- * by (src/socket/linux/plat_socket.c), so its answer governs actual
- * blocking behaviour.  The NT backend has no AFD_INFO wire-protocol
- * research behind it (src/internal/afd.h's socket-creation banner shows
- * the depth that kind of research takes, and IOCTL_AFD_GET_INFO's
- * AFD_INFO/AFD_INFO_SEND_BUFFER_SIZE layout was not attempted this
- * pass), so it returns a fixed constant instead of ENOPROTOOPT --
- * honestly labelled as this library's own stand-in, not afd.sys's real
- * negotiated buffer, in src/socket/nt/plat_socket.c. */
+/* Buffer size in bytes, or -1 with errno set. The Unix backends and
+ * patched Wine's Unix datagram pairs query the kernel-backed endpoint.
+ * Other NT endpoints currently return a fixed fallback value. */
 int __plat_socket_getsndbuf(__plat_handle_t h);
 int __plat_socket_getrcvbuf(__plat_handle_t h);
 
-/* socketpair(): a real, native socketpair(2) if this platform's kernel
- * has one (Linux does), or -1/ENOSYS if it does not (NT: AFD has no
- * such primitive -- an endpoint is always opened, then separately
- * bound/connected).  `type` is SOCK_STREAM or SOCK_DGRAM, optionally
- * OR'd with SOCK_CLOEXEC exactly as socketpair()'s own caller wrote it
- * (Linux's real socketpair(2) honors that bit directly, unlike
- * socket(2)/accept4(2)'s split story elsewhere in this codebase -- see
- * src/socket/linux/plat_socket.c).  On success, out[0]/out[1] are both
- * filled; added for SOCK_DGRAM (2026-09-01) because a genuine kernel
- * AF_UNIX datagram pair has real, mutual send/receive flow control
- * between the two ends (a full peer receive queue blocks the sender)
- * that this project's own loopback-UDP fallback
- * (src/socket/socketpair.c's socketpair_dgram()) does not reproduce --
- * UDP delivers to the peer's receive queue immediately over loopback
- * and has no such coupling, which third_party/ltp's aio_test.h fixture
- * (setup_aio(), the shared basis for aio_cancel/2-1..7-1 and
- * lio_listio/2-1) depends on to make at least one aio_write() actually
- * block.  socketpair.c calls this first and falls back to its own
- * construction only on ENOSYS, so a platform with no native
- * socketpair(2) still gets a socket, just not this flow-control
- * fidelity. */
-int __plat_socketpair(int type, __plat_handle_t out[2]);
+/* Create two connected endpoints. Type includes the caller's optional
+ * SOCK_NONBLOCK and SOCK_CLOEXEC flags. Return ENOSYS when a kernel pair
+ * is unavailable so the caller can use the loopback fallback. */
+int __plat_socketpair(int type, __plat_handle_t out[2])
+    __attribute__((nonnull(2)));
 
 #endif
 

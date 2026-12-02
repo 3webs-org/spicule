@@ -142,7 +142,7 @@ struct find_global {
 	int exit_status;
 	int fatal;
 	time_t now;
-	char **pruned withtok(heap_allocated);
+	char **pruned withtok(heap_allocated) elements_withtok(heap_allocated, pruned_n);
 	size_t pruned_n, pruned_cap;
 };
 
@@ -355,7 +355,7 @@ static struct node *parse_primary(struct find_ctx *c)
 		const char *arg;
 		c->i++;
 		arg = consume_arg(c, t);
-		if (c->err) return n;
+		if (c->err || !arg) return n;
 		if (parse_num(arg, &n->num, &n->cmp) < 0) {
 			char msg[64];
 			snprintf(msg, sizeof msg, "%.40s: invalid value", t);
@@ -527,7 +527,7 @@ static long days_since(time_t then)
 }
 
 /* path is always one of nftw()'s callback pathnames, hence null-terminated. */
-static const char *basename_of(const char *path withtok(null_terminated)) __attribute__((nonnull(1), __pure__));
+static const char *basename_of(const char *path withtok(null_terminated)) __attribute__((nonnull(1), returns_nonnull, __pure__));
 static const char *basename_of(const char *path withtok(null_terminated))
 {
 	const char *s = strrchr(path, '/');
@@ -550,19 +550,11 @@ static void add_pruned(const char *path withtok(null_terminated))
 		g_find.pruned_cap = cap;
 	}
 	{
-		size_t len = strlen(path) + 1;
-		char *copy = malloc(len);
-		char **pr = g_find.pruned;
+		char *copy = strdup(path);
 		if (!copy) { g_find.fatal = 1; return; }
-		memcpy(copy, path, len);
-		/* g_find.pruned_cap is > 0 at this point (just grown above, or
-		 * already grown by a prior call and never reset except together
-		 * with g_find.pruned itself in free_find_global()), and
-		 * g_find.pruned is only ever non-NULL exactly when
-		 * g_find.pruned_cap > 0 -- a whole-program invariant this
-		 * per-function analysis cannot see across earlier calls. */
-		unsafe_assume_pointer_nonnull(pr);
-		pr[g_find.pruned_n++] = copy;
+		if (!g_find.pruned) { free(copy); g_find.fatal = 1; return; }
+		g_find.pruned[g_find.pruned_n] = copy;
+		g_find.pruned_n++;
 	}
 }
 
@@ -570,7 +562,7 @@ static int under_pruned(const char *path) __attribute__((nonnull(1)));
 static int under_pruned(const char *path)
 {
 	size_t i;
-	/* add_pruned() above stores each entry via malloc()+memcpy(), always
+	/* add_pruned() above stores each entry via strdup(), always
 	 * NUL-terminated, and g_find.pruned_n > 0 here implies
 	 * g_find.pruned_cap > 0 implies g_find.pruned != NULL -- see
 	 * add_pruned()'s own comment above. Read into a local once: the
@@ -613,8 +605,10 @@ static void free_find_global(void)
 static int spawn_and_wait(char *const argv2[]) __attribute__((nonnull(1)));
 static int spawn_and_wait(char *const argv2[])
 {
-	char *resolved = __find_program(argv2[0], 1);
+	char *resolved;
 	int pid, status;
+	if (!argv2[0]) { g_find.exit_status = 1; return -1; }
+	resolved = __find_program(argv2[0], 1);
 	if (!resolved) {
 		__util_diagf("find: %s: command not found\n", argv2[0]);
 		g_find.exit_status = 1;
@@ -724,11 +718,11 @@ static int eval(struct node *n, const char *path withtok(null_terminated), const
 static int eval(struct node *n, const char *path withtok(null_terminated), const struct stat *st, int is_dir)
 {
 	switch (n->type) {
-	case N_NOT: return !eval(n->a, path, st, is_dir);
-	case N_AND: return eval(n->a, path, st, is_dir) && eval(n->b, path, st, is_dir);
-	case N_OR:  return eval(n->a, path, st, is_dir) || eval(n->b, path, st, is_dir);
-	case P_NAME: return fnmatch(n->pat, basename_of(path), 0) == 0;
-	case P_PATH: return fnmatch(n->pat, path, 0) == 0;
+	case N_NOT: return n->a && !eval(n->a, path, st, is_dir);
+	case N_AND: return n->a && n->b && eval(n->a, path, st, is_dir) && eval(n->b, path, st, is_dir);
+	case N_OR:  return n->a && n->b && (eval(n->a, path, st, is_dir) || eval(n->b, path, st, is_dir));
+	case P_NAME: return n->pat && fnmatch(n->pat, basename_of(path), 0) == 0;
+	case P_PATH: return n->pat && fnmatch(n->pat, path, 0) == 0;
 	case P_TYPE: return type_matches(n->type_char, st->st_mode);
 	case P_PERM: {
 		mode_t bits = st->st_mode & 07777;
@@ -756,6 +750,8 @@ static struct node *g_root;
 
 /* path is nftw()'s callback pathname, POSIX-guaranteed null-terminated. */
 static int find_cb(const char *path withtok(null_terminated), const struct stat *st, int typeflag, struct FTW *ftwbuf)
+    __attribute__((nonnull(2)));
+static int find_cb(const char *path withtok(null_terminated), const struct stat *st, int typeflag, struct FTW *ftwbuf)
 {
 	(void)ftwbuf;
 	if (g_find.fatal) return -1;
@@ -770,7 +766,7 @@ static int find_cb(const char *path withtok(null_terminated), const struct stat 
 		g_find.exit_status = 1;
 		return 0;
 	}
-	(void)eval(g_root, path, st, typeflag == FTW_D);
+	if (g_root) (void)eval(g_root, path, st, typeflag == FTW_D);
 	return g_find.fatal ? -1 : 0;
 }
 

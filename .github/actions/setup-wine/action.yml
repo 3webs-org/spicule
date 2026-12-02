@@ -14,7 +14,12 @@
 # build is what actually implements the syscalls spicule's tests exercise.
 
 name: Set up Wine
-description: Build spicule's patched Wine fork via flake.nix's `wine-fork` package, restoring it from cache on a hit
+description: Build or restore the patched Wine closure for this workflow run
+
+inputs:
+  build:
+    description: Build Wine and publish its closure for downstream jobs
+    default: "false"
 
 runs:
   using: composite
@@ -24,10 +29,11 @@ runs:
     # rationale (no FlakeHub registration here, so the Determinate
     # installer's default FlakeHub login always fails).
     - name: Install Nix
-      uses: cachix/install-nix-action@v31
+      uses: cachix/install-nix-action@v32
       with:
         github_access_token: ${{ github.token }}
     - name: Set up Magic Nix Cache
+      if: inputs.build == 'true'
       uses: DeterminateSystems/magic-nix-cache-action@v14
       with:
         # use-flakehub: false / diagnostic-endpoint: "" -- see ci.yml's
@@ -42,14 +48,47 @@ runs:
     # forced to match this action's own downstream needs.
     # --out-link result-wine, not the default `./result`: see
     # setup-tinycc/action.yml's comment on the same choice there. Jobs
-    # that use both actions (posix-optsrun, spicule-suite, libc-test) run
-    # both `nix build` invocations in this same checkout directory, so a
-    # shared default link name means whichever action runs second
-    # clobbers the first's symlink -- silently repointing the PATH entry
-    # the first action already committed to $GITHUB_PATH.
+    # that use both actions need distinct output links because each
+    # action adds its own output's bin directory to GITHUB_PATH.
     - name: Build patched Wine
+      if: inputs.build == 'true'
       shell: bash
-      run: nix build .#wine-fork --out-link result-wine
+      run: nix build .#wine-fork --fallback --out-link result-wine
+
+    - name: Package the Wine closure
+      if: inputs.build == 'true'
+      shell: bash
+      run: |
+        wine_path=$(readlink result-wine)
+        mkdir wine-cache
+        nix copy --to "file://$PWD/wine-cache" "$wine_path"
+
+    - name: Upload the Wine closure
+      if: inputs.build == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: patched-wine-closure
+        path: wine-cache/
+        if-no-files-found: error
+        compression-level: 0
+        overwrite: true
+
+    - name: Download the Wine closure
+      if: inputs.build != 'true'
+      uses: actions/download-artifact@v8
+      with:
+        name: patched-wine-closure
+        path: wine-cache
+
+    - name: Import the Wine closure
+      if: inputs.build != 'true'
+      shell: bash
+      run: |
+        wine_path=$(nix eval --raw .#wine-fork.outPath)
+        # This cache comes from the build job in the same workflow run.
+        # Limit unsigned imports to this command and the pinned closure.
+        nix copy --no-check-sigs --from "file://$PWD/wine-cache" "$wine_path"
+        ln -s "$wine_path" result-wine
 
     - name: Verify and expose the patched Wine build
       shell: bash

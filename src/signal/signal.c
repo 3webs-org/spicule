@@ -111,6 +111,8 @@ static __thread void *fault_addr;
 static __thread int fault_si_code;   /* computed by exception_handler(), see there */
 
 static void make_siginfo(siginfo_t *si, int sig)
+    __attribute__((nonnull(1)));
+static void make_siginfo(siginfo_t *si, int sig)
 {
 	memset(si, 0, sizeof *si);
 	si->si_signo = sig;
@@ -126,6 +128,9 @@ static void make_siginfo(siginfo_t *si, int sig)
 
 static int queue_pending_to(struct pending_state *state, int sig,
 			    const siginfo_t *si)
+    __attribute__((nonnull(1, 3)));
+static int queue_pending_to(struct pending_state *state, int sig,
+			    const siginfo_t *si)
 {
 	int realtime = sig >= SIGRTMIN && sig <= SIGRTMAX;
 	if (!realtime && sigismember(&state->set, sig)) return 0;
@@ -137,11 +142,16 @@ static int queue_pending_to(struct pending_state *state, int sig,
 }
 
 static int queue_pending(int sig, const siginfo_t *si)
+    __attribute__((nonnull(2)));
+static int queue_pending(int sig, const siginfo_t *si)
 {
 	return queue_pending_to(thread_directed ? &thread_pending : &process_pending,
 	                        sig, si);
 }
 
+static int take_pending_signal_from(struct pending_state *state, int sig,
+				    siginfo_t *si)
+    __attribute__((nonnull(1)));
 static int take_pending_signal_from(struct pending_state *state, int sig,
 				    siginfo_t *si)
 {
@@ -180,6 +190,8 @@ static int take_pending_signal(int sig, siginfo_t *si)
 	return take_pending_signal_from(&process_pending, sig, si);
 }
 
+static int take_pending_from_set(const sigset_t *set, siginfo_t *si)
+    __attribute__((nonnull(1)));
 static int take_pending_from_set(const sigset_t *set, siginfo_t *si)
 {
 	int sig;
@@ -454,6 +466,8 @@ static void sig_deliver(void *p)
  * own caller's frames (sigaltstack.html: alt stack is in use "until the
  * handler returns"). */
 static void sig_dispatch(struct sig_delivery *d, int flags)
+    __attribute__((nonnull(1)));
+static void sig_dispatch(struct sig_delivery *d, int flags)
 {
 #if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 	if ((flags & SA_ONSTACK) && alt_stack.ss_sp && !alt_active) {
@@ -599,6 +613,26 @@ int __raise_internal_info(int sig, const void *data)
 	return 0;
 }
 
+#ifdef __linux__
+void __sig_sync_timer_delivery(int sig)
+{
+	__sig_lock();
+	if (handlers[sig] == SIG_DFL) __plat_sig_install_real_handler(sig);
+	__sig_unlock();
+}
+
+void __sig_dispatch_kernel(int sig, const void *data)
+{
+	const siginfo_t *info = data;
+
+	if (sig == SIGCHLD && (act_flags[SIGCHLD] & SA_NOCLDSTOP) &&
+	    (info->si_code == CLD_STOPPED || info->si_code == CLD_CONTINUED ||
+	     info->si_code == CLD_TRAPPED))
+		return;
+	__raise_internal_info(sig, info);
+}
+#endif
+
 int __raise_internal(int sig) { return __raise_internal_info(sig, 0); }
 
 /* Queue a process-directed signal without consulting this helper thread's
@@ -651,6 +685,11 @@ int raise(int sig)
 	__sig_lock();
 	r = __raise_thread_internal(sig);
 	__sig_unlock();
+#ifdef _WIN32
+	/* A loop raising signals may reach no other alertable wait. Let the
+	 * thread dispatch queued pthread_kill APCs outside the signal lock. */
+	if (r >= 0) __plat_thread_alertable_yield();
+#endif
 	return r < 0 ? -1 : 0;
 }
 
@@ -707,6 +746,11 @@ static int sig_job_control(struct __child *c, __plat_handle_t h, int sig)
  * the complete child identity and transition at the point it succeeds. */
 void __sigchld_job_control(struct __child *c, int sig)
 {
+#ifdef __linux__
+	/* The kernel sends SIGCHLD for job-control transitions. */
+	(void)c;
+	(void)sig;
+#else
 	siginfo_t si;
 
 	if (!c) return;
@@ -721,6 +765,7 @@ void __sigchld_job_control(struct __child *c, int sig)
 		__raise_internal_info(SIGCHLD, &si);
 	}
 	__sig_unlock();
+#endif
 }
 
 int kill(pid_t pid, int sig)
@@ -749,7 +794,11 @@ int kill(pid_t pid, int sig)
 	 * the sentinel 1 (ids.c), which names no real process, so without
 	 * this arm killpg(getpgrp(), sig) would wrongly fall through to the
 	 * cross-process ESRCH path below. */
-	if (pid == getpid() || pid == getpgrp() || pid == 0 || pid == -1) {
+	if (pid == getpid() || pid == 0 || pid == -1
+#ifndef __APPLE__
+	    || pid == getpgrp()
+#endif
+	) {
 		int result;
 		if (!sig) return 0;
 		/* kill() is process-directed even when its target set contains only
@@ -810,6 +859,15 @@ int kill(pid_t pid, int sig)
 #endif
 	}
 	if (!sig) { if (!c) __plat_close(h); return 0; }
+#ifdef _WIN32
+	if (sig == SIGKILL) {
+		/* A stopped process cannot acknowledge a request on its signal
+		 * pipe. SIGKILL has no handler and must terminate it directly. */
+		int r = __plat_kill_terminate(h, __ENCODE_SIGNAL_EXIT(sig));
+		if (!c) __plat_close(h);
+		return r;
+	}
+#endif
 	if (sig == SIGSTOP) {
 		int changed = sig_job_control(c, h, sig);
 		if (changed > 0) __sigchld_job_control(c, sig);
@@ -864,7 +922,9 @@ int kill(pid_t pid, int sig)
 	}
 }
 
+#ifndef __APPLE__
 int killpg(pid_t pg, int sig) { return kill(pg, sig); }
+#endif
 
 int sigemptyset(sigset_t *s) { memset(s, 0, sizeof *s); return 0; }
 int sigfillset(sigset_t *s) { memset(s, 0xff, sizeof *s); return 0; }
@@ -1049,6 +1109,8 @@ int sigqueue(pid_t pid, int sig, union sigval value)
  * hit the kernel's own default action on a real cross-process delivery
  * instead of being queued here. Reproduced by test/posix-signal-crossproc.c:
  * a remote SIGUSR1 killed a waiting child outright before this existed. */
+static void install_real_for_set(const sigset_t *set)
+    __attribute__((nonnull(1)));
 static void install_real_for_set(const sigset_t *set)
 {
 	int sig;
@@ -1292,17 +1354,6 @@ int sigpause(int sig)
  * fault on its own thread, which is the only case tested. If the query
  * itself fails, SEGV_MAPERR is the honest fallback ("cannot even ask" is
  * closer to "not mapped" than to "mapped but protected"). */
-/* The backend classifies raw NT state. The mapping registry supplies the
- * one distinction NT state cannot: a lazy PROT_NONE mmap is reserved but
- * still mapped in POSIX terms. */
-static int segv_code(void *addr)
-{
-	int code = __plat_segv_code(addr);
-	if (code == SEGV_MAPERR && __mman_address_is_live(addr))
-		return SEGV_ACCERR;
-	return code;
-}
-
 /* NT exceptions mapped to synchronous signals, with the si_code that
  * names each fault precisely -- siginfo_t DESCRIPTION requires a
  * fault-specific value here, not a generic SI_KERNEL, for SIGILL/SIGFPE/
@@ -1332,12 +1383,16 @@ static LONG NTAPI exception_handler(EXCEPTION_POINTERS *ep)
 		 * identical pattern). */
 		void *addr = unsafe_assume_valid_pointer(
 		    (void *)ep->ExceptionRecord->ExceptionInformation[1]);
-		code = segv_code(addr);
+		code = __plat_segv_code(addr);
 		if (code == SEGV_MAPERR && __mman_fault_is_object_error(addr)) {
 			sig = SIGBUS;
 			code = BUS_OBJERR;
 		} else {
 			sig = SIGSEGV;
+			/* A lazy PROT_NONE map is reserved in NT and mapped
+			 * in POSIX. Classify it after testing file backing. */
+			if (code == SEGV_MAPERR && __mman_address_is_live(addr))
+				code = SEGV_ACCERR;
 		}
 		break;
 	}

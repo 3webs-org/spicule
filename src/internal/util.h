@@ -66,6 +66,24 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "ownership_stubs.h"
+
+/* The suffix of s starting k bytes in, or its empty tail if s is shorter:
+ * never past the terminator, so always itself a terminated string. */
+withtok(null_terminated)
+static inline const char *__util_str_from(const char *s withtok(null_terminated),
+                                          size_t k)
+    __attribute__((nonnull(1), returns_nonnull));
+static inline const char *__util_str_from(const char *s withtok(null_terminated),
+                                          size_t k)
+{
+	size_t i = 0;
+	const char *tail;
+	while (i < k && s[i]) i++;
+	tail = s + i;
+	unsafe_assume_string_terminated(tail);
+	return tail;
+}
 
 /* Diagnostics are always secondary to an error status the utility is
  * already returning.  Check the write, but preserve the primary errno and
@@ -146,6 +164,15 @@ static inline void *__util_reallocarray(
 	return realloc(ptr, bytes);
 }
 
+/* Allocates two separate blocks, all or nothing: evaluates to 1 with
+ * both allocated, or to 0 with neither (each lvalue null, errno ENOMEM
+ * from malloc). Each block is its own malloc() and is freed on its own.
+ * A macro so typed pointers receive malloc()'s void * directly; a and b
+ * are assigned more than once, so pass plain lvalues. */
+#define __util_malloc2(a, asize, b, bsize) \
+	((a) = malloc(asize), (b) = malloc(bsize), \
+	 ((a) && (b)) ? 1 : (free(a), free(b), (a) = NULL, (b) = NULL, 0))
+
 /* Every real call site (src/util/{admin,ar,get,grep,tsort,...}.c and
  * more) uses this exactly the way __util_mallocarray()/
  * __util_reallocarray() above are used -- "grow this array, and if you
@@ -155,6 +182,11 @@ static inline void *__util_reallocarray(
  * cannot be represented/allocated, which is what ENOMEM already means
  * to every caller that (like every one of the callers in this tree)
  * already trusts errno unconditionally afterward. */
+capacity_on_success(out, used, additional)
+static inline int __util_array_capacity(size_t current, size_t used, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+	size_t additional, size_t initial, size_t element_size, size_t *out)
+	__attribute__((nonnull(6)));
+capacity_on_success(out, used, additional)
 static inline int __util_array_capacity(size_t current, size_t used, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 	size_t additional, size_t initial, size_t element_size, size_t *out)
 {

@@ -113,6 +113,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <signal.h>
+#include <sched.h>
 #include <limits.h>
 #include "libc.h"
 #include "spawn_internal.h"
@@ -188,6 +189,8 @@ static int take_slot(struct saved_slot *sv, int *nsv, int cap, int fd) // NOLINT
  * first.  Called on the success path and on every failure path, so the
  * parent's table is identical afterwards either way. */
 static void restore_slots(struct saved_slot *sv, int nsv)
+    __attribute__((nonnull(1)));
+static void restore_slots(struct saved_slot *sv, int nsv)
 {
 	int i;
 	for (i = nsv - 1; i >= 0; i--) {
@@ -209,6 +212,8 @@ static void restore_slots(struct saved_slot *sv, int nsv)
  * into take_slot(), never dereferenced by do_action() itself. */
 static int do_action(const struct __spawn_action *a, struct saved_slot *sv, int *nsv, int cap)
     __attribute__((nonnull(1)));
+static int do_action(const struct __spawn_action *a, struct saved_slot *sv, int *nsv, int cap)
+    __attribute__((nonnull(3)));
 static int do_action(const struct __spawn_action *a, struct saved_slot *sv, int *nsv, int cap)
 {
 	switch (a->kind) {
@@ -276,9 +281,8 @@ static int do_action(const struct __spawn_action *a, struct saved_slot *sv, int 
  *
  * POSIX_SPAWN_SETSIGMASK (non-empty) and POSIX_SPAWN_SETSCHEDPARAM/
  * SETSCHEDULER are accepted on NT (they ride the suspended-process
- * window before the child's first instruction, see this file's banner)
- * but refused on Linux, where the mechanism each flag rides is
- * NT-specific and unverified. */
+ * window before the child's first instruction, see this file's banner).
+ * Darwin applies the signal mask and SCHED_OTHER priority before exec. */
 static int check_attr(const posix_spawnattr_t *at)
 {
 	short f;
@@ -288,8 +292,12 @@ static int check_attr(const posix_spawnattr_t *at)
 	                 | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSCHEDPARAM
 	                 | POSIX_SPAWN_SETSCHEDULER | POSIX_SPAWN_USEVFORK))
 		return EINVAL;
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__linux__)
 	if (f & (POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)) return EINVAL;
+#elif defined(__APPLE__)
+	if ((f & POSIX_SPAWN_SETSCHEDULER) && at->__policy != SCHED_OTHER) return EINVAL;
+#endif
+#if defined(__linux__)
 	if ((f & POSIX_SPAWN_SETSIGMASK) && !sigisemptyset(&at->__sigmask)) return EINVAL;
 #endif
 	if ((f & POSIX_SPAWN_SETPGROUP) && at->__pgroup != getpgrp()) return EINVAL;
@@ -356,6 +364,11 @@ static int spawn_common(pid_t *pid, const char *path,
                         const posix_spawn_file_actions_t *fa,
                         const posix_spawnattr_t *at,
                         char *const argv[], char *const envp[], int use_path)
+    __attribute__((nonnull(2)));
+static int spawn_common(pid_t *pid, const char *path,
+                        const posix_spawn_file_actions_t *fa,
+                        const posix_spawnattr_t *at,
+                        char *const argv[], char *const envp[], int use_path)
 {
 	struct saved_slot *sv = 0;
 	struct __spawn_dup2_target *extra = 0;
@@ -377,14 +390,9 @@ static int spawn_common(pid_t *pid, const char *path,
 	 * how the second case is told from the first. */
 	if (!full) { rc = errno ? errno : ENOMEM; goto out; }
 
-	/* fa->__actions[i] below isn't expressible via nonnull on fa itself:
-	 * fa is genuinely nullable here (POSIX allows a null file_actions),
-	 * and what makes the subscript safe inside the `if (fa && ...)`
-	 * branch is a field invariant of posix_spawn_file_actions_t
-	 * (fa_push(), spawn_file_actions.c): fa->__len > 0 implies
-	 * fa->__actions != NULL by construction. */
 	if (fa && fa->__len) {
 		size_t svbytes, extrabytes;
+		if (!fa->__actions || fa->__len < 0) { rc = EINVAL; goto out; }
 		cap = fa->__len;
 		if (!__size_mul_checked((size_t)cap, sizeof *sv, &svbytes) ||
 		    !__size_mul_checked((size_t)cap, sizeof *extra, &extrabytes)) {
@@ -409,7 +417,7 @@ static int spawn_common(pid_t *pid, const char *path,
 	 * unrelated spawn (see __spawn_set_pending_sigmask(), libc.h).
 	 * build_dup2_targets()'s list rides the identical channel for the
 	 * identical reason. */
-	if (at && (at->__flags & POSIX_SPAWN_SETSIGMASK) && !sigisemptyset(&at->__sigmask))
+	if (at && (at->__flags & POSIX_SPAWN_SETSIGMASK))
 		__spawn_set_pending_sigmask(&at->__sigmask);
 	if (at && (at->__flags & (POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)))
 		__spawn_set_pending_priority(nice_from_sched_priority(at->__param.sched_priority));
@@ -423,7 +431,7 @@ static int spawn_common(pid_t *pid, const char *path,
 	__spawn_clear_pending_dup2s();
 
 out:
-	restore_slots(sv, nsv);
+	if (sv) restore_slots(sv, nsv);
 	free(sv);
 	free(extra);
 	free(full);

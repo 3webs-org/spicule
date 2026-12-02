@@ -93,25 +93,35 @@ static void handler_segv(int sig, siginfo_t *si, void *uc)
 	_exit(77);
 }
 
+/* Issue the write as a machine instruction so C's null-pointer rules and
+ * compiler instrumentation cannot replace the hardware fault. */
+static void fault_at_zero(void)
+{
+#if defined(__aarch64__)
+	__asm__ volatile("str wzr, [%0]" : : "r"((void *)0) : "memory");
+#elif defined(__x86_64__)
+	__asm__ volatile("movl $0, (%0)" : : "r"((void *)0) : "memory");
+#else
+#error "fault_at_zero: unsupported architecture"
+#endif
+}
+
 static int child_segv_default(void)
 {
-	volatile int *p = 0;
-	*p = 1;
+	fault_at_zero();
 	return 90;   /* unreachable if the fault is real */
 }
 
 static int child_segv_handler(void)
 {
 	struct sigaction sa;
-	volatile int *p;
 
 	memset(&sa, 0, sizeof sa);
 	sa.sa_sigaction = handler_segv;
 	sa.sa_flags = SA_SIGINFO;
 	sigemptyset(&sa.sa_mask);
 	if (sigaction(SIGSEGV, &sa, NULL) != 0) return 90;
-	p = 0;
-	*p = 1;
+	fault_at_zero();
 	return 91;   /* handler_segv() should already have _exit()'d */
 }
 

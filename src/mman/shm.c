@@ -121,6 +121,8 @@ static int ensure_namespace(const char *path)
  * NT would store this in the data file's $LXMOD EA, but stock Wine accepts
  * that EA in NtCreateFile and then drops it, so the sidecar is what makes
  * the mode survive close and reopen under Wine. */
+static char *shm_mode_path(const char *path)
+    __attribute__((nonnull(1)));
 withtok(heap_allocated)
 static char *shm_mode_path(const char *path)
 {
@@ -147,6 +149,8 @@ static char *shm_mode_path(const char *path)
 	return modepath;
 }
 
+static int shm_mode_write(const char *path, mode_t mode)
+    __attribute__((nonnull(1)));
 static int shm_mode_write(const char *path, mode_t mode)
 {
 	char *modepath = shm_mode_path(path);
@@ -176,7 +180,7 @@ static int shm_mode_write(const char *path, mode_t mode)
 
 /* mode is never NULL: the one call site (shm_open()) always passes
  * &stored, the address of its own local. */
-static int shm_mode_read(const char *path, mode_t *mode) __attribute__((nonnull(2)));
+static int shm_mode_read(const char *path, mode_t *mode) __attribute__((nonnull(1, 2)));
 static int shm_mode_read(const char *path, mode_t *mode)
 {
 	char *modepath = shm_mode_path(path);
@@ -201,6 +205,8 @@ static int shm_mode_read(const char *path, mode_t *mode)
 	return result;
 }
 
+static void shm_mode_unlink(const char *path)
+    __attribute__((nonnull(1)));
 static void shm_mode_unlink(const char *path)
 {
 	char *modepath = shm_mode_path(path);

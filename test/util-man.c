@@ -338,6 +338,31 @@ static const char MACROTEST_1[] =
 	".renamedgreet Dave\n"
 	".br\n"
 	".aliasgreet Eve\n"
+	".br\n"
+	".de selfalias\n"
+	"SelfAliasBody \\$1\n"
+	"..\n"
+	".als selfalias selfalias\n"
+	".selfalias Fay\n"
+	".br\n"
+	".de maker END\n"
+	".de mk1\n" "mk1body\n" "..\n"
+	".de mk2\n" "mk2body\n" "..\n"
+	".de mk3\n" "mk3body\n" "..\n"
+	".de mk4\n" "mk4body\n" "..\n"
+	".de mk5\n" "mk5body\n" "..\n"
+	".de mk6\n" "mk6body\n" "..\n"
+	".de mk7\n" "mk7body\n" "..\n"
+	".de mk8\n" "mk8body\n" "..\n"
+	".de mk9\n" "mk9body\n" "..\n"
+	".de mk10\n" "mk10body\n" "..\n"
+	".de mk11\n" "mk11body\n" "..\n"
+	".de mk12\n" "mk12body\n" "..\n"
+	"MakerTail\n"
+	".END\n"
+	".maker\n"
+	".br\n"
+	".mk12\n"
 	".SH FIDELITY\n"
 	".RB \"wordone wordtwo\" \"wordthree\"\n"
 	".br\n"
@@ -1181,6 +1206,17 @@ static void test_macros(void)
 	CHECK(plain_contains("More appended text for Dave."));
 	CHECK(plain_contains("Hello, Eve! Args: Eve"));
 	CHECK(plain_contains("More appended text for Eve."));
+
+	/* .als onto its own name keeps the macro's body (it used to free
+	 * the body before copying it onto itself). */
+	CHECK(plain_contains("SelfAliasBody Fay"));
+
+	/* A macro whose body defines enough macros to grow the macro table
+	 * replays to its end, and what it defined works afterward: the
+	 * replay runs over a copy, since growing the table moves the macro
+	 * being replayed. */
+	CHECK(plain_contains("MakerTail"));
+	CHECK(plain_contains("mk12body"));
 
 	/* Fidelity fix 1: .RB "wordone wordtwo" "wordthree" alternates
 	 * roman/bold PER WORD across the whole call, not per argv[]

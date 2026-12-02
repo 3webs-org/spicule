@@ -542,6 +542,11 @@ static void test_self_stop_is_waitable(const char *self)
 	CHECK(kill(pid, SIGCONT) == 0);
 	CHECK(waitpid(pid, &status, WCONTINUED) == pid);
 	CHECK(WIFCONTINUED(status));
+	/* Remote SIGSTOP suspends the signal listener too on NT. SIGKILL
+	 * must still complete and report signal termination. */
+	CHECK(kill(pid, SIGSTOP) == 0);
+	CHECK(waitpid(pid, &status, WUNTRACED) == pid);
+	CHECK(WIFSTOPPED(status) && WSTOPSIG(status) == SIGSTOP);
 	CHECK(kill(pid, SIGKILL) == 0);
 	CHECK(waitpid(pid, &status, 0) == pid);
 	describe("self-stop cleanup", status);

@@ -28,6 +28,8 @@
 #define MAX_RESULT_ADDRS 32
 
 static int all_digits(const char *s)
+    __attribute__((nonnull(1)));
+static int all_digits(const char *s)
 {
 	if (!*s) return 0;
 	for (; *s; s++) if (!isdigit((unsigned char)*s)) return 0;
@@ -40,6 +42,8 @@ static int all_digits(const char *s)
  * has no service-name database (getservbyname() is not built, see
  * include/netdb.h's own banner), so a symbolic service name can never
  * be resolved here, independent of AI_NUMERICSERV. */
+static int parse_service(const char *service, unsigned short *port)
+    __attribute__((nonnull(2)));
 static int parse_service(const char *service, unsigned short *port)
 {
 	long v;

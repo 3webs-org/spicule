@@ -173,3 +173,72 @@ int self_guarded_by_errno_ternary(void) {
 	int saved = errno ? errno : 12;
 	return saved;
 }
+
+long write(int fd, const void *buf, unsigned long n);
+
+/* write() returns -1, and only -1, on failure, so `< 0` on its result
+ * diagnoses it even though a byte count is otherwise ambiguous. The
+ * earlier open() failure was recovered from and is no longer the one
+ * errno describes. */
+int write_failure_after_recovered_open(const char *path, const void *buf,
+                                       unsigned long n) {
+	int fd = open(path, 0, 0);
+	if (fd < 0 && errno == 17)
+		fd = open(path, 1, 0);
+	if (fd < 0)
+		return -1;
+	if (write(fd, buf, n) < 0) {
+		if (errno == 28)
+			return -2;
+	}
+	return 0;
+}
+
+/* `fd >= 0` is a success check: its false branch is exactly open()'s
+ * failure, so errno there is open()'s, not the earlier close()'s. */
+int open_failure_on_false_branch(int old, const char *path) {
+	int fd;
+	if (close(old) < 0)
+		harmless();
+	fd = open(path, 0, 0);
+	if (fd >= 0)
+		return fd;
+	if (errno == 17)
+		return -2;
+	return -1;
+}
+
+grants_thread_token(errno_grounds)
+int snprintf(char *s, unsigned long n, const char *fmt, ...);
+int isatty(int fd);
+
+/* `n >= 8` is snprintf()'s truncation check, not a failure check: on its
+ * false branch the call succeeded and diagnoses nothing, so errno after
+ * isatty()'s own failure is isatty()'s. */
+int snprintf_truncation_is_not_failure(char *b, int fd) {
+	int n = snprintf(b, 8, "%d", fd);
+	if (n < 0 || n >= 8)
+		return 1;
+	if (isatty(fd) == 0)
+		return errno;
+	return 0;
+}
+
+typedef struct stream_ FILE_;
+unsigned long fread(void *p, unsigned long size, unsigned long n, FILE_ *f);
+int ferror(FILE_ *f);
+int stat(const char *path, void *st);
+
+/* ferror(in) after fread(in): the read that set the error indicator is
+ * the read errno describes, not the stat() whose failure was ignored. */
+int ferror_names_the_failed_read(const char *path, FILE_ *in, char *buf) {
+	char st[64];
+	unsigned long n;
+	if (stat(path, st) == 0)
+		harmless();
+	while ((n = fread(buf, 1, 64, in)) > 0)
+		harmless();
+	if (ferror(in))
+		return errno == 5 ? -2 : -1;
+	return 0;
+}

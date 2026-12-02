@@ -121,6 +121,8 @@ void __pthread_cancel_defer_leave(void)
  * waits (the conformance test intentionally uses a tight loop), so redirect
  * the suspended target to an arch trampoline which cannot return. */
 static int redirect_async_cancel(struct __pthread *thread)
+    __attribute__((nonnull(1)));
+static int redirect_async_cancel(struct __pthread *thread)
 {
 	int handled = 0;
 	int unsafe = 0;

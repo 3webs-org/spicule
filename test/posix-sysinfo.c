@@ -41,19 +41,7 @@
  * of individual sentences quoted is larger, and the number of source
  * files that would have to change to lift them is two and one.)
  *
- * 1. times(): the child-time accounting is NOT RECURSIVE.
- *    times.html DESCRIPTION: "The tms_cutime structure member is the
- *    sum of the tms_utime and tms_cutime times of the child
- *    processes." -- the child's own tms_cutime, not just its
- *    tms_utime.  The RATIONALE spells the consequence out: "The
- *    inclusion of times of child processes is recursive, so that a
- *    parent process may collect the total times of all of its
- *    descendants."  src/process/wait.c:140-141 adds a reaped child's
- *    NT KernelTime/UserTime and nothing else, so a grandchild's CPU
- *    time -- properly waited for by the middle process, and therefore
- *    required to be in ITS tms_cutime and so in ours -- is lost at
- *    every generation boundary.  Fenced as
- *    test_times_child_times_are_recursive.
+ * 1. times(): child CPU time rolls up across generations after a consuming wait.
  *
  * 2. uname(): nodename is a copy of a caller-writable environment
  *    variable, with the literal string "localhost" as its fallback.
@@ -639,168 +627,7 @@ static void test_times_cpu_agrees_with_clock_gettime(void)
 	CHECK(cpu_ticks - self_ticks < 500);
 }
 
-#if SPICULE_TEST(BUG, posix_sysinfo_times_child_times_are_recursive) /* BUG: times.html DESCRIPTION -- "The tms_cutime structure
-	member is the sum of the tms_utime and tms_cutime times of the
-	child processes" and "The tms_cstime structure member is the sum
-	of the tms_stime and tms_cstime times of the child processes",
-	with RATIONALE saying what those two sentences are for: "The
-	inclusion of times of child processes is recursive, so that a
-	parent process may collect the total times of all of its
-	descendants.  But the times of a child are only added to those
-	of its parent when its parent successfully waits on the child."
-
-	spicule implements the non-recursive half only.  The clause is
-	two terms -- the reaped child's OWN CPU time (tms_utime), and
-	the CPU time that child had already collected from ITS children
-	(tms_cutime) -- and src/process/wait.c's fill_child_rusage()
-	adds the first and does not have the second.  Verbatim,
-	src/process/wait.c:136-141:
-
-	    st = NtQueryInformationProcess(h, ProcessTimes, &kt, sizeof kt, 0);
-	    if (!NT_SUCCESS(st)) return;
-	    ticks_to_timeval((unsigned long long)kt.KernelTime, &ru->ru_stime);
-	    ticks_to_timeval((unsigned long long)kt.UserTime, &ru->ru_utime);
-	    children_ktime100ns += (unsigned long long)kt.KernelTime;
-	    children_utime100ns += (unsigned long long)kt.UserTime;
-
-	KERNEL_USER_TIMES is a per-process object with no child-time
-	fields at all.  Read first-hand rather than taken from wait.c's
-	banner, which says the same thing: src/internal/nt.h:905-910 is
-	the whole structure, and it is CreateTime, ExitTime, KernelTime,
-	UserTime and nothing else.  `grep -rn 'children_ktime100ns\|
-	children_utime100ns\|fill_child_rusage' src/` finds five sites,
-	all in src/process/wait.c, with exactly one write pair
-	(:140-141) reached from exactly one place (the reap path at
-	:258-259).  src/misc/times.c:69 then reads that accumulator
-	through __rusage_children(), so every generation boundary drops
-	the whole subtree below it.
-
-	WHAT A CALLER OBSERVES TODAY.  Anything that measures work it
-	does not perform directly.  A build driver runs a compiler
-	through a wrapper that itself waits for the compiler: the
-	wrapper's own CPU time is a rounding error and the compiler's is
-	the whole cost, and spicule charges the driver the wrapper and
-	discards the compiler.  There is no error and no missing return
-	value; the number is simply too small, silently, in proportion
-	to how deep the process tree goes.
-
-	WHY THE DISPOSITION IS BUG.  The prose above argues the case in
-	the ledger's older vocabulary, where UNIMPL meant "a whole
-	mechanism is absent" and BUG meant "code implements the clause
-	and gets it wrong".  That argument still reads correctly and is
-	left standing.  What decides the marker is narrower and is
-	machine-checked: tools/test-policy.py probes an UNIMPL case by
-	un-fencing it and requiring the translation unit to FAIL TO
-	COMPILE -- UNIMPL is the disposition for an absent *interface*,
-	not an absent mechanism behind a present one.  The interface
-	here is present and this case compiles, so UNIMPL is measurably
-	false (the probe reports it STALE) and BUG -- compiles, runs,
-	fails the assertion -- is the only disposition the tool will
-	accept.  The clause is under-delivered either way; only the
-	marker changed.
-
-	WHY NOT BUG IN THE OLDER SENSE.  Nothing here implements the recursive
-	term and gets it wrong -- there is no code for it anywhere; the
-	grep above is the whole of the accounting.  NT does not surface
-	a child's child-time totals, so the totals would have to be
-	carried by this library across the process boundary itself, and
-	that machinery does not exist.
-
-	WHY NOT N/A.  Two routes exist, and what each one
-	needs was checked rather than assumed:
-
-	  - Carry the numbers.  Whenever the child is itself an spicule
-	    program this library owns both ends: the child could hand
-	    back children_utime100ns/children_ktime100ns at exit and
-	    fill_child_rusage() could add them to what ProcessTimes
-	    reports.  Nothing in src/ passes libc state to a child
-	    out-of-band today (`grep -rn '_SPICULE\|__spicule_'` over the
-	    C files of src/process/ finds nothing); the one precedent in
-	    the tree is in the test harness rather than the library --
-	    fuzz/ntstubs.c's XCHILD_MARK ("_SPICULE_XCHILD=1",
-	    fuzz/ntstubs.c:178), an environment marker a child looks for
-	    at startup.  So this is a channel to be built, not one to be
-	    reused.
-	  - Ask NT.  A job object accumulates the CPU time of a whole
-	    process tree, including processes this library did not
-	    build, and src/misc/resource.c:254-256 ALREADY creates one
-	    and assigns this process to it for RLIMIT_NPROC/RLIMIT_AS.
-	    JobObjectBasicAccountingInformation is declared
-	    (src/internal/nt.h:989); the query that would read it is
-	    not -- NtQueryInformationJobObject appears in no
-	    declaration in src/internal/nt.h and in no line of
-	    tools/ntdll.def (positive control: NtCreateJobObject,
-	    NtAssignProcessToJobObject and NtSetInformationJobObject are
-	    all in both), and neither is the accounting structure
-	    itself, nt.h's own comment saying "this library only ever
-	    uses JobObjectBasicLimitInformation and
-	    JobObjectExtendedLimitInformation".
-
-	Neither is free, and the job-object route in particular is a
-	real design decision about what a "child" is; but "we would have
-	to write it" is UNIMPL in this ledger, not N/A.  The clause is
-	also not vacuous the way a STREAMS clause is: spicule has
-	processes, has wait(), and has grandchildren.
-
-	ACCEPTANCE CRITERION.  The assertion below, unfenced, on the
-	Wine and real-Windows legs.  A middle process that burns no
-	user CPU of its own spawns a grandchild that burns a measured
-	amount, waits for it, and exits; the grandchild's time must
-	then arrive in this process's tms_cutime by way of the middle
-	process's.  Natively (`make asan`) fuzz/ntstubs.c:2975 answers
-	ProcessTimes with `if (f) return STATUS_NOT_IMPLEMENTED;` --
-	whose own trailing comment there reads "only this process's own
-	times" -- for any handle that is not this process's own, so the
-	accumulator is legitimately zero there and
-	the check would have to be skipped exactly the way
-	test/posix-grp.c's test_times_children() skips its own floors
-	-- see that function's comment before wiring this up.
-
-	And read that comment rather than trusting this one: it records
-	that stock Wine's NtQueryInformationProcess() ignores the handle
-	for ProcessTimes and returns the CALLING process's times, which
-	would make this assertion measure the wrong process on the Wine
-	leg too.  That was true as of test/posix-grp.c's writing and it
-	names the upstream fix (aa1c505c2/94e2d180c in this project's
-	Wine fork).  Whoever unfences this must re-measure it rather
-	than inherit it: a "this platform cannot" is a dated
-	measurement, not a fact.
-
-	The whole apparatus is fenced together: the two child roles
-	below exist only to drive this assertion, so leaving them live
-	would put an unreachable re-exec path into every run of this
-	binary.
-
-	The "Ask NT" route above is now implemented, not just
-	scoped -- src/process/nt/plat_process.c's create_child_job()
-	places every spawned/forked child in its own job before its
-	first instruction runs (ordinary job-membership inheritance
-	carries that down to whatever the child itself goes on to
-	spawn, so one job ends up covering the whole reaped subtree with
-	no per-generation bookkeeping needed); src/process/wait.c's
-	fill_child_rusage() and src/internal/nt/plat_process.c's
-	__plat_process_times() now read
-	JobObjectBasicAccountingInformation from that job instead of a
-	bare ProcessTimes query when one is available, falling back to
-	the old per-process-only answer otherwise. NtQueryInformationJobObject
-	is declared (src/internal/nt.h) and imported (tools/ntdll.def).
-
-	STILL BUG, NOT RE-MEASURED.  This comment's own ACCEPTANCE
-	CRITERION said to re-measure rather than inherit a dated "this
-	platform cannot" -- the same discipline applies in the other
-	direction to a fresh "this now works": without a working Wine or
-	real Windows to run against, the assertion below has never
-	actually been run against this code.
-	The specific worry this comment already names for the
-	neighbouring API -- stock Wine's NtQueryInformationProcess()
-	historically answered ProcessTimes for the wrong handle
-	entirely -- has no confirmed answer here for
-	NtQueryInformationJobObject, which no code in this tree had ever
-	called before now.  Left BUG rather than flipped to PASS for
-	exactly that reason: believed correct by code inspection (the
-	job-membership-inheritance argument above, and NT's own
-	documented, decades-stable job-accounting semantics, not
-	anything Wine-specific), not confirmed by running it. */
+#if SPICULE_TEST(PASS, posix_sysinfo_times_child_times_are_recursive)
 #include <sys/wait.h>
 
 int __spawn(const char *path, char *const argv[], char *const envp[]);
@@ -850,7 +677,8 @@ static void test_times_child_times_are_recursive(void)
 	char *argv[3];
 	pid_t pid;
 	int status;
-	struct tms before, after;
+	struct tms before, pending, after;
+	siginfo_t si;
 
 	memset(&before, 0xff, sizeof before);
 	CHECK(times(&before) != (clock_t)-1);
@@ -861,6 +689,11 @@ static void test_times_child_times_are_recursive(void)
 	pid = __spawn(self, argv, environ);
 	CHECK(pid >= 0);
 	if (pid < 0) return;
+	CHECK(waitid(P_PID, (id_t)pid, &si, WEXITED | WNOWAIT) == 0);
+	CHECK(si.si_pid == pid);
+	CHECK(times(&pending) != (clock_t)-1);
+	CHECK(pending.tms_cutime == before.tms_cutime);
+	CHECK(pending.tms_cstime == before.tms_cstime);
 	CHECK(waitpid(pid, &status, 0) == pid);
 	CHECK(WIFEXITED(status));
 	/* Exit 3 means the grandchild could not get itself charged any CPU,
@@ -1146,17 +979,7 @@ int main(int argc, char **argv)
 	self = argv[0];
 	(void)argc;
 
-#if SPICULE_TEST(BUG, posix_sysinfo_times_child_times_are_recursive) /* BUG: see the fence above test_times_child_times_are_recursive.
-	The same fence, not a second one: these two roles exist only to
-	drive that assertion.
-
-	  --rollup-burn    the grandchild.  Burns user CPU until its own
-	                   tms_utime confirms NT charged it.
-	  --rollup-middle  the middle process.  Burns nothing itself,
-	                   spawns the grandchild and waits for it, so
-	                   every tick it is credited with arrives
-	                   through its own tms_cutime -- which is the
-	                   term this library drops. */
+#if SPICULE_TEST(PASS, posix_sysinfo_times_child_times_are_recursive)
 	if (argc > 1 && !strcmp(argv[1], "--rollup-burn"))
 		return rollup_burn(ROLLUP_TICKS) == 0 ? 0 : 3;
 	if (argc > 1 && !strcmp(argv[1], "--rollup-middle")) {
@@ -1197,7 +1020,7 @@ int main(int argc, char **argv)
 	test_tms_header_shape();
 	test_times_return_is_real_time_in_clock_ticks();
 	test_times_cpu_agrees_with_clock_gettime();
-#if SPICULE_TEST(BUG, posix_sysinfo_times_child_times_are_recursive) /* BUG: see the fence above test_times_child_times_are_recursive. */
+#if SPICULE_TEST(PASS, posix_sysinfo_times_child_times_are_recursive)
 	test_times_child_times_are_recursive();
 #endif
 

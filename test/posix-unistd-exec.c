@@ -240,12 +240,8 @@ static void test_path_errors(void)
 	 * content-aware search opens candidates with FILE_NON_DIRECTORY_FILE,
 	 * so this must be indistinguishable from no matching program.
 	 *
-	 * The name is put on PATH rather than found there, because the
-	 * search is over the Windows PATH (';'-separated, no current
-	 * directory implied) and nothing this test can execute is on it.
-	 * An empty entry means the current directory, as on Unix -- which
-	 * is this test's own temporary directory, since main() chdir()s
-	 * into it -- so prepending one is enough.
+	 * Prepend an empty PATH entry to search this test's own temporary
+	 * directory. Windows and Darwin use different PATH separators.
 	 *
 	 * What is put there is a directory rather than a text file because
 	 * execvp() correctly hands a recognized shebang file to the command
@@ -261,7 +257,11 @@ static void test_path_errors(void)
 				char *withdot = malloc(n + 2);
 				CHECK(withdot != NULL);
 				if (withdot) {
-					withdot[0] = ';';   /* leading empty entry == "." */
+#ifdef _WIN32
+					withdot[0] = ';';
+#else
+					withdot[0] = ':';
+#endif
 					memcpy(withdot + 1, saved ? saved : "", n + 1);
 					CHECK(setenv("PATH", withdot, 1) == 0);
 					free(withdot);
@@ -447,7 +447,7 @@ static void test_failed_exec_leaves_image_unchanged(void)
 
 int main(void)
 {
-#ifndef _WIN32
+#if defined(_SPICULE_NATIVE_BUILD)
 	/* tools/asan-build.sh compiles this suite natively, against
 	 * fuzz/ntstubs.c rather than against ntdll: its
 	 * RtlCreateUserProcess is a real host execve(2), not NT process

@@ -122,21 +122,17 @@ struct argcur {
 /* printf(1p): "extra c or s ... a null string ... other extra ...
  * zero" -- and, symmetrically, this project's own reading that a
  * *missing* argument (format reused past the end of the list) is the
- * same "as if" case, not a diagnosed error.  Returns 0 (meaning
- * "already exhausted, use the standard fallback") when nothing is
- * left, 1 with *out set when a real argument was consumed. */
-/* Every call site (all 8 inside run_one_pass()) passes &a (run_one_pass's
- * own struct argcur parameter, itself always __util_printf_main()'s
- * local `a`'s address) and &arg (a local in the same scope) -- neither is
- * ever actually NULL. */
-static int arg_take(struct argcur *a, const char **out)
-	__attribute__((nonnull(1, 2)));
-static int arg_take(struct argcur *a, const char **out)
+ * same "as if" case, not a diagnosed error: "" is returned once nothing
+ * is left. */
+static const char *arg_take(struct argcur *a)
+	__attribute__((nonnull(1), returns_nonnull));
+static const char *arg_take(struct argcur *a)
 {
-	if (a->i >= a->n) { *out = ""; return 0; }
-	*out = a->argv[a->i++];
+	const char *s;
+	if (a->i >= a->n) return "";
+	s = a->argv[a->i++];
 	a->any_this_pass = 1;
-	return 1;
+	return s ? s : "";
 }
 
 /* ---- numeric argument parsing (shared quote-char + C-constant rule) - */
@@ -168,8 +164,8 @@ static int leading_quote_char(const char *s, long *out)
 	return 0;
 }
 
-/* s is always format_signed()'s own `arg` (never NULL: arg_take() writes
- * either "" or a genuine argv operand into it, never NULL -- see
+/* s is always format_signed()'s own `arg` (never NULL: arg_take() returns
+ * either "" or a genuine argv operand, never NULL -- see
  * format_signed()'s own nonnull(1) below), out is always the caller's
  * own local's address. */
 static int arg_signed(const char *s, long *out)
@@ -269,7 +265,7 @@ static const char *format_escape(const char *s)
 
 /* ---- %b's own escape table (distinct from format_escape() above) ---- */
 
-/* s is always run_one_pass()'s own `arg`, freshly written by arg_take()
+/* s is always run_one_pass()'s own `arg`, freshly returned by arg_take()
  * (either "" or a genuine argv operand, never NULL -- see run_one_pass()'s
  * own call site). Returns 1 if \c was hit (the whole invocation must stop
  * now). */
@@ -421,7 +417,7 @@ static void emit_padded(const char *sign, const char *body withtok(null_terminat
 #define DIGBUF_MAX (SPEC_MAX + 32)
 
 /* arg is always run_one_pass()'s own `arg` (never NULL -- arg_take()
- * writes either "" or a genuine argv operand), sp is always the caller's
+ * returns either "" or a genuine argv operand), sp is always the caller's
  * own `&sp`. */
 static void format_signed(const char *arg, const struct spec *sp)
 	__attribute__((nonnull(1, 2)));
@@ -532,8 +528,8 @@ static void format_unsigned(const char *arg, const struct spec *sp, int base, in
  * a NUL-terminated copy just to hand it to a strlen()-based helper.
  *
  * withtok(null_terminated) here pushes the proof onto run_one_pass()'s
- * call site (arg_take()'s `const char **` out-param can't itself carry
- * the postcondition), which restates it right after each arg_take()
+ * call site (arg_take()'s return type does not carry the token), which
+ * restates it right after each arg_take()
  * that feeds a %s conversion. */
 static void format_str(const char *arg withtok(null_terminated), const struct spec *sp)
 	__attribute__((nonnull(1, 2)));
@@ -641,45 +637,45 @@ static int run_one_pass(const char *format, struct argcur *a)
 			p = parse_spec(p + 1, &sp);
 			switch (sp.conv) {
 			case 'd': case 'i':
-				arg_take(a, &arg);
+				arg = arg_take(a);
 				format_signed(arg, &sp);
 				break;
 			case 'o':
-				arg_take(a, &arg);
+				arg = arg_take(a);
 				format_unsigned(arg, &sp, 8, 0);
 				break;
 			case 'u':
-				arg_take(a, &arg);
+				arg = arg_take(a);
 				format_unsigned(arg, &sp, 10, 0);
 				break;
 			case 'x':
-				arg_take(a, &arg);
+				arg = arg_take(a);
 				format_unsigned(arg, &sp, 16, 0);
 				break;
 			case 'X':
-				arg_take(a, &arg);
+				arg = arg_take(a);
 				format_unsigned(arg, &sp, 16, 1);
 				break;
 			case 'c':
-				arg_take(a, &arg);
+				arg = arg_take(a);
 				format_char(arg, &sp);
 				break;
 			case 's':
-				arg_take(a, &arg);
-				/* arg_take()'s own `out` is a T** out-parameter whose
-				 * postcondition cannot itself carry null_terminated
-				 * (see format_str()'s own comment); arg is genuinely
+				arg = arg_take(a);
+				/* arg_take()'s return type does not carry
+				 * null_terminated (see format_str()'s own comment);
+				 * arg is genuinely
 				 * either "" or a genuine null_terminated argv operand
 				 * either way, so restate it here by hand. */
 				unsafe_assume_string_terminated(arg);
 				format_str(arg, &sp);
 				break;
 			case 'f': case 'e': case 'g':
-				arg_take(a, &arg);
+				arg = arg_take(a);
 				format_float(arg, &sp, sp.conv);
 				break;
 			case 'b':
-				arg_take(a, &arg);
+				arg = arg_take(a);
 				if (expand_b_arg(arg)) return 1; /* \c: stop everything */
 				break;
 			default:

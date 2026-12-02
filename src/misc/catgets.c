@@ -173,6 +173,8 @@ static int check_catalog(const unsigned char *m, size_t size)
 /* Read a whole file into one block.  Not mmap: this tree's mmap is a
  * section-object wrapper with page granularity and no advantage here,
  * and catclose() then has nothing to remember but the pointer. */
+static nl_catd read_catalog(const char *path)
+    __attribute__((nonnull(1)));
 withtok(catalog_opened)
 static nl_catd read_catalog(const char *path)
 {

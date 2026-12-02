@@ -89,6 +89,8 @@ static void print_line(uintmax_t blocks512, const char *path)
  * (ownership.h has no vocabulary for a scalar field's numeric range), a
  * net regression from 2 findings to 3. */
 static int du_cb(const char *path, const struct stat *st, int type, struct FTW *ftwbuf)
+    __attribute__((nonnull(2, 4)));
+static int du_cb(const char *path, const struct stat *st, int type, struct FTW *ftwbuf)
 {
 	int lvl = ftwbuf->level;
 

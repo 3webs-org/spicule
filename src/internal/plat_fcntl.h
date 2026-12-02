@@ -87,26 +87,13 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode,
                  __plat_handle_t *out, int *typeout, int *vfsout, int *vfsnativeout)
     __attribute__((nonnull(5, 6, 7, 8)));
 
-/* fcntl(F_GETLK): does a lock of the given range/exclusivity conflict
- * with anything already held?  NT has no separate "would this
- * succeed" query -- NtLockFile IS the test, immediately released again
- * on success (see fcntl.c's record_lock()).  0 with *conflicting=0
- * means the probe round-tripped clean (no conflict; the caller reports
- * F_UNLCK); 0 with *conflicting=1 means NT refused with a lock-
- * conflict status (the caller reports l_pid=-1: NT does not expose an
- * owning process for a byte-range lock); -1/errno is a genuine
- * failure, neither of the above.
- *
- * conflicting is required: both backends (src/fcntl/{nt,linux}/
- * plat_fcntl.c) write through it unconditionally on every success
- * path (NT: `*conflicting = 0;` as the very first statement, then
- * possibly `*conflicting = 1;` further down; Linux: `*conflicting =
- * fl.l_type != F_UNLCK_LX;` right after the syscall succeeds), with
- * no NULL check of the pointer itself. Its one real call site,
- * src/fcntl/fcntl.c's own F_GETLK handling inside fcntl() itself,
- * always passes `&conflicting`, a real local's address, never NULL. */
-int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclusive, int *conflicting)
-    __attribute__((nonnull(5)));
+/* Resolve a possible conflict for an absolute lock range. On success
+ * result contains F_UNLCK or the conflicting lock's metadata. On NT
+ * without a lock query, own_overlap avoids probing a lock we hold. */
+struct flock;
+int __plat_lock_probe(__plat_handle_t h, long long off, long long len,
+                      int exclusive, int own_overlap, struct flock *result)
+    __attribute__((nonnull(6)));
 
 /* fcntl(F_SETLK/F_SETLKW): places a byte-range lock over [off,off+len).
  * `wait` nonzero selects F_SETLKW's blocking behaviour. 0/-1(errno). */

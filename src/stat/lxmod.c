@@ -24,6 +24,8 @@
 #define LXMOD_EA_LEN (8u + LXMOD_NAME_LEN + 1u + LXMOD_VALUE_LEN)
 
 static void putle32(unsigned char *p, unsigned v)
+    __attribute__((nonnull(1)));
+static void putle32(unsigned char *p, unsigned v)
 {
 	p[0] = (unsigned char)v;
 	p[1] = (unsigned char)(v >> 8);

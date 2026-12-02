@@ -14,7 +14,6 @@
 #include "libc.h"
 #include "plat_fd.h"
 #include "plat_fcntl.h"
-#include "unsafe_pointer.h"
 
 struct record_lock_state {
 	__plat_handle_t h;
@@ -30,6 +29,9 @@ struct record_lock_state {
  * matters after fork(): record locks are not copied, only the memory is. */
 static struct record_lock_state record_locks[FD_MAX];
 
+static int record_lock_range(struct __fd *f, const struct flock *l,
+			     long long *off, long long *len)
+    __attribute__((nonnull(1, 2, 3, 4)));
 static int record_lock_range(struct __fd *f, const struct flock *l,
 			     long long *off, long long *len) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
@@ -78,6 +80,8 @@ static int record_lock_range(struct __fd *f, const struct flock *l,
 }
 
 static int record_lock(int fd, struct __fd *f, int cmd, struct flock *l)
+    __attribute__((nonnull(2)));
+static int record_lock(int fd, struct __fd *f, int cmd, struct flock *l)
 {
 	struct record_lock_state *held = &record_locks[fd];
 	long long off = 0, len = 0;
@@ -94,22 +98,12 @@ static int record_lock(int fd, struct __fd *f, int cmd, struct flock *l)
 		held->held = 0;
 
 	if (cmd == F_GETLK) {
-		int conflicting;
+		int own_overlap;
 		if (l->l_type == F_UNLCK) { errno = EINVAL; return -1; }
-		if (held->held && off < held->off + held->len &&
-		    held->off < off + len) {
-			l->l_type = F_UNLCK;
-			return 0;
-		}
-		exclusive = l->l_type == F_WRLCK;
-		if (__plat_lock_probe(f->h, off, len, exclusive, &conflicting) < 0) return -1;
-		if (conflicting) {
-			/* NT does not expose the owning process for a byte-range lock. */
-			l->l_pid = (pid_t)-1;
-			return 0;
-		}
-		l->l_type = F_UNLCK;
-		return 0;
+		/* Compare distances to avoid overflowing an endpoint at OFF_MAX. */
+		own_overlap = held->held && (off < held->off ? held->off - off < len :
+		                                               off - held->off < held->len);
+		return __plat_lock_probe(f->h, off, len, l->l_type == F_WRLCK, own_overlap, l);
 	}
 
 	if (l->l_type == F_UNLCK) {
@@ -137,11 +131,26 @@ int fcntl(int fd, int cmd, ...)
 {
 	struct __fd *f = __fd_get(fd);
 	va_list ap;
-	intptr_t arg;
+	int arg = 0;
+	struct flock *lock = 0;
 
 	if (!f) return -1;
 	va_start(ap, cmd);
-	arg = va_arg(ap, intptr_t);
+	switch (cmd) {
+	case F_DUPFD:
+	case F_DUPFD_CLOEXEC:
+	case F_SETFD:
+	case F_SETFL:
+		arg = va_arg(ap, int);
+		break;
+	case F_GETLK:
+	case F_SETLK:
+	case F_SETLKW:
+		lock = va_arg(ap, struct flock *);
+		break;
+	default:
+		break;
+	}
 	va_end(ap);
 
 	switch (cmd) {
@@ -150,7 +159,7 @@ int fcntl(int fd, int cmd, ...)
 		int nfd;
 		__plat_handle_t h;
 		if (arg < 0 || arg >= FD_MAX) { errno = EINVAL; return -1; }
-		nfd = __fd_alloc((int)arg);
+		nfd = __fd_alloc(arg);
 		if (nfd < 0) return -1;
 		if (__plat_dup(f->h, cmd != F_DUPFD_CLOEXEC, &h) < 0) return -1;
 		__fd_install_at(nfd, h, (f->flags & ~O_CLOEXEC) | (cmd == F_DUPFD_CLOEXEC ? O_CLOEXEC : 0), f->type);
@@ -194,15 +203,7 @@ int fcntl(int fd, int cmd, ...)
 	case F_GETLK:
 	case F_SETLK:
 	case F_SETLKW:
-		/* fcntl(2)'s vararg type depends on `cmd`; `arg` was read out of
-		 * the vararg list once, above, as intptr_t, since a vararg list
-		 * cannot be re-read with a different type per case. Every
-		 * conforming implementation of this call reinterprets that one
-		 * word as a `struct flock *` here -- the caller's own contract
-		 * for F_GETLK/F_SETLK/F_SETLKW, not something this function's
-		 * body can derive. */
-		return record_lock(fd, f, cmd,
-		                   unsafe_assume_valid_pointer((struct flock *)arg));
+		return record_lock(fd, f, cmd, lock);
 	default:
 		errno = EINVAL;
 		return -1;

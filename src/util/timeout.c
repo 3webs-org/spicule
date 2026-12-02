@@ -69,7 +69,7 @@
 
 #define POLL_INTERVAL_NS 20000000L /* 20ms -- see this file's header comment */
 
-struct signame { const char *name; int sig; };
+struct signame { const char *never_null name; int sig; };
 
 /* Every signal include/signal.h defines, named without the "SIG"
  * prefix -- parse_signal() below strips an optional "SIG"/"sig". */
@@ -88,6 +88,8 @@ static const struct signame g_signames[] = {
 };
 
 /* Returns the signal number, or -1 for anything not recognized. */
+static int parse_signal(const char *s)
+    __attribute__((nonnull(1)));
 static int parse_signal(const char *s)
 {
 	size_t i;
@@ -113,6 +115,8 @@ static int parse_signal(const char *s)
 
 /* Returns 0 and sets *out (seconds) on success, -1 on a malformed
  * duration -- see this file's header comment for the exact grammar. */
+static int parse_duration(const char *s, double *out)
+    __attribute__((nonnull(1, 2)));
 static int parse_duration(const char *s, double *out)
 {
 	char *end;
@@ -222,7 +226,7 @@ int __util_timeout_main(
 		return 125;
 	}
 	i++;
-	if (i >= argc) { __util_diagf("timeout: missing utility operand\n"); return 125; }
+	if (i >= argc || !argv[i]) { __util_diagf("timeout: missing utility operand\n"); return 125; }
 
 	/* A duration of 0 disables -k -- fold that in here so nothing
 	 * below needs its own zero case for -k. */

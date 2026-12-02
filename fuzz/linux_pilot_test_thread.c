@@ -28,11 +28,7 @@
 #include <stddef.h>
 #include "plat_thread.h"
 
-extern long syscall(long number, ...);
 extern int printf(const char *, ...);
-
-#define SYS_wait4 260 /* aarch64; confirmed against asm-generic/unistd.h,
-                       * same discipline as plat_thread.c's own numbers */
 
 #define NTHREADS 16
 #define NITERS   300000
@@ -110,24 +106,11 @@ static unsigned worker(void *arg)
 	return 0;
 }
 
-/* Join by pid, not through __plat_wait_one(): see plat_thread.c's own
- * banner on why a thread handle from __plat_thread_spawn() cannot be
- * passed to __plat_wait_one() in this backend (a different handle
- * namespace than the futex-object handles __plat_wait_one understands).
- * This is a Linux-only, local, test-scaffolding-only extension -- a
- * real, correct wait4() rather than a stub, because
- * __plat_thread_spawn()'s own clone() flags (see plat_thread.c) were
- * chosen specifically to make the spawned thread visible to a plain
- * wait4() call. */
 static void join_thread(__plat_handle_t h)
 {
-	long pid = (long)h - 1;
-	long status = 0;
-	long r = syscall(SYS_wait4, pid, &status, 0, 0);
-	if (r < 0) {
-		printf("FAIL - wait4(%ld) failed\n", pid);
-		failures++;
-	}
+	CHECK(__plat_wait_one(h, 0, 0, 0) == __PLAT_WAIT_OK,
+	      "thread handle joins through the backend");
+	CHECK(__plat_thread_close(h) == 0, "thread handle closes after join");
 }
 
 static void run_contention_test(int use_lock, long expect_exact)

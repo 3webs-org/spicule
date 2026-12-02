@@ -29,6 +29,9 @@
 #endif
 
 .text
+#ifdef __APPLE__
+	.p2align 2
+#endif
 .globl _(__chkstk)
 _(__chkstk):
 	lsl	x16, x15, #4		/* x16 = requested size in bytes */

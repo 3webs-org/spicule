@@ -230,9 +230,12 @@ def transformed_source(group: list[Fence], destination: Path) -> None:
 
 def compile_probe(source: Path, output: Path, cfg: dict[str, str]) -> subprocess.CompletedProcess[str]:
     arch = cfg.get("ARCH", "")
-    command = []
-    command.extend(shlex.split(cfg.get("CC", "")))
+    command = shlex.split(cfg.get("CC", ""))
+    if not command:
+        raise RuntimeError("config.mak does not define CC")
     command.extend(shlex.split(cfg.get("CFLAGS_C99FSE", "")))
+    if cfg.get("PLATFORM") == "darwin":
+        command.append("-std=gnu99")
     command.extend(shlex.split(cfg.get("CFLAGS_AUTO", "")))
     command.extend([
         "-DSPICULE_TEST_POLICY_PROBE=1",
@@ -241,10 +244,15 @@ def compile_probe(source: Path, output: Path, cfg: dict[str, str]) -> subprocess
         f"-I{ROOT / 'obj' / 'include'}",
         f"-I{ROOT / 'include'}",
         "-nostdlib", "-o", str(output), str(ROOT / "lib" / "crt1.o"),
-        str(source), f"-L{ROOT / 'lib'}", "-lc", "-lntdll",
+        str(source), f"-L{ROOT / 'lib'}", "-lc",
     ])
-    if not command or not command[0]:
-        raise RuntimeError("config.mak does not define CC")
+    if cfg.get("PLATFORM") == "darwin":
+        runtime = cfg.get("DARWIN_RTLIB")
+        if not runtime:
+            raise RuntimeError("config.mak does not define DARWIN_RTLIB")
+        command.extend([runtime, "-lSystem", "-Wl,-e,___darwin_start"])
+    else:
+        command.append("-lntdll")
     return subprocess.run(command, cwd=ROOT, text=True, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, check=False)
 
@@ -309,13 +317,15 @@ def probe_timeout(case: str) -> int:
 
 def run_probe(executable: Path, cfg: dict[str, str], work: Path,
               case: str = "") -> tuple[str, str]:
-    wine = os.environ.get("WINE", cfg.get("WINE", ""))
-    if not wine:
-        return "NO-RUNNER", "config.mak has no WINE"
-    command = shlex.split(wine) + [str(executable)]
     env = os.environ.copy()
-    env["WINEDEBUG"] = "-all"
-    env["WINEDLLOVERRIDES"] = "winedbg.exe=d"
+    command = [str(executable)]
+    if cfg.get("PLATFORM") != "darwin":
+        wine = os.environ.get("WINE", cfg.get("WINE", ""))
+        if not wine:
+            return "NO-RUNNER", "config.mak has no WINE"
+        command = shlex.split(wine) + command
+        env["WINEDEBUG"] = "-all"
+        env["WINEDLLOVERRIDES"] = "winedbg.exe=d"
     try:
         result = subprocess.run(command, cwd=work, env=env, text=True,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -334,6 +344,15 @@ def run_probe(executable: Path, cfg: dict[str, str], work: Path,
 
 def probe(mode: str, fences: list[Fence]) -> int:
     cfg = config()
+    if cfg.get("PLATFORM") == "darwin":
+        # Use the sources built by test-exes for this platform, including
+        # its choice of dynamic-loader tests.
+        result = subprocess.run(
+            ["make", "-s", "print-policy-test-sources"],
+            cwd=ROOT, text=True, stdout=subprocess.PIPE, check=True,
+        )
+        sources = {(ROOT / path).resolve() for path in result.stdout.splitlines()}
+        fences = [fence for fence in fences if fence.path.resolve() in sources]
     failures = 0
     counts = {kind: 0 for kind in SOURCE_DISPOSITIONS}
     for group in groups(fences):
@@ -662,7 +681,7 @@ def main() -> int:
                 f"override names unknown spicule case {rule.case}"
             )
     missing = unset_capabilities(rules, profile)
-    if missing:
+    if missing and args.command != "validate":
         print("test-policy: capability term(s) used by test/test-profiles.tsv "
               "but not set in this profile: " + ", ".join(missing),
               file=sys.stderr)

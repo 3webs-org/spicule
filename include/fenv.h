@@ -71,9 +71,9 @@ int fesetround(int);
 /* fesetenv's FE_DFL_ENV sentinel is (const fenv_t *)-1, not NULL, so it
  * doesn't conflict with nonnull here. */
 int fegetenv(fenv_t *) __attribute__((nonnull(1)));
-int feholdexcept(fenv_t *);
+int feholdexcept(fenv_t *) __attribute__((nonnull(1)));
 int fesetenv(const fenv_t *) __attribute__((nonnull(1)));
-int feupdateenv(const fenv_t *);
+int feupdateenv(const fenv_t *) __attribute__((nonnull(1)));
 
 #ifdef __cplusplus
 }

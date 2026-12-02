@@ -102,7 +102,7 @@ size_t strlen (const char * withtok(null_terminated))
  * "C"/"POSIX" here; a real strerror() whose message varies with
  * LC_MESSAGES could not be marked this way. */
 withtok(null_terminated)
-char *strerror (int) __attribute__((__pure__));
+char *strerror (int) __attribute__((__pure__, returns_nonnull));
 
 #if defined(_POSIX_SOURCE) || defined(_POSIX_C_SOURCE) \
  || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) \
@@ -132,6 +132,7 @@ withtok(null_terminated)
 char *strdup (const char * withtok(null_terminated));
 grants_thread_token(errno_grounds)
 withtok(heap_allocated)
+withtok(null_terminated)
 char *strndup (const char *, size_t);
 withtok(null_terminated)
 char *strsignal(int) __attribute__((__pure__));
@@ -139,7 +140,7 @@ char *strsignal(int) __attribute__((__pure__));
  * see strerror's comment on why that's safe under this one-locale
  * design. */
 withtok(null_terminated)
-char *strerror_l (int, locale_t) __attribute__((__pure__));
+char *strerror_l (int, locale_t) __attribute__((__pure__, returns_nonnull));
 int strcoll_l (const char * withtok(null_terminated),
                const char * withtok(null_terminated), locale_t)
     __attribute__((__pure__));
