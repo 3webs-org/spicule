@@ -20,7 +20,7 @@ permissions:
 # evidence, and the real-Windows jobs are the only oracle for native NT.
 jobs:
   reuse:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       # Submodules are separate projects with their own licensing metadata.
@@ -40,7 +40,7 @@ jobs:
   # that older Windows would refuse to load outright -- which is exactly
   # how the Windows 7 floor went unrecorded for as long as it did.
   minver:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       # No `submodules:` -- this reads two files from this repository and
@@ -53,7 +53,7 @@ jobs:
   # Cache, so a normal CI run restores a prebuilt toolchain instead of
   # rebuilding a whole cross-compiler from scratch every time.
   build-toolchain:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
@@ -71,7 +71,7 @@ jobs:
   # of minutes; every job that needs Wine below restores this cache
   # instead of rebuilding it.
   build-wine:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 90
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
@@ -113,7 +113,7 @@ jobs:
   # DLOPEN TESTS PASS -- all identical to today's clean CI result on every
   # arch this job covers.
   linux-builds:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 30
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
@@ -249,7 +249,7 @@ jobs:
 
   build-test-exes:
     needs: build-toolchain
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
@@ -288,7 +288,7 @@ jobs:
 
   spicule-suite:
     needs: [build-toolchain, build-wine]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
@@ -324,7 +324,7 @@ jobs:
 
   libc-test:
     needs: [build-toolchain, build-wine]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
@@ -349,7 +349,7 @@ jobs:
 
   posix-optsrun:
     needs: [build-toolchain, build-wine]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
@@ -426,7 +426,7 @@ jobs:
   # x86_64.
   linkcheck:
     needs: build-toolchain
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
@@ -465,7 +465,7 @@ jobs:
   # needs *a* configured arch to exist.
   hygiene:
     needs: build-toolchain
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
@@ -483,7 +483,7 @@ jobs:
         run: make hygiene
 
   lint:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # ownership is Z3-bottlenecked path-sensitive analysis over every source
     # file, three checker passes each: real runs on this runner class took
     # ~23-25 real minutes even with the upstream-Z3 swap this job used to
@@ -623,7 +623,7 @@ jobs:
   # clang is on PATH, and it can move to the same `via: nix` pattern as
   # every other Linux-hosted job.
   asan:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
