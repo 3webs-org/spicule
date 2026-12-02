@@ -609,7 +609,6 @@ static int parse_normal_hunk(struct linebuf *L, size_t *ip, struct hunk *h)
 
 	if (!is_normal_header(&L->v[*ip], &o1, &o2, &cmd, &n1, &n2)) return 0;
 	(*ip)++;
-	memset(h, 0, sizeof *h);
 	/* A malformed "end before start" header (e.g. "5,3c8,10") would make
 	 * o2-o1+1/n2-n1+1 negative, later cast to size_t in apply_section()
 	 * and misread as huge -- clamp to 0, same as parse_context_hunk()'s
@@ -647,8 +646,8 @@ static int parse_normal_section(struct linebuf *L, size_t *ip, struct patchfile 
 {
 	pf->fmt = FMT_NORMAL;
 	while (*ip < L->n && is_normal_header_line(&L->v[*ip])) {
-		struct hunk h;
-		if (!parse_normal_hunk(L, ip, &h)) return 0;
+		struct hunk h = {0};
+		if (!parse_normal_hunk(L, ip, &h)) { free_hunk(&h); return 0; }
 		if (!push_hunk_checked(pf, &h)) return 0;
 	}
 	return pf->nhunks > 0;
@@ -663,7 +662,6 @@ static int parse_unified_hunk(struct linebuf *L, size_t *ip, struct hunk *h)
 
 	if (!parse_at_header(&L->v[*ip], &o1, &oc, &n1, &nc)) return 0;
 	(*ip)++;
-	memset(h, 0, sizeof *h);
 	h->old_start = o1; h->old_count = oc; h->new_start = n1; h->new_count = nc;
 	oleft = oc; nleft = nc;
 
@@ -706,8 +704,8 @@ static int parse_unified_section(struct linebuf *L, size_t *ip, struct patchfile
 	(*ip)++;
 	pf->fmt = FMT_UNIFIED;
 	while (*ip < L->n && starts_with(&L->v[*ip], "@@ -")) {
-		struct hunk h;
-		if (!parse_unified_hunk(L, ip, &h)) return 0;
+		struct hunk h = {0};
+		if (!parse_unified_hunk(L, ip, &h)) { free_hunk(&h); return 0; }
 		if (!push_hunk_checked(pf, &h)) return 0;
 	}
 	return pf->nhunks > 0;
