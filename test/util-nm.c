@@ -179,12 +179,6 @@ static int typed_contains(char letter, const char *name)
 	return out_contains(want);
 }
 
-static int run_sh_c(const char *cmd)
-{
-	char *argv[] = { (char *)"sh", (char *)"-c", (char *)cmd, 0 };
-	return run(sh_path, argv);
-}
-
 /* Runs nm and captures its stdout/stderr for the CHECK()s that follow
  * -- every test below needs both, immediately after spawning. */
 static int run_capture(const char *path, char *const *args)
@@ -330,9 +324,9 @@ static void test_nm_no_sort_and_value_sort_smoke(void)
 
 static void test_nm_builtin(void)
 {
-	char cmd[512];
-	snprintf(cmd, sizeof cmd, "nm %s", fixture_path);
-	CHECK(run_sh_c(cmd) == 0);
+	char *argv[] = { (char *)"sh", (char *)"-c", (char *)"nm \"$1\"",
+	                 (char *)"sh", fixture_path, 0 };
+	CHECK(run(sh_path, argv) == 0);
 	capture();
 	if (fixture_readable(fixture_path)) {
 		CHECK(out_contains("nmfix_global_func"));
