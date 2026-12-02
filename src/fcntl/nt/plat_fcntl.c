@@ -20,6 +20,43 @@
 #include "plat_fcntl.h"
 #include "plat_stat.h"
 
+static NTSTATUS create_or_open_with_mode(HANDLE *handle, ACCESS_MASK access,
+	OBJECT_ATTRIBUTES *attributes, IO_STATUS_BLOCK *io, ULONG file_attributes,
+	ULONG disposition, ULONG options, void *ea, unsigned ea_length, int *created)
+    __attribute__((nonnull(1, 3, 4, 10)));
+static NTSTATUS create_or_open_with_mode(HANDLE *handle, ACCESS_MASK access,
+	OBJECT_ATTRIBUTES *attributes, IO_STATUS_BLOCK *io, ULONG file_attributes,
+	ULONG disposition, ULONG options, void *ea, unsigned ea_length, int *created)
+{
+	NTSTATUS status;
+	if ((disposition == FILE_OPEN_IF || disposition == FILE_OVERWRITE_IF) &&
+	    (access & FILE_WRITE_EA) && __nt_running_under_wine()) {
+		ULONG existing = disposition == FILE_OPEN_IF ? FILE_OPEN : FILE_OVERWRITE;
+		/* Wine discards the create-time EA, and determines FILE_CREATED
+		 * before the server opens the name. A successful exclusive create
+		 * is the evidence needed to write the EA on the returned handle. */
+		for (int attempt = 0; attempt < 2; attempt++) {
+			status = NtCreateFile(handle, access, attributes, io, 0, file_attributes,
+				FILE_SHARE_VALID_FLAGS, FILE_CREATE, options, ea, ea_length);
+			if (status != STATUS_OBJECT_NAME_COLLISION) {
+				*created = NT_SUCCESS(status) && io->Information == FILE_CREATED;
+				return status;
+			}
+			status = NtCreateFile(handle, access, attributes, io, 0, FILE_ATTRIBUTE_NORMAL,
+				FILE_SHARE_VALID_FLAGS, existing, options, 0, 0);
+			if (status != STATUS_OBJECT_NAME_NOT_FOUND && status != STATUS_NO_SUCH_FILE)
+				return status;
+		}
+		/* The name can be a dangling link. Preserve the native
+		 * disposition's link traversal without changing an existing EA. */
+	}
+	status = NtCreateFile(handle, access, attributes, io, 0, file_attributes,
+		FILE_SHARE_VALID_FLAGS, disposition, options, ea, ea_length);
+	*created = NT_SUCCESS(status) && disposition == FILE_CREATE &&
+		io->Information == FILE_CREATED;
+	return status;
+}
+
 int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
                 __plat_handle_t *out, int *typeout, int *vfsout, int *vfsnativeout) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
@@ -33,6 +70,7 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
 	ULONG disposition, options, attrs;
 	NTSTATUS st;
 	HANDLE h;
+	int created = 0;
 
 	vfs = __vfs_resolve_at(dirfd, path);
 	if (vfs < 0) return -1;
@@ -117,8 +155,8 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
 		if (!(mode & 0222)) attrs = FILE_ATTRIBUTE_READONLY;
 	}
 
-	st = NtCreateFile(&h, access, &np.oa, &io, 0, attrs, FILE_SHARE_VALID_FLAGS,
-	                  disposition, options, ea, ea_len);
+	st = create_or_open_with_mode(&h, access, &np.oa, &io, attrs, disposition,
+	                              options, ea, ea_len, &created);
 
 	/* A directory opened without O_DIRECTORY for reading: allowed by
 	 * POSIX (reads then fail with EISDIR); NT refuses FILE_NON_DIRECTORY
@@ -143,7 +181,7 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode, // NOLINT
 	 * files. Restore it after exclusive creation when the handle already
 	 * grants EA writes. FILE_CREATE guarantees the file is new even when
 	 * a backend determines io.Information with a separate path lookup. */
-	if (disposition == FILE_CREATE && (access & FILE_WRITE_EA)) {
+	if (created && (access & FILE_WRITE_EA)) {
 		unsigned stored;
 		int saved = errno;
 		if (!__plat_lxmod_get(h, &stored))

@@ -694,6 +694,10 @@ static void test_umask(void)
 	CHECK(run_c("umask 022; > umask-out2.txt", 0) == 0);
 	CHECK(stat("umask-out2.txt", &st) == 0);
 	CHECK((st.st_mode & 0777) == 0644);
+
+	CHECK(run_c("umask 077; > umask-out2.txt", 0) == 0);
+	CHECK(stat("umask-out2.txt", &st) == 0);
+	CHECK((st.st_mode & 0777) == 0644);
 }
 
 /* export(1p): "The shell shall give the export attribute to the
