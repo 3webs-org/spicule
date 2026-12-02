@@ -133,6 +133,7 @@ jobs:
       id-token: "write"
       contents: "read"
     strategy:
+      max-parallel: 2
       fail-fast: false
       matrix:
         arch: [aarch64, x86_64, i386]
@@ -232,6 +233,7 @@ jobs:
   # checks that its library and programs carry both slices.
   macos:
     strategy:
+      max-parallel: 2
       fail-fast: false
       matrix:
         include:
@@ -275,6 +277,7 @@ jobs:
       id-token: "write"
       contents: "read"
     strategy:
+      max-parallel: 2
       fail-fast: false
       matrix:
         include:
@@ -315,6 +318,7 @@ jobs:
       id-token: "write"
       contents: "read"
     strategy:
+      max-parallel: 2
       fail-fast: false
       matrix:
         include:
@@ -398,6 +402,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ inputs.crash_hunt > 0 && 60 || 25 }}
     strategy:
+      max-parallel: 2
       fail-fast: false
       matrix:
         include:
@@ -491,6 +496,7 @@ jobs:
       id-token: "write"
       contents: "read"
     strategy:
+      max-parallel: 2
       fail-fast: false
       matrix:
         include:
@@ -560,6 +566,7 @@ jobs:
       id-token: "write"
       contents: "read"
     strategy:
+      max-parallel: 4
       fail-fast: false
       matrix:
         include:
