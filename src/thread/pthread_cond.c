@@ -87,15 +87,21 @@ struct cond_cleanup {
 };
 
 static struct cond_data *cond_data(pthread_cond_t *cond)
+    __attribute__((nonnull(1), returns_nonnull));
+static struct cond_data *cond_data(pthread_cond_t *cond)
 {
 	return (struct cond_data *)(void *)cond; // NOLINT(bugprone-casting-through-void) -- public pthread_cond_t is opaque storage for this ABI-defined internal layout
 }
 
 static const struct cond_data *const_cond_data(const pthread_cond_t *cond)
+    __attribute__((nonnull(1), returns_nonnull));
+static const struct cond_data *const_cond_data(const pthread_cond_t *cond)
 {
 	return (const struct cond_data *)(const void *)cond; // NOLINT(bugprone-casting-through-void) -- public pthread_cond_t is opaque storage for this ABI-defined internal layout
 }
 
+static struct condattr_data *condattr_data(pthread_condattr_t *attr)
+    __attribute__((nonnull(1), returns_nonnull));
 static struct condattr_data *condattr_data(pthread_condattr_t *attr)
 {
 	return (struct condattr_data *)(void *)attr; // NOLINT(bugprone-casting-through-void) -- public pthread_condattr_t is opaque storage for this ABI-defined internal layout
@@ -103,15 +109,16 @@ static struct condattr_data *condattr_data(pthread_condattr_t *attr)
 
 static const struct condattr_data *const_condattr_data(
 	const pthread_condattr_t *attr)
+    __attribute__((nonnull(1), returns_nonnull));
+static const struct condattr_data *const_condattr_data(
+	const pthread_condattr_t *attr)
 {
 	return (const struct condattr_data *)(const void *)attr; // NOLINT(bugprone-casting-through-void) -- public pthread_condattr_t is opaque storage for this ABI-defined internal layout
 }
 
-static int cond_ready(pthread_cond_t *cond)
+static int cond_ready(struct cond_data *data) __attribute__((nonnull(1)));
+static int cond_ready(struct cond_data *data)
 {
-	struct cond_data *data;
-	if (!cond) return EINVAL;
-	data = cond_data(cond);
 	__plat_fast_lock();
 	if (data->magic == COND_MAGIC) {
 		__plat_fast_unlock();
@@ -154,9 +161,11 @@ int pthread_cond_init(pthread_cond_t *__restrict cond construct(pthread_cond) st
 int pthread_cond_destroy(pthread_cond_t *cond destroy(pthread_cond) static_handle(pthread_cond))
 {
 	struct cond_data *data;
-	int error = cond_ready(cond);
-	if (error) return error;
+	int error;
+	if (!cond) return EINVAL;
 	data = cond_data(cond);
+	error = cond_ready(data);
+	if (error) return error;
 	if (data->pshared == PTHREAD_PROCESS_SHARED) {
 		__pthread_shared_lock(&data->shared.guard);
 		error = data->shared.waiters ? EBUSY : 0;
@@ -367,12 +376,13 @@ static int cond_wait(pthread_cond_t *__restrict cond,
 	int result = 0, lock_error = 0, old_state = PTHREAD_CANCEL_ENABLE;
 	int error;
 	__sig_drain_pending();
-	error = cond_ready(cond);
+	if (!cond) return EINVAL;
+	data = cond_data(cond);
+	error = cond_ready(data);
 	if (error) return error;
 	if (!mutex) return EINVAL;
 	if (absolute && (absolute->tv_sec < 0 || absolute->tv_nsec < 0 ||
 	    absolute->tv_nsec >= 1000000000L)) return EINVAL;
-	data = cond_data(cond);
 	if (data->pshared == PTHREAD_PROCESS_SHARED)
 		return shared_cond_wait(data, mutex, absolute);
 	waiter = calloc(1, sizeof *waiter);
@@ -484,9 +494,10 @@ int pthread_cond_signal(pthread_cond_t *cond handle(pthread_cond) static_handle(
 	struct cond_waiter *waiter;
 	int error;
 	__sig_drain_pending();
-	error = cond_ready(cond);
-	if (error) return error;
+	if (!cond) return EINVAL;
 	data = cond_data(cond);
+	error = cond_ready(data);
+	if (error) return error;
 	if (data->pshared == PTHREAD_PROCESS_SHARED) {
 		__pthread_shared_lock(&data->shared.guard);
 		if (data->shared.credits < data->shared.waiters) {
@@ -514,9 +525,10 @@ int pthread_cond_broadcast(pthread_cond_t *cond handle(pthread_cond) static_hand
 	struct cond_waiter *waiter;
 	int error;
 	__sig_drain_pending();
-	error = cond_ready(cond);
-	if (error) return error;
+	if (!cond) return EINVAL;
 	data = cond_data(cond);
+	error = cond_ready(data);
+	if (error) return error;
 	if (data->pshared == PTHREAD_PROCESS_SHARED) {
 		__pthread_shared_lock(&data->shared.guard);
 		advance_shared_generation(&data->shared.broadcasts);

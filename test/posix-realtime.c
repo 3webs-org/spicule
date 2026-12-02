@@ -962,7 +962,13 @@ static void test_posix_realtime_timer_thread_notification(void)
 	event.sigev_notify_attributes = &attr;
 	event.sigev_value.sival_int = 41;
 	result = timer_create(CLOCK_REALTIME, &event, &timer);
+#ifdef _SPICULE_NATIVE_BUILD
+	/* The native shim cannot start the NT timer service thread. */
+	CHECK(result == -1);
+	if (result == -1) CHECK(errno == EAGAIN);
+#else
 	CHECK(result == 0);
+#endif
 	CHECK(pthread_attr_destroy(&attr) == 0);
 	if (result) return;
 	schedule.it_value.tv_nsec = 1000000L;

@@ -56,20 +56,29 @@ typedef char mutexattr_data_fits_public_storage[
 	sizeof(struct mutexattr_data) <= sizeof(pthread_mutexattr_t) ? 1 : -1];
 
 static struct mutex_data *mutex_data(pthread_mutex_t *mutex)
+    __attribute__((nonnull(1), returns_nonnull));
+static struct mutex_data *mutex_data(pthread_mutex_t *mutex)
 {
 	return (struct mutex_data *)(void *)mutex; // NOLINT(bugprone-casting-through-void) -- public pthread_mutex_t is opaque storage for this ABI-defined internal layout
 }
 
+static const struct mutex_data *const_mutex_data(const pthread_mutex_t *mutex)
+    __attribute__((nonnull(1), returns_nonnull));
 static const struct mutex_data *const_mutex_data(const pthread_mutex_t *mutex)
 {
 	return (const struct mutex_data *)(const void *)mutex; // NOLINT(bugprone-casting-through-void) -- public pthread_mutex_t is opaque storage for this ABI-defined internal layout
 }
 
 static struct mutexattr_data *mutexattr_data(pthread_mutexattr_t *attr)
+    __attribute__((nonnull(1), returns_nonnull));
+static struct mutexattr_data *mutexattr_data(pthread_mutexattr_t *attr)
 {
 	return (struct mutexattr_data *)(void *)attr; // NOLINT(bugprone-casting-through-void) -- public pthread_mutexattr_t is opaque storage for this ABI-defined internal layout
 }
 
+static const struct mutexattr_data *const_mutexattr_data(
+	const pthread_mutexattr_t *attr)
+    __attribute__((nonnull(1), returns_nonnull));
 static const struct mutexattr_data *const_mutexattr_data(
 	const pthread_mutexattr_t *attr)
 {
@@ -143,13 +152,11 @@ static void unlock_mutex_data(struct mutex_data *data)
 		__plat_fast_unlock();
 }
 
-static int mutex_ready(pthread_mutex_t *mutex)
+static int mutex_ready(struct mutex_data *data) __attribute__((nonnull(1)));
+static int mutex_ready(struct mutex_data *data)
 {
-	struct mutex_data *data;
 	__plat_handle_t semaphore;
 	int error;
-	if (!mutex) return EINVAL;
-	data = mutex_data(mutex);
 	__plat_fast_lock();
 	if (data->magic == MUTEX_MAGIC) {
 		__plat_fast_unlock();
@@ -211,16 +218,15 @@ int pthread_mutex_init(pthread_mutex_t *__restrict mutex construct(pthread_mutex
 	return 0;
 }
 
-/* mutex is deliberately not marked nonnull: mutex_ready() already NULL-checks
- * it, and marking it here would make that check look like dead code. */
-
 int pthread_mutex_destroy(pthread_mutex_t *mutex destroy(pthread_mutex) static_handle(pthread_mutex) consume(pthread_mutex_unlocked))
 {
 	struct mutex_data *data;
 	__plat_handle_t semaphore;
-	int error = mutex_ready(mutex);
-	if (error) return error;
+	int error;
+	if (!mutex) return EINVAL;
 	data = mutex_data(mutex);
+	error = mutex_ready(data);
+	if (error) return error;
 	lock_mutex_data(data);
 	if (data->owner || data->waiters) {
 		unlock_mutex_data(data);
@@ -246,13 +252,14 @@ static int mutex_acquire(pthread_mutex_t *mutex consume(pthread_mutex_unlocked) 
 	struct __pthread *self;
 	int error;
 	__sig_drain_pending();
-	error = mutex_ready(mutex);
+	if (!mutex) return EINVAL;
+	data = mutex_data(mutex);
+	error = mutex_ready(data);
 	if (error) return error;
 	if (absolute && (absolute->tv_sec < 0 || absolute->tv_nsec < 0 ||
 	    absolute->tv_nsec >= 1000000000L)) return EINVAL;
 	self = __pthread_current();
 	if (!self) return EAGAIN;
-	data = mutex_data(mutex);
 	for (;;) {
 		__plat_handle_t semaphore;
 		int owner_pid;
@@ -376,10 +383,12 @@ int pthread_mutex_unlock(pthread_mutex_t *mutex handle(pthread_mutex) static_han
 	struct mutex_data *data;
 	struct __pthread *self = __pthread_current();
 	int wake = 0;
-	int error = mutex_ready(mutex);
+	int error;
+	if (!mutex) return EINVAL;
+	data = mutex_data(mutex);
+	error = mutex_ready(data);
 	if (error) return error;
 	if (!self) return EINVAL;
-	data = mutex_data(mutex);
 	lock_mutex_data(data);
 	if (!owned_by(data, self) && (data->type != PTHREAD_MUTEX_NORMAL ||
 	    data->robust == PTHREAD_MUTEX_ROBUST)) {
@@ -423,7 +432,7 @@ int pthread_mutex_setprioceiling(pthread_mutex_t *__restrict mutex handle(pthrea
 {
 	struct mutex_data *data;
 	int error;
-	if (!old_ceiling || !valid_ceiling(ceiling)) return EINVAL;
+	if (!mutex || !old_ceiling || !valid_ceiling(ceiling)) return EINVAL;
 	error = pthread_mutex_lock(mutex);
 	if (error) return error;
 	data = mutex_data(mutex);

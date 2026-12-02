@@ -152,15 +152,22 @@ int pthread_spin_unlock(pthread_spinlock_t *lock handle(pthread_spin) consume(pt
 }
 
 static struct barrier_data *barrier_data(pthread_barrier_t *barrier)
+    __attribute__((nonnull(1), returns_nonnull));
+static struct barrier_data *barrier_data(pthread_barrier_t *barrier)
 {
 	return (struct barrier_data *)(void *)barrier; // NOLINT(bugprone-casting-through-void) -- public pthread_barrier_t is opaque storage for this ABI-defined internal layout
 }
 
 static struct barrierattr_data *barrierattr_data(pthread_barrierattr_t *attr)
+    __attribute__((nonnull(1), returns_nonnull));
+static struct barrierattr_data *barrierattr_data(pthread_barrierattr_t *attr)
 {
 	return (struct barrierattr_data *)(void *)attr; // NOLINT(bugprone-casting-through-void) -- public pthread_barrierattr_t is opaque storage for this ABI-defined internal layout
 }
 
+static const struct barrierattr_data *const_barrierattr_data(
+	const pthread_barrierattr_t *attr)
+    __attribute__((nonnull(1), returns_nonnull));
 static const struct barrierattr_data *const_barrierattr_data(
 	const pthread_barrierattr_t *attr)
 {
