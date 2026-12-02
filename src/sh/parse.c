@@ -298,30 +298,25 @@ struct lexer {
 	unsigned long hd_seen;
 	int err;
 	char errbuf[256];
-	size_t errbuflen;
 };
 
-static void format_parse_error(char *dst, size_t size, const char *fmt, va_list ap)
-    __attribute__((nonnull(1, 3)));
-static void format_parse_error(char *dst, size_t size, const char *fmt, va_list ap)
+static void format_parse_error(struct lexer *lx, const char *fmt, va_list ap)
+    __attribute__((nonnull(1, 2)));
+static void format_parse_error(struct lexer *lx, const char *fmt, va_list ap)
 {
 	static const char fallback[] = "could not format parse error";
-	int n = vsnprintf(dst, size, fmt, ap);
-	if (n < 0 && size) {
-		size_t copy = sizeof fallback < size ? sizeof fallback : size;
-		unsafe_assume_writable_span(dst, copy - 1);
-		memcpy(dst, fallback, copy - 1);
-		dst[copy - 1] = 0;
-	}
+	_Static_assert(sizeof fallback <= sizeof lx->errbuf, "parse error fallback fits");
+	if (vsnprintf(lx->errbuf, sizeof lx->errbuf, fmt, ap) < 0)
+		memcpy(lx->errbuf, fallback, sizeof fallback);
 }
 
 static void lex_errf(struct lexer *lx, const char *fmt, ...) __attribute__((nonnull(1, 2)));
 static void lex_errf(struct lexer *lx, const char *fmt, ...)
 {
 	va_list ap;
-	if (!lx->err && lx->errbuflen) {
+	if (!lx->err) {
 		va_start(ap, fmt);
-		format_parse_error(lx->errbuf, lx->errbuflen, fmt, ap);
+		format_parse_error(lx, fmt, ap);
 		va_end(ap);
 	}
 	lx->err = 1;
@@ -676,7 +671,7 @@ static void perr(struct parser *p, const char *fmt, ...)
 	va_list ap;
 	if (!p->had_error) {
 		va_start(ap, fmt);
-		format_parse_error(p->lx.errbuf, p->lx.errbuflen, fmt, ap);
+		format_parse_error(&p->lx, fmt, ap);
 		va_end(ap);
 	}
 	p->had_error = 1;
@@ -1474,7 +1469,6 @@ struct sh_list *__sh_parse(const char *src, char *errbuf, size_t errbuflen)
 	p.lx.hd_seen = 0;
 	p.lx.err = 0;
 	p.lx.errbuf[0] = 0;
-	p.lx.errbuflen = sizeof p.lx.errbuf;
 	p.had_error = 0;
 	p.cur = mktok(T_EOF);
 	advance(&p);
