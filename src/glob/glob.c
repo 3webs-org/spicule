@@ -654,7 +654,7 @@ static char *collapse_dotdot(const char *pat withtok(null_terminated), int flags
 {
 	struct comp_list src, stk;
 	size_t i, total, pos;
-	char *out;
+	char *out = 0;
 	int ok = 1;
 
 	/* Conservative pre-filter: unescaping only removes bytes, so if ".."
@@ -701,26 +701,34 @@ static char *collapse_dotdot(const char *pat withtok(null_terminated), int flags
 		return xstrdup("");
 	}
 
-	for (i = 0, total = 1; i < stk.n; i++) total += stk.v[i].len + 1;
-	out = __malloc(total);
-	if (!out) { __free((void *)stk.v); stk.v = 0; stk.n = stk.cap = 0; return 0; }
-	for (i = 0, pos = 0; i < stk.n; i++) {
-		if (stk.v[i].len > INT_MAX ||
-		    snprintf(out + pos, total - pos, "%.*s", (int)stk.v[i].len,
-		    stk.v[i].start) != (int)stk.v[i].len) {
-			__free(out);
-			__free((void *)stk.v);
-			stk.v = 0; stk.n = stk.cap = 0;
-			return 0;
-		}
-		pos += stk.v[i].len;
-		if (i + 1 < stk.n) out[pos++] = '/';
+	for (i = 0, total = 1; i < stk.n; i++) {
+		if (!__size_add_checked(total, stk.v[i].len, &total) ||
+		    !__size_add_checked(total, 1, &total)) goto fail;
 	}
-	if (stk.trailing_slash) out[pos++] = '/';
-	out[pos] = 0;
+	out = __malloc(total);
+	if (!out) goto fail;
+	for (i = 0, pos = 0; i < stk.n; i++) {
+		if (pos >= total || stk.v[i].len >= total - pos ||
+		    stk.v[i].len > INT_MAX ||
+		    snprintf(out + pos, total - pos, "%.*s", (int)stk.v[i].len,
+		    stk.v[i].start) != (int)stk.v[i].len) goto fail;
+		pos += stk.v[i].len;
+		if (i + 1 < stk.n || stk.trailing_slash) {
+			if (pos >= total - 1) goto fail;
+			unsafe_assume_writable_span(out + pos, 2);
+			memcpy(out + pos, "/", 2);
+			pos++;
+		}
+	}
 	__free((void *)stk.v);
 	stk.v = 0; stk.n = stk.cap = 0;
 	return out;
+
+fail:
+	__free(out);
+	__free((void *)stk.v);
+	stk.v = 0; stk.n = stk.cap = 0;
+	return 0;
 }
 
 int glob(const char *pattern withtok(null_terminated), int flags,
