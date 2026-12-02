@@ -58,13 +58,7 @@ int __plat_is_program(const char *path);
 struct __plat_fork_result {
 	__plat_handle_t process;   /* parent only: the child's process handle */
 	__plat_handle_t thread;    /* parent only: the child's (suspended) thread */
-	/* parent only: the job the child was placed in before its thread was
-	 * ever resumed, or __PLAT_HANDLE_NULL if none (best-effort, see
-	 * struct __child's own comment in src/internal/libc.h -- this is the
-	 * same field, just not yet filed into the child table). Always
-	 * __PLAT_HANDLE_NULL on a backend with no job-object concept
-	 * (Linux). */
-	__plat_handle_t job;
+	__plat_handle_t usage;     /* Optional child accounting section. */
 	int pid;                   /* parent only */
 };
 #define __PLAT_FORK_CHILD  0   /* this call is returning in the new process */
@@ -75,7 +69,7 @@ struct __plat_fork_result {
  * this call either way (src/process/fork.c), not this interface's. */
 /* out required: both real implementations (linux/plat_process.c,
  * nt/plat_process.c) write `out->process = ...;`/`out->pid = ...;`/
- * `out->job = ...;` on their parent-success return path, with no NULL
+ * `out->usage = ...;` on their parent-success return path, with no NULL
  * check of out itself anywhere in either body. */
 int __plat_process_fork(struct __plat_fork_result *out) __attribute__((nonnull(1)));
 
@@ -116,54 +110,27 @@ int __plat_process_exit_code(__plat_handle_t h, int *code) __attribute__((nonnul
  * -- the only granularity NT offers and the one src/process/wait.c and
  * src/misc/resource.c both already convert from/to a timeval themselves.
  * 0/-1(errno); the outputs are left untouched on failure so a best-
- * effort caller can leave an already-zeroed struct rusage alone (see
- * wait.c's fill_child_rusage()).
+ * effort caller can leave the cached accounting fields zeroed.
  *
- * `job` is the job `h` was placed in at creation time
- * (__plat_process_fork()/__plat_process_spawn()'s own job output,
- * carried in struct __child -- see libc.h), or __PLAT_HANDLE_NULL. When
- * it names a real job, the NT backend reads
- * JobObjectBasicAccountingInformation from IT instead of querying `h`
- * directly: that total already includes every process ever assigned to
- * the job, which -- ordinary job-membership inheritance, not anything
- * this library sets up per generation -- is `h` itself and everything
- * `h` went on to spawn before it exited, i.e. exactly the "recursive"
- * half of times.html's tms_cutime/tms_cstime clause that a bare
- * ProcessTimes query on `h` alone cannot see. __PLAT_HANDLE_NULL falls
- * back to that bare query, same as before this parameter existed
- * (job creation is best-effort, src/misc/resource.c's own job for
- * setrlimit() being the precedent) -- and is what a caller with no `h`
- * to have jobbed in the first place (Linux, which ignores `job`
- * entirely, see this file's own banner) always passes. */
+ * `usage` is the optional NT section recording the CPU time this child
+ * accumulated from its own successful waits. Unix kernels already
+ * provide recursive usage through their wait interfaces. */
+#if !defined(__linux__) && !defined(__APPLE__)
+void __plat_process_publish_times(unsigned long long kernel, unsigned long long user);
+#endif
 /* ktime100ns/utime100ns required, same "written only on success, but
  * with no NULL check" shape as __plat_process_exit_code()'s own code
  * argument just above. */
-int __plat_process_times(__plat_handle_t h, __plat_handle_t job,
+int __plat_process_times(__plat_handle_t h, __plat_handle_t usage,
                           unsigned long long *ktime100ns, unsigned long long *utime100ns)
     __attribute__((nonnull(3, 4)));
 
-/* Tell the backend that `h`'s exit code and times have now been
- * delivered to the caller -- src/process/wait.c's do_waitpid() calls
- * this exactly once per reap, in its `reap:` block, right after both
- * __plat_process_exit_code() and __plat_process_times() have been read
- * (unconditionally: fill_child_rusage() always runs there, whether or
- * not the caller asked for a struct rusage -- see that file's own
- * comment). Neither of those two is ever called again for the same `h`
- * afterward: a WNOWAIT caller's repeat read comes back from
- * src/internal/libc.h's own struct __child.status/.done instead, one
- * layer up, never by re-querying the backend.
- *
- * On NT this is a no-op: NtQueryInformationProcess can answer
- * ProcessBasicInformation/ProcessTimes any number of times for as long
- * as the handle stays open, and __child_remove()'s __plat_process_close(c->h)
- * already owns the real release. A backend that instead has to stash
- * that answer itself, because reporting it destroyed the only kernel
- * copy (see this header's own banner on NtWaitForSingleObject vs.
- * wait4(2) -- Linux, src/process/linux/plat_process.c) uses this call as
- * the signal that its own stashed copy may finally be freed. */
+/* Release any backend cache after the front door has recorded the child's
+ * terminal status and usage, including for WNOWAIT. NT keeps both values
+ * on the process handle and has no backend cache. */
 void __plat_process_reap_release(__plat_handle_t h);
 
-/* Release a process (or job) handle the library no longer tracks. On NT
+/* Release a process or accounting handle the library no longer tracks. On NT
  * it is a kernel handle and is closed. A POSIX backend's process handle
  * is the pid itself, not a descriptor, so there is nothing to close:
  * handing it to the descriptor-domain __plat_close() instead closed
@@ -199,31 +166,12 @@ int __plat_process_resume(__plat_handle_t h);
  * *out_process receives the new process's handle on success -- NOT yet
  * added to the pid/child table, since that bookkeeping is the front
  * door's, same as __plat_mem_map_file() leaves mman.c's reservation
- * table alone.  *out_job receives the job the new process was placed in
- * before its first instruction ran, or __PLAT_HANDLE_NULL (best-effort,
- * same tolerance as the fork side -- see struct __plat_fork_result's own
- * job field just above and __plat_process_times()'s comment on why this
- * exists).  Returns the new pid, or -1 with errno set.
- *
- * std/out_process/out_job required: both real implementations
- * (linux/plat_process.c, nt/plat_process.c) subscript std[0..2]
- * unconditionally (the child-side fd-redirect loop / the
- * StandardInput/Output/Error assignments) and write `*out_process = ...`/
- * `*out_job = ...` unconditionally on their success path, with no NULL
- * check of either output pointer anywhere. spawn.c's __spawn() is the
- * one real call site: std is always `__plat_handle_t std[3];`, the
- * address of its own local array, and out_process/out_job are always
- * `&process`/`&job`, the address of their own locals -- none of the
- * three is ever NULL. path/argv/envp are NOT marked here: this function
- * never dereferences any of them directly itself, only forwards them
- * into functions that already carry their own contracts
- * (build_cmdline()'s own argv, __utf8_to_utf16()'s own path, both
- * required there; build_env_block()'s own envp, deliberately optional
- * there via its own `for (i = 0; envp && envp[i]; ...)` check, matching
- * __spawn()'s own `envp ? envp : __environ` one level up). */
+ * table alone. *out_usage receives the optional child accounting
+ * section on NT, or __PLAT_HANDLE_NULL. Returns the new pid, or -1 with
+ * errno set. */
 int __plat_process_spawn(const char *path, char *const argv[], char *const envp[],
                           const __plat_handle_t std[3], __plat_handle_t *out_process,
-                          __plat_handle_t *out_job)
+                          __plat_handle_t *out_usage)
     __attribute__((nonnull(4, 5, 6)));
 
 /* execve(2), for src/process/exec.c's own execve() ONLY on the one

@@ -67,6 +67,7 @@
 #include <errno.h>
 #include <limits.h>
 #include "libc.h"
+#include "linux/dirfd.h"
 #include "plat_fcntl.h"
 #include "unsafe_pointer.h"
 
@@ -220,18 +221,6 @@ static int unbox(__plat_handle_t h)
 	return (int)((long)h - 1);
 }
 
-/* See src/unistd/linux/plat_unistd.c's own resolve_dirfd() -- identical
- * logic, duplicated per this tree's own-syscall-table-per-file
- * discipline. */
-static int resolve_dirfd(int dirfd)
-{
-	struct __fd *f;
-	if (dirfd == AT_FDCWD) return AT_FDCWD;
-	f = __fd_get(dirfd);
-	if (!f) return -1;
-	return unbox(f->h);
-}
-
 /* The kernel's raw 64-bit struct flock (fcntl(2) F_GETLK/F_SETLK/
  * F_SETLKW): confirmed field-for-field against this host's own
  * <fcntl.h> via offsetof()/sizeof() (l_type/l_whence at 0/2, l_start at
@@ -284,8 +273,8 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode,
 	 * the front door (src/fcntl/open.c) already initialized them to. */
 	(void)vfsout; (void)vfsnativeout;
 
-	rd = resolve_dirfd(dirfd);
-	if (rd == -1 && dirfd != AT_FDCWD) return -1; /* errno already set */
+	rd = linux_dirfd(dirfd, path);
+	if (rd == -1) return -1; /* errno already set */
 
 	ret = raw_syscall(SYS_openat, (long)rd, (long)path, (long)to_linux_open_flags(flags), (long)mode, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
@@ -325,7 +314,7 @@ int __plat_open(int dirfd, const char *path, int flags, unsigned mode,
 	return 0;
 }
 
-int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclusive, int *conflicting) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; offset, length, and mode have distinct roles
+int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclusive, int own_overlap, struct flock *result) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; offset, length, and mode have distinct roles
 {
 	struct __lx_flock fl;
 	long ret;
@@ -339,7 +328,15 @@ int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclu
 
 	ret = raw_syscall(SYS_fcntl, (long)unbox(h), (long)F_GETLK_LX, (long)&fl, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
-	*conflicting = fl.l_type != F_UNLCK_LX;
+	(void)own_overlap;
+	result->l_type = fl.l_type == F_UNLCK_LX ? F_UNLCK :
+	                 fl.l_type == F_WRLCK_LX ? F_WRLCK : F_RDLCK;
+	if (result->l_type != F_UNLCK) {
+		result->l_whence = SEEK_SET;
+		result->l_start = fl.l_start;
+		result->l_len = fl.l_len;
+		result->l_pid = fl.l_pid;
+	}
 	return 0;
 }
 

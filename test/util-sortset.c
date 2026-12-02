@@ -276,6 +276,13 @@ static void test_sort_dash_o_same_as_input(void)
 		fclose(f);
 		CHECK(!strcmp(buf, "x\ny\nz\n"));
 	}
+	{
+		char *args[] = { "sort", "-o", "scratch/s6", "scratch/s6", "scratch", 0 };
+		CHECK(run(sort_path, args) == 2);
+		CHECK(err_contains("scratch"));
+		CHECK(slurp_into("scratch/s6", buf, sizeof buf) == 0);
+		CHECK(!strcmp(buf, "x\ny\nz\n"));
+	}
 }
 
 static void test_sort_missing_operand_reads_nothing_bad(void)
@@ -551,6 +558,12 @@ int main(int argc, char **argv)
 	test_join_dash_o();
 	test_join_dash_a_dash_o_dash_e();
 	test_join_dash_t();
+	{
+		char *args[] = { "join", "scratch/j1", "scratch", 0 };
+		CHECK(run(join_path, args) == 1);
+		CHECK(out_equals(""));
+		CHECK(err_contains("scratch"));
+	}
 
 	test_tsort_valid_order();
 	test_tsort_cycle_is_an_error();

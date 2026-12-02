@@ -23,6 +23,7 @@
 
 int main(int, char **, char **);
 void __darwin_stack_chk_init(void);
+void __darwin_sigmask_init(void);
 
 char **environ;
 char **__argv;
@@ -107,6 +108,7 @@ _Noreturn void __darwin_start(int argc, char **argv, char **envp, char **apple)
 	__progname = slash;
 
 	__fd_init();
+	__darwin_sigmask_init();
 	__signal_init();
 	__fenv_init();
 	exit(main(argc, argv, environ));

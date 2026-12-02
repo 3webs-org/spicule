@@ -48,6 +48,7 @@ struct barrierattr_data {
  * (duplicated in three files, not shared, but the reasoning is
  * identical) and for the aarch64/tcc (PLATFORM=nt ARCH=aarch64) branch
  * below's own story -- src/thread/nt/aarch64/atomic32.S's banner. */
+static int compare_exchange(volatile int *, int, int) __attribute__((nonnull(1)));
 static int compare_exchange(volatile int *address, int old_value, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 	int new_value)
 {
@@ -68,15 +69,24 @@ static int compare_exchange(volatile int *address, int old_value, // NOLINT(bugp
 #endif
 }
 
-static void acquire_guard(volatile int *guard)
+void __pthread_shared_lock(volatile int *guard)
 {
-	while (compare_exchange(guard, 0, 1) != 0) sched_yield();
+	/* 0 is unlocked, 1 is held, and 2 is held with possible waiters. */
+	int previous = compare_exchange(guard, 0, 1);
+	if (!previous) return;
+	do {
+		if (previous == 1) previous = compare_exchange(guard, 1, 2);
+		if (previous) __plat_shared_word_wait(guard, 2, 100000);
+		previous = compare_exchange(guard, 0, 2);
+	} while (previous);
 }
 
-static void release_guard(volatile int *guard)
+void __pthread_shared_unlock(volatile int *guard)
 {
-	__asm__ __volatile__("" : : : "memory");
-	*guard = 0;
+	if (compare_exchange(guard, 1, 0) == 2) {
+		(void)compare_exchange(guard, 2, 0);
+		__plat_shared_word_wake(guard, 0);
+	}
 }
 
 static void alertable_yield(void)
@@ -143,15 +153,22 @@ int pthread_spin_unlock(pthread_spinlock_t *lock handle(pthread_spin) consume(pt
 }
 
 static struct barrier_data *barrier_data(pthread_barrier_t *barrier)
+    __attribute__((nonnull(1), returns_nonnull));
+static struct barrier_data *barrier_data(pthread_barrier_t *barrier)
 {
 	return (struct barrier_data *)(void *)barrier; // NOLINT(bugprone-casting-through-void) -- public pthread_barrier_t is opaque storage for this ABI-defined internal layout
 }
 
 static struct barrierattr_data *barrierattr_data(pthread_barrierattr_t *attr)
+    __attribute__((nonnull(1), returns_nonnull));
+static struct barrierattr_data *barrierattr_data(pthread_barrierattr_t *attr)
 {
 	return (struct barrierattr_data *)(void *)attr; // NOLINT(bugprone-casting-through-void) -- public pthread_barrierattr_t is opaque storage for this ABI-defined internal layout
 }
 
+static const struct barrierattr_data *const_barrierattr_data(
+	const pthread_barrierattr_t *attr)
+    __attribute__((nonnull(1), returns_nonnull));
 static const struct barrierattr_data *const_barrierattr_data(
 	const pthread_barrierattr_t *attr)
 {
@@ -162,6 +179,9 @@ static const struct barrierattr_data *const_barrierattr_data(
  * rather than an auto-reset wake one peer could steal. */
 static void wake_barrier_waiters_locked(struct barrier_data *data,
 	unsigned generation)
+    __attribute__((nonnull(1)));
+static void wake_barrier_waiters_locked(struct barrier_data *data,
+	unsigned generation)
 {
 	struct barrier_waiter *waiter;
 	for (waiter = data->waiters; waiter; waiter = waiter->next) {
@@ -170,6 +190,8 @@ static void wake_barrier_waiters_locked(struct barrier_data *data,
 	}
 }
 
+static void unlink_barrier_waiter_locked(struct barrier_waiter *waiter)
+    __attribute__((nonnull(1)));
 static void unlink_barrier_waiter_locked(struct barrier_waiter *waiter)
 {
 	struct barrier_waiter **link = &waiter->barrier->waiters;
@@ -206,10 +228,10 @@ int pthread_barrier_destroy(pthread_barrier_t *barrier destroy(pthread_barrier))
 	data = barrier_data(barrier);
 	if (data->magic != BARRIER_MAGIC) return EINVAL;
 	if (data->pshared == PTHREAD_PROCESS_SHARED) {
-		acquire_guard(&data->guard);
+		__pthread_shared_lock(&data->guard);
 		if (data->waiting) result = EBUSY;
 		else data->magic = BARRIER_DEAD;
-		release_guard(&data->guard);
+		__pthread_shared_unlock(&data->guard);
 	} else {
 		__plat_fast_lock();
 		if (data->waiting) result = EBUSY;
@@ -263,15 +285,15 @@ int pthread_barrier_wait(pthread_barrier_t *barrier handle(pthread_barrier))
 		}
 		return 0;
 	}
-	acquire_guard(&data->guard);
+	__pthread_shared_lock(&data->guard);
 	generation = data->generation;
 	if (++data->waiting == data->count) {
 		data->waiting = 0;
 		data->generation++;
-		release_guard(&data->guard);
+		__pthread_shared_unlock(&data->guard);
 		return PTHREAD_BARRIER_SERIAL_THREAD;
 	}
-	release_guard(&data->guard);
+	__pthread_shared_unlock(&data->guard);
 	while (data->generation == generation) alertable_yield();
 	return 0;
 }

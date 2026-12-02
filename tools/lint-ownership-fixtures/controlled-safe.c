@@ -3,6 +3,10 @@
 
 #include "../../include/ownership.h"
 
+/* An unlock that fails leaves the object locked: neither usable nor
+ * destroyable, so these fixtures stop rather than abandon it. */
+_Noreturn void abort(void);
+
 tokdef guarded_unlocked implicit_drop;
 tokdef guarded_access l_unlimited implicit_drop;
 
@@ -39,7 +43,7 @@ void explicit_handle_and_lock_authority(void)
 		inspect_identity(&object);
 		inspect_protected_value(&object);
 		if (guarded_unlock(&object) != 0)
-			return;
+			abort();
 	}
 	guarded_destroy(&object);
 }
@@ -52,6 +56,6 @@ void dynamic_token_follows_destination_type(void)
 		return;
 	slot.value = &object;
 	if (guarded_lock(slot.value) == 0 && guarded_unlock(slot.value) != 0)
-		return;
+		abort();
 	guarded_destroy(slot.value);
 }

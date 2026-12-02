@@ -790,3 +790,76 @@ int parameter_address_taken_before_axiom_is_not_flagged(char *p)
 	unsafe_assume_pointer_nonnull(p);
 	return (*holder)[0];
 }
+
+/* The same call once the path proves the argument nonnull. */
+static int nonnull_first_byte(const char *s) __attribute__((nonnull(1)));
+static int nonnull_first_byte(const char *s) { return s[0]; }
+int passes_checked_pointer(const char *maybe)
+{
+	if (!maybe)
+		return 0;
+	return nonnull_first_byte(maybe);
+}
+
+/* A nonnull parameter the body never changes stays nonnull for every
+ * call that forwards it. */
+static int forwards_declared(const char *s) __attribute__((nonnull(1)));
+static int forwards_declared(const char *s)
+{
+	return nonnull_first_byte(s);
+}
+
+/* main's argv points to argc + 1 pointers (C11 5.1.2.2.1), so passing it
+ * on unchanged meets a nonnull parameter. */
+static int takes_argv(int argc, char **argv) __attribute__((nonnull(2)));
+static int takes_argv(int argc, char **argv) { return argc > 0 && argv[0] != 0; }
+int main(int argc, char **argv)
+{
+	return takes_argv(argc, argv);
+}
+
+/* Stores into a _Nonnull field: a checked value, and a nonnull parameter. */
+struct nonnull_holder { char **_Nonnull words; };
+void stores_checked(struct nonnull_holder *h, char **maybe) __attribute__((nonnull(1)));
+void stores_checked(struct nonnull_holder *h, char **maybe)
+{
+	if (maybe) h->words = maybe;
+}
+void stores_declared(struct nonnull_holder *h, char **words) __attribute__((nonnull(1, 2)));
+void stores_declared(struct nonnull_holder *h, char **words)
+{
+	h->words = words;
+}
+
+/* An initializer list that gives the _Nonnull field a proven value. */
+struct nonnull_pair { char **_Nonnull words; int n; };
+int inits_checked(char **words) __attribute__((nonnull(1)));
+int inits_checked(char **words)
+{
+	struct nonnull_pair p = { words, 1 };
+	return p.n;
+}
+
+struct union_record {
+	int header;
+	union {
+		int tag;
+		struct { int first, second; } payload;
+	};
+};
+
+int fixed_union_member(struct union_record *record)
+{
+	if (!record) return 0;
+	return record->payload.second;
+}
+
+static const struct {
+	char text[4];
+} byte_fields[] = { { "one" }, { "two" } };
+
+char byte_aligned_field(unsigned row, unsigned column)
+{
+	if (row >= 2 || column >= 4) return 0;
+	return byte_fields[row].text[column];
+}

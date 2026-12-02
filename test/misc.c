@@ -13,6 +13,7 @@
 #include <signal.h>
 #include <libgen.h>
 #include <locale.h>
+#include <limits.h>
 #include <assert.h>
 #include <unistd.h>
 #include <sched.h>
@@ -119,9 +120,9 @@ static void test_sched(void)
 			param.sched_priority = -1;
 			CHECK(sched_getparam(0, &param) == 0 && param.sched_priority == max);
 		}
+		CHECK(sched_rr_get_interval(0, &interval) == 0);
+		if (rr_ok) CHECK(interval.tv_sec == 0 && interval.tv_nsec > 0);
 	}
-	CHECK(sched_rr_get_interval(0, &interval) == 0);
-	CHECK(interval.tv_sec == 0 && interval.tv_nsec > 0);
 	errno = 0;
 	CHECK(sched_get_priority_max(-1) == -1 && errno == EINVAL);
 	param.sched_priority = 0;
@@ -506,7 +507,7 @@ static void test_locale(void)
 	CHECK(lc != NULL);
 	CHECK(lc && !strcmp(lc->decimal_point, "."));
 	CHECK(lc && !strcmp(lc->thousands_sep, ""));
-	CHECK(lc && lc->frac_digits == 127);
+	CHECK(lc && lc->frac_digits == CHAR_MAX);
 }
 
 /* ---- exit/atexit ---- */

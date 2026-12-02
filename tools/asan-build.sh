@@ -640,6 +640,8 @@ not_native()
 	case $1 in
 	posix-dl-darwin)
 		echo "loads Mach-O dylib fixtures (test/dl-darwin-fixtures/) that only the PLATFORM=darwin build produces, through src/dlfcn/darwin/plat_dlfcn.c, which this NT-backend build does not compile. Covered by the macOS CI legs" ;;
+	posix-dl-linux|posix-realtime-linux|posix-signal-fault-linux)
+		echo "exercises the Linux backend and its fixtures in the native Linux CI job" ;;
 	fork-fds)
 		echo "checks that fork() and waitpid() leave each descriptor naming the same kernel object, the POSIX backends' invariant. The NT backend this build links re-duplicates every handle around the clone on purpose (RtlCloneUserProcess copies only inheritable handles; see src/process/fork.c), and here the child's fstat() of the duplicated pipe handles does not match the parent's (measured in CI), so the test would assert a POSIX property against NT's handle model as this shim presents it. Covered natively on Linux and macOS, and by the real-Windows legs" ;;
 	posix-dl)
@@ -813,7 +815,8 @@ link_one() {
 	l_exe="$OBJ/test/$l_n"
 	# $SAN/$LTOFLAGS/$TINC/$LINKFLAGS/$SHIMOBJS/$LIBOBJS are flag and object lists.
 	# shellcheck disable=SC2086
-	if $CC $SAN $LTOFLAGS -g -O1 -std=c99 -nostdinc -fno-builtin -D_XOPEN_SOURCE=700 -D_GNU_SOURCE \
+	# Use the same backend predefines for the library and test sources.
+	if $CC $SAN $LTOFLAGS -g -O1 -std=c99 -nostdinc -fno-builtin -U__linux__ -D_XOPEN_SOURCE=700 -D_GNU_SOURCE \
 	     -D_SPICULE_NATIVE_BUILD -w \
 	     $TINC $LINKFLAGS "$srcdir/$l_t" $SHIMOBJS $LIBOBJS -o "$l_exe" \
 	     2> "$l_exe.link.err"; then
@@ -876,6 +879,10 @@ while IFS="$(printf '\t')" read -r idx n t; do
 		aopts=detect_leaks=$LEAKS
 		case $n in
 		malloc|posix-alloc) aopts=$aopts,allocator_may_return_null=1 ;;
+		# This test deliberately triggers a hardware SIGSEGV in a child
+		# and checks the signal in its wait status. Let the kernel deliver
+		# it without ASan replacing the child's signal death with exit(1).
+		posix-signal-fault-linux) aopts=$aopts,handle_segv=0 ;;
 		esac
 		if ASAN_OPTIONS=$aopts UBSAN_OPTIONS=print_stacktrace=1 \
 		   timeout 120 "$exe" > "$exe.out" 2>&1 < /dev/null; then

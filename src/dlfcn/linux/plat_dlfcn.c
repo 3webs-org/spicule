@@ -217,8 +217,11 @@
 #include "libc.h"
 #include "plat_dlfcn.h"
 #include "unsafe_pointer.h"
+#include "util.h"
 #include "ownership_stubs.h"
 
+static int table_bytes(size_t count, size_t element_size, size_t *out)
+    __attribute__((nonnull(3)));
 static int table_bytes(size_t count, size_t element_size, size_t *out)
 {
 	if (element_size && count > (size_t)-1 / element_size) return -1;
@@ -734,6 +737,8 @@ static char err_buf[256];
 static unsigned long err_seq;
 
 static void seterr(const char *fmt, ...)
+    __attribute__((nonnull(1)));
+static void seterr(const char *fmt, ...)
 {
 	static const char fallback[] = "dynamic loader error";
 	va_list ap;
@@ -774,8 +779,8 @@ static const char main_handle_token;
  * "THREAD SAFETY" banner above for why pthread_once() specifically, not
  * a hand-rolled mutex. */
 static int self_symtab_ready;      /* 0 = not attempted, 1 = ready, -1 = failed permanently */
-static Elf_Sym *self_syms;
-static char *self_strs;
+static Elf_Sym *self_syms withtok(heap_allocated);
+static char *self_strs withtok(heap_allocated);
 static size_t self_nsyms;
 static pthread_once_t self_symtab_once = PTHREAD_ONCE_INIT;
 
@@ -848,11 +853,10 @@ static void self_symtab_load_once(void)
 		}
 		strtab_sh = &shdrs[symtab_sh->sh_link];
 		nsyms = symtab_sh->sh_size / sizeof(Elf_Sym);
-		Elf_Sym *syms = malloc(symtab_sh->sh_size);
-		char *strs = malloc(strtab_sh->sh_size);
+		Elf_Sym *syms withtok(heap_allocated);
+		char *strs withtok(heap_allocated);
 
-		if (!syms || !strs) {
-			free(syms); free(strs);
+		if (!__util_malloc2(syms, symtab_sh->sh_size, strs, strtab_sh->sh_size)) {
 			seterr("dlopen: out of memory reading own symbol/string table");
 			goto fail;
 		}
@@ -970,6 +974,10 @@ static Elf_Dyn *find_dyn_ptr(Elf_Dyn *dyn, int64_t tag)
  * below) to use is not the same thing as visible to an outside caller
  * (or a dependent object) through dlsym()/symbol resolution. */
 static void *resolve_export(struct dlobj *obj, const char *name)
+    __attribute__((nonnull(1)));
+static void *resolve_export(struct dlobj *obj, const char *name)
+    __attribute__((nonnull(1)));
+static void *resolve_export(struct dlobj *obj, const char *name)
 {
 	size_t i;
 	for (i = 1; i < obj->dynsym_count; i++) {
@@ -1002,6 +1010,10 @@ static void *resolve_export(struct dlobj *obj, const char *name)
  * only so a hand-crafted or malformed circular DT_NEEDED chain fails
  * loudly (falls through to resolve_main_symbol()'s own "not found") in
  * stead of exhausting the stack. */
+static void *resolve_via_deps(struct dlobj *obj, const char *name, int depth)
+    __attribute__((nonnull(1)));
+static void *resolve_via_deps(struct dlobj *obj, const char *name, int depth)
+    __attribute__((nonnull(1)));
 static void *resolve_via_deps(struct dlobj *obj, const char *name, int depth)
 {
 	size_t i;
@@ -1200,6 +1212,8 @@ __asm__(
  * mapping) and before any relocation is applied (R_AARCH64_TLSDESC
  * relocations need obj->tls_module_id already assigned). Returns 0 on
  * success, -1 on failure (caller sets the sticky error). */
+static int setup_object_tls(struct dlobj *obj, const Elf_Phdr *pt_tls)
+    __attribute__((nonnull(1, 2)));
 static int setup_object_tls(struct dlobj *obj, const Elf_Phdr *pt_tls)
 {
 	unsigned long data_align = pt_tls->p_align > 16 ? pt_tls->p_align : 16;
@@ -1644,6 +1658,8 @@ static int apply_irelative_table(struct dlobj *obj, uint64_t tbl_vaddr, uint64_t
  * exactly once, at the end of the one load_object() call that created
  * it. */
 static void run_ctors(struct dlobj *obj, Elf_Dyn *dyn)
+    __attribute__((nonnull(1, 2)));
+static void run_ctors(struct dlobj *obj, Elf_Dyn *dyn)
 {
 	Elf_Dyn *d_init = find_dyn_ptr(dyn, DT_INIT);
 	Elf_Dyn *d_init_array = find_dyn_ptr(dyn, DT_INIT_ARRAY);
@@ -2002,7 +2018,9 @@ static struct dlobj *load_object(const char *file withtok(null_terminated), int 
 		if (ph->p_type != PT_LOAD) continue;
 
 		vstart = pgdown(ph->p_vaddr);
-		filelen = pgup((ph->p_vaddr - vstart) + ph->p_filesz);
+		/* A BSS-only segment may start partway into a page, but
+		 * it has no file-backed pages, including that first page. */
+		filelen = ph->p_filesz ? pgup((ph->p_vaddr - vstart) + ph->p_filesz) : 0;
 		memend = pgup((ph->p_vaddr - vstart) + ph->p_memsz);
 		/* Same bias+vaddr reconstruction as ADDR() -- see
 		 * apply_one_irelative() below -- just not spelled through that
@@ -2059,7 +2077,11 @@ static struct dlobj *load_object(const char *file withtok(null_terminated), int 
 	{
 		/* ADDR() reconstruction -- see apply_one_irelative() below. */
 		Elf_Dyn *dyn = unsafe_assume_valid_pointer(ADDR(obj, pt_dynamic->p_vaddr));
-		Elf_Dyn *d_hash = find_dyn_ptr(dyn, DT_HASH);
+		Elf_Dyn *d_hash;
+		/* The image's mmap() base is nonzero and p_vaddr lies inside
+		 * the mapping, so their sum is too. */
+		unsafe_assume_pointer_nonnull(dyn);
+		d_hash = find_dyn_ptr(dyn, DT_HASH);
 		Elf_Dyn *d_symtab = find_dyn_ptr(dyn, DT_SYMTAB);
 		Elf_Dyn *d_strtab = find_dyn_ptr(dyn, DT_STRTAB);
 		Elf_Dyn *d_syment = find_dyn_ptr(dyn, DT_SYMENT);

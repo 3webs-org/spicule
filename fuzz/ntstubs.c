@@ -42,6 +42,7 @@
 #include <poll.h>
 #include "libc.h"
 #include "afd.h"
+#include "plat_signal.h"
 
 extern long syscall(long, ...);
 extern void *__interceptor_malloc(size_t);
@@ -540,10 +541,7 @@ struct ofile {
 	ULONG event_type;            /* OF_EVENT */
 	int event_state;             /* OF_EVENT */
 	LONG mutant_state;           /* OF_MUTANT: NT count, 1 when unowned */
-	/* OF_SOCKET: `fd` above is the real host AF_INET/SOCK_STREAM socket
-	 * -- src/socket/socket.c validates the family/type/protocol before
-	 * __afd_open() is ever reached, so every \Device\Afd\Endpoint open
-	 * this file sees is for exactly that pair.  A LISTENING endpoint's
+	/* OF_SOCKET: `fd` above is a real host IPv4 socket. A listening endpoint's
 	 * pending-accept queue is the only extra state the driver side
 	 * needs: IOCTL_AFD_WAIT_FOR_LISTEN does a real accept(2) and parks
 	 * the result here under an incrementing sequence number;
@@ -1682,7 +1680,8 @@ static ACCESS_MASK map_generic(ACCESS_MASK a)
 }
 
 static NTSTATUS do_create(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES oa,
-                          PIO_STATUS_BLOCK io, ULONG attrs, ULONG disposition, ULONG options)
+                          PIO_STATUS_BLOCK io, ULONG attrs, ULONG disposition,
+                          ULONG options, const void *ea, ULONG ealen)
 {
 	struct vpath vp;
 	struct vnode *node;
@@ -1736,14 +1735,18 @@ static NTSTATUS do_create(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES oa
 	}
 
 	if (vp.afddev) {
-		/* A fresh AF_INET/SOCK_STREAM endpoint -- see the ofile
-		 * comment for why nothing from the EA buffer (whichever of
-		 * the two AFD_OPEN_PACKET/AFD_CREATE_PACKET shapes it is)
-		 * needs reading: src/socket/socket.c has already rejected
-		 * every other domain/type/protocol before __afd_open() is
-		 * ever called, so the pair is fixed by construction. */
+		/* Both AFD packet formats begin with the endpoint flags. */
 		#define SYS_socket 41
-		int hostfd = (int)syscall(SYS_socket, AF_INET, SOCK_STREAM, 0);
+		const size_t packet_offset = AFD_EA_HEADER_SIZE + AFD_EA_NAME_LEN + 1;
+		const unsigned char *bytes = ea;
+		uint32_t endpoint_flags;
+		int hostfd, type;
+		if (!bytes || ealen < packet_offset + sizeof endpoint_flags ||
+		    memcmp(bytes + AFD_EA_HEADER_SIZE, AFD_EA_NAME, AFD_EA_NAME_LEN + 1))
+			return STATUS_INVALID_PARAMETER;
+		memcpy(&endpoint_flags, bytes + packet_offset, sizeof endpoint_flags);
+		type = endpoint_flags & AFD_ENDPOINT_CONNECTIONLESS ? SOCK_DGRAM : SOCK_STREAM;
+		hostfd = (int)syscall(SYS_socket, AF_INET, type, 0);
 		if (hostfd < 0) return STATUS_INSUFFICIENT_RESOURCES;
 		f = vmalloc(sizeof *f);
 		if (!f) { syscall(SYS_close, hostfd); return STATUS_NO_MEMORY; }
@@ -1861,7 +1864,7 @@ NTSTATUS NTAPI NtCreateFile(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES 
 {
 	NTSTATUS st;
 	(void)alloc; (void)share;
-	st = do_create(out, access, oa, io, attrs, disposition, options);
+	st = do_create(out, access, oa, io, attrs, disposition, options, ea, ealen);
 	if (NT_SUCCESS(st) && io && io->Information == FILE_CREATED && ea && ealen >= 19) {
 		__NT_FILE_FULL_EA_INFORMATION *x = ea;
 		if (x->EaNameLength == 6 && x->EaValueLength == 4 &&
@@ -1882,7 +1885,7 @@ NTSTATUS NTAPI NtOpenFile(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES oa
                           PIO_STATUS_BLOCK io, ULONG share, ULONG options)
 {
 	(void)share;
-	return do_create(out, access, oa, io, 0, FILE_OPEN, options);
+	return do_create(out, access, oa, io, 0, FILE_OPEN, options, NULL, 0);
 }
 
 NTSTATUS NTAPI NtQueryEaFile(HANDLE h, PIO_STATUS_BLOCK io, PVOID buf,
@@ -4160,7 +4163,7 @@ int __sig_try_deliver_remote(int pid, int sig)
 	(void)sig;
 	return 0;
 }
-int __sig_try_deliver_remote_info(int pid, int sig, const void *info)
+int __sig_try_deliver_remote_info(int pid, int sig, const siginfo_t *info)
 {
 	(void)pid;
 	(void)sig;
@@ -4242,7 +4245,7 @@ NTSTATUS NTAPI NtFsControlFile(HANDLE h, HANDLE ev, PIO_APC_ROUTINE apc, PVOID a
  * src/socket/afdsupport.c's __afd_ioctl(): every AFD request (bind,
  * listen, connect, accept, send, recv, select/poll, disconnect,
  * getsockname) goes through NtDeviceIoControlFile below, against the real
- * host AF_INET/SOCK_STREAM socket __afd_open() already created. Requests
+ * host IPv4 socket __afd_open() already created. Requests
  * and replies are read/written through afd.h's own AFD_*_OFF_* byte
  * offsets, the same ones src/socket/'s request builders use, so this
  * parses exactly what the library sends rather than a second guessed
@@ -4902,6 +4905,7 @@ NTSTATUS NTAPI NtReleaseSemaphore(HANDLE handle, LONG release,
 #define H_PROT_READ  0x1
 #define H_PROT_WRITE 0x2
 #define H_PROT_EXEC  0x4
+#define H_MAP_SHARED    0x01
 #define H_MAP_PRIVATE   0x02
 #define H_MAP_FIXED     0x10
 #define H_MAP_ANONYMOUS 0x20
@@ -5207,9 +5211,8 @@ NTSTATUS NTAPI NtUnlockVirtualMemory(HANDLE proc, PVOID *base, SIZE_T *size, ULO
  * Real memory with real per-page ASan bookkeeping, same as the anon-VM
  * stubs; where it's NOT faithful to NT:
  *
- *   - No cross-process sharing: a second view of the same section
- *     doesn't observe a first view's writes. Nothing measured against
- *     this library opens a section from two processes.
+ *   - A fork shares an inherited writable view. A separately mapped
+ *     view of the same section sees writes after they are copied back.
  *   - No file-access-mode enforcement: mman.c's own O_ACCMODE check
  *     (before map_file() is called) already rejects the one case that
  *     matters (MAP_SHARED+PROT_WRITE on a read-only descriptor), so no
@@ -5228,6 +5231,8 @@ static struct ntstub_section ntstub_sections[NTSTUB_SECTION_MAX];
 /* Section handles live in their own tagged range, well clear of
  * vhandles[]'s 1..VFS_HANDLES so of_get() can never alias one. */
 #define NTSTUB_SECTION_BASE 0x40000000L
+
+NOTIMPL(NtOpenSection, (PHANDLE a, ACCESS_MASK b, POBJECT_ATTRIBUTES c))
 
 NTSTATUS NTAPI NtCreateSection(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES oa,
                                LARGE_INTEGER *maxsize, ULONG prot, ULONG alloc, HANDLE file)
@@ -5263,6 +5268,9 @@ NTSTATUS NTAPI NtMapViewOfSection(HANDLE section, HANDLE proc, PVOID *base, ULON
 	long long off = secoff ? *secoff : 0;
 	size_t want, avail, page = 4096, rounded;
 	long r;
+	/* Private writable views use PAGE_WRITECOPY or PAGE_EXECUTE_WRITECOPY. */
+	int writable_shared = win32prot == PAGE_READWRITE || win32prot == PAGE_EXECUTE_READWRITE;
+	int flags = (writable_shared ? H_MAP_SHARED : H_MAP_PRIVATE) | H_MAP_ANONYMOUS;
 	int i;
 	(void)proc; (void)zb; (void)commit; (void)inherit; (void)alloctype;
 	if (!s || !base || !viewsize) return STATUS_INVALID_PARAMETER;
@@ -5274,7 +5282,7 @@ NTSTATUS NTAPI NtMapViewOfSection(HANDLE section, HANDLE proc, PVOID *base, ULON
 	if (!rounded) rounded = page;
 
 	r = syscall(SYS_mmap, (long)*base, (long)rounded, H_PROT_READ | H_PROT_WRITE,
-	            (long)(H_MAP_PRIVATE | H_MAP_ANONYMOUS | (*base ? H_MAP_FIXED : 0)), -1L, 0L);
+	            (long)(flags | (*base ? H_MAP_FIXED : 0)), -1L, 0L);
 	if (ntstub_mmap_failed(r)) return STATUS_NO_MEMORY;
 
 	if (want && s->v->data) {
@@ -5289,12 +5297,7 @@ NTSTATUS NTAPI NtMapViewOfSection(HANDLE section, HANDLE proc, PVOID *base, ULON
 		ntstub_views[i].size = rounded;
 		ntstub_views[i].v = s->v;
 		ntstub_views[i].off = off;
-		/* Only these two Win32Protect values name a genuine MAP_SHARED
-		 * writer (src/mman/mman.c's prot_to_view()); PAGE_WRITECOPY /
-		 * PAGE_EXECUTE_WRITECOPY are MAP_PRIVATE, whose writes
-		 * mmap.html requires never reach the object. */
-		ntstub_views[i].writable_shared =
-			(win32prot == PAGE_READWRITE || win32prot == PAGE_EXECUTE_READWRITE);
+		ntstub_views[i].writable_shared = writable_shared;
 		break;
 	}
 	*base = (void *)r;

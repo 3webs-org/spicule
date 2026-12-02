@@ -20,10 +20,8 @@
  * `socket(AF_INET6, ...)` compiles and fails at runtime with
  * EAFNOSUPPORT rather than at compile time.
  *
- * sendto()/recvfrom() reduce entirely to send()/recv() on a connected
- * socket; every SOCK_DGRAM socket this project can produce is used
- * connected, so an unconnected socket supplying its destination per-call
- * remains out of scope.
+ * Linux, Darwin and Wine support per-message AF_INET datagram addressing
+ * and SO_RCVTIMEO. Native NT supports the connected socket interface.
  */
 #ifndef _SYS_SOCKET_H
 #define _SYS_SOCKET_H

@@ -18,7 +18,7 @@
 #include <string.h>
 
 struct slot {
-	char *key;	/* NULL: empty; (char *)-1 unused here, no tombstones needed (no delete op) */
+	char *never_null key;	/* NULL: empty; (char *)-1 unused here, no tombstones needed (no delete op) */
 	void *data;
 	unsigned long h;
 	int used;

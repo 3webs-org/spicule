@@ -862,9 +862,9 @@ static void test_pthread_specific_key(void)
  * pthread_setcanceltype() are required to be async-cancel-safe.  Keep the
  * asynchronous redirect probe out of every other POSIX interface: cancelling
  * inside one of those has undefined behaviour and can strand that interface's
- * private state instead of measuring context redirection.  This direct,
- * alertable NT wait still leaves the target suspended inside a syscall when
- * pthread_cancel() redirects it, which is the boundary the probe needs. */
+ * private state instead of measuring context redirection. NT also
+ * exercises redirection from a direct alertable syscall. */
+#ifdef _WIN32
 typedef int NTSTATUS;
 typedef long long LARGE_INTEGER;
 #ifdef __i386__
@@ -873,6 +873,7 @@ typedef long long LARGE_INTEGER;
 #define NTAPI
 #endif
 NTSTATUS NTAPI NtDelayExecution(unsigned char, LARGE_INTEGER *);
+#endif
 
 static int cleanup_ran;
 static volatile int async_cleanup_ran;
@@ -933,13 +934,19 @@ static void async_cleanup_handler(void *arg)
 
 static void *async_cancel_start(void *arg)
 {
+#ifdef _WIN32
 	LARGE_INTEGER delay = -10000; /* 1 ms, in relative 100 ns units */
+#endif
 	(void)arg;
 	CHECK(pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL) == 0);
 	pthread_cleanup_push(async_cleanup_handler, NULL);
 	CHECK(sem_post(&async_cancel_ready) == 0);
 	for (;;)
+#ifdef _WIN32
 		NtDelayExecution(1, &delay);
+#else
+		__asm__ volatile ("" ::: "memory");
+#endif
 	pthread_cleanup_pop(0);
 	return NULL;
 }

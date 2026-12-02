@@ -105,6 +105,9 @@ static int run(const char *path, char *const *args)
 	int out, err;
 	int s1, s2, pid, status;
 
+	printf("util-timeutil: running %s %s\n", args[0], args[1] ? args[1] : "");
+	fflush(stdout);
+
 	out = open(OUTFILE, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	err = open(ERRFILE, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	if (out < 0 || err < 0) { if (out >= 0) close(out); if (err >= 0) close(err); return -1; }

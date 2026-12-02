@@ -56,11 +56,12 @@ struct tablist {
  * <= 0, or a list that is not strictly ascending -- refused rather than
  * silently reordered or clamped, this project's usual rule for a
  * grammar with no defined fallback. */
-int __util_tablist_parse(const char *spec, struct tablist *out) __attribute__((nonnull(1, 2)));
+out_on_success
+int __util_tablist_parse(const char *spec, struct tablist *out out_only) __attribute__((nonnull(1, 2)));
 
 /* Releases stops[] (a no-op, safely, for the single-interval case where
  * it is already NULL). */
-void __util_tablist_free(struct tablist *tl) __attribute__((nonnull(1)));
+void __util_tablist_free(struct tablist *tl consume(heap_allocated)) __attribute__((nonnull(1)));
 
 /* The column a <tab> typed at 1-based column `col` lands on: the
  * smallest tab-stop column strictly greater than `col`.  Always exists

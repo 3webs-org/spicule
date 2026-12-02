@@ -145,6 +145,8 @@ __wraps static unsigned long long path_hash(const char *s)
 }
 
 static int registry_lock(__plat_handle_t *out)
+    __attribute__((nonnull(1)));
+static int registry_lock(__plat_handle_t *out)
 {
 	char *dir = dir_path();
 	char name[80];
@@ -218,14 +220,13 @@ static int find_by_key(key_t key, struct sem_meta *m)
 	free(dir);
 	if (!d) return -1;
 	while ((e = readdir(d))) {
+		char *end;
+		long long parsed = strtoll(e->d_name, &end, 10);
 		int id;
-		size_t len = strlen(e->d_name);
-		const char *suffix = ".meta";
-		size_t slen = strlen(suffix);
 		struct sem_meta cand;
-		if (len <= slen || strcmp(e->d_name + len - slen, suffix) != 0) continue;
-		id = atoi(e->d_name);
-		if (id <= 0) continue;
+		if (parsed <= 0 || parsed > INT_MAX || strcmp(end, ".meta") != 0)
+			continue;
+		id = (int)parsed;
 		if (read_meta(id, &cand) < 0) continue;
 		if (!cand.removed && cand.key == key) { found = id; if (m) *m = cand; break; }
 	}
@@ -242,7 +243,7 @@ int semget(key_t key, int nsems, int semflg)
 
 	if (nsems < 0 || nsems > SEM_NSEMS_LIMIT) { errno = EINVAL; return -1; }
 	if (ensure_dir() < 0) return -1;
-	if (registry_lock(&lock) < 0) return -1;
+	if (registry_lock(&lock) < 0 || !lock) return -1;
 
 	if (key != IPC_PRIVATE) {
 		int existing = find_by_key(key, &m);
@@ -279,15 +280,32 @@ int semget(key_t key, int nsems, int semflg)
 	if (ctrfd < 0) { free(ctrpath); __plat_named_mutant_release(lock); return -1; }
 	{
 		char buf[16];
-		ssize_t got = read(ctrfd, buf, sizeof buf - 1);
-		if (got < 0) got = 0;
-		buf[got] = 0;
-		id = atoi(buf);
-		if (id <= 0) id = 1;
+		ssize_t got = read(ctrfd, buf, sizeof buf);
+		char *end;
+		long long parsed = 1;
+		int error = 0;
+		if (got < 0) {
+			error = errno ? errno : EIO;
+		} else if ((size_t)got == sizeof buf) {
+			error = EIO;
+		} else if (got > 0) {
+			buf[got] = 0;
+			parsed = strtoll(buf, &end, 10);
+			if (end != buf + got || parsed <= 0) error = EIO;
+			else if (parsed > INT_MAX) error = ENOSPC;
+		}
+		if (error) {
+			(void)close(ctrfd);
+			free(ctrpath);
+			__plat_named_mutant_release(lock);
+			errno = error;
+			return -1;
+		}
+		id = (int)parsed;
 	}
 	{
 		char buf[16];
-		int n = snprintf(buf, sizeof buf, "%d", id + 1);
+		int n = snprintf(buf, sizeof buf, "%lld", (long long)id + 1);
 		lseek(ctrfd, 0, SEEK_SET);
 		if (n > 0 && (size_t)n < sizeof buf &&
 		    write(ctrfd, buf, (size_t)n) != n) {
@@ -367,7 +385,7 @@ int semop(int semid, struct sembuf *sops, size_t nsops)
 	for (i = 0; i < nsops; i++) if (sops[i].sem_flg & IPC_NOWAIT) nowait = 1;
 
 	for (;;) {
-		if (registry_lock(&lock) < 0) return -1;
+		if (registry_lock(&lock) < 0 || !lock) return -1;
 		if (read_meta(semid, &m) < 0 || m.removed) {
 			__plat_named_mutant_release(lock);
 			errno = EINVAL;
@@ -396,7 +414,7 @@ int semctl(int semid, int semnum, int cmd, ...)
 	va_list ap;
 	int result;
 
-	if (registry_lock(&lock) < 0) return -1;
+	if (registry_lock(&lock) < 0 || !lock) return -1;
 	if (read_meta(semid, &m) < 0 || m.removed) {
 		__plat_named_mutant_release(lock);
 		errno = EINVAL;

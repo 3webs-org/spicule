@@ -54,6 +54,12 @@ struct __pthread {
 	int sched_policy;
 	int sched_priority;
 	sigset_t sigmask;
+	/* Signals sent before this thread had TLS to run a handler with:
+	 * counted per signal by signal_apc(), raised by thread_entry() once
+	 * it can. A count, not a set, so no instance is lost. Only this
+	 * thread touches it (an APC runs on its target), and only before TLS
+	 * exists, so no atomics are needed. */
+	unsigned early_signals[_NSIG];
 	struct __pthread_cleanup *cleanup;
 	/* Allocated by pthread_setspecific(), released by
 	 * __pthread_run_specific_destructors() -- marking the field lets
@@ -61,6 +67,11 @@ struct __pthread {
 	 * leak (same idiom as src/util/join.c's struct jline fields). */
 	struct __pthread_specific *specific withtok(heap_allocated);
 };
+
+/* Set by pthread_signal.c the first time it counts an early signal, so
+ * thread_entry() raises them without linking the signal code into a
+ * program that never sends one. */
+extern void (*__pthread_raise_early_signals)(struct __pthread *);
 
 extern __thread struct __pthread *__pthread_self_control;
 struct __pthread *__pthread_current(void);
@@ -83,6 +94,10 @@ void __pthread_cancel_unsafe_leave(void);
 int __pthread_cancel_unsafe_active(pthread_t);
 void __pthread_cancel_defer_enter(void);
 void __pthread_cancel_defer_leave(void);
+void __pthread_shared_lock(volatile int *guard) __attribute__((nonnull(1)));
+void __pthread_shared_unlock(volatile int *guard) __attribute__((nonnull(1)));
+#define PTHREAD_SHARED_POLL_TICKS 100000LL /* 10 ms */
+#define PTHREAD_SHARED_WAIT_LIMIT_TICKS 1000000LL /* 100 ms */
 
 #endif
 

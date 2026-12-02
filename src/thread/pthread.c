@@ -109,6 +109,8 @@ void __pthread_cleanup_pop(struct __pthread_cleanup *cleanup, int execute)
 }
 
 static void finish(struct __pthread *self, void *result)
+    __attribute__((nonnull(1)));
+static void finish(struct __pthread *self, void *result)
 {
 	int detached;
 	int last;
@@ -143,10 +145,14 @@ static unsigned __PLAT_APC_CALL thread_entry(void *argument)
 	 * than from pthread_create(). */
 	__plat_thread_tls_fixup();
 	__pthread_adopt_current(self);
+	if (__pthread_raise_early_signals) __pthread_raise_early_signals(self);
 	result = self->start(self->argument);
 	finish(self, result);
+	__plat_thread_tls_release();
 	return 0;
 }
+
+void (*__pthread_raise_early_signals)(struct __pthread *);
 
 void __pthread_adopt_current(struct __pthread *self)
 {
@@ -308,6 +314,7 @@ _Noreturn void pthread_exit(void *result)
 {
 	struct __pthread *self = __pthread_current();
 	if (self) finish(self, result);
+	__plat_thread_tls_release();
 	__plat_thread_terminate_self();
 }
 

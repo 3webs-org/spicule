@@ -40,6 +40,8 @@ static int component(const char **pp, const char **start) // NOLINT(bugprone-eas
 }
 
 static int same(const char *s, int n, const char *word)
+    __attribute__((nonnull(3)));
+static int same(const char *s, int n, const char *word)
 {
 	int i;
 	if (strlen(word) != (size_t)n) return 0;

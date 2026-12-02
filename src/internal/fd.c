@@ -43,8 +43,8 @@ int __fd_limit = FD_MAX;
  * consumer is the NT __fd_runtime_data()/__fd_init() pair
  * (src/internal/nt/plat_fd_init.c), which already owns the RuntimeData
  * blob this mask rides in as a trailer. */
-static sigset_t pending_sigmask;
-static int pending_sigmask_set;
+static __thread sigset_t pending_sigmask;
+static __thread int pending_sigmask_set;
 
 void __spawn_set_pending_sigmask(const sigset_t *mask)
 {

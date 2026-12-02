@@ -73,8 +73,12 @@ void *reallocarray(void *p consume_if_nonnull_return(heap_allocated), size_t cou
  * heap block, and the pair (returned pointer, real block) is remembered
  * in a small list so that free can hand the real block back.  Aligned
  * allocation is rare enough that a list is the right structure. */
-struct aligned_rec { void *user, *base; struct aligned_rec *next; };
-static struct aligned_rec *aligned_list;
+struct aligned_rec {
+	void *user;
+	void *base withtok(heap_allocated);
+	struct aligned_rec *next;
+};
+static struct aligned_rec *aligned_list withtok(heap_allocated);
 
 int posix_memalign(void **res, size_t align, size_t len)
 {

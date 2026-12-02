@@ -87,10 +87,18 @@ void awk_lex_init(struct awk_lexer *lx, const char *src)
 	lx->prevtype = T_NEWLINE; /* start-of-program: '/' means ERE, same as after any statement terminator */
 }
 
+static int peekc(struct awk_lexer *lx)
+    __attribute__((nonnull(1)));
 static int peekc(struct awk_lexer *lx) { return lx->pos < lx->len ? (unsigned char)lx->src[lx->pos] : -1; }
+static int peekc2(struct awk_lexer *lx)
+    __attribute__((nonnull(1)));
 static int peekc2(struct awk_lexer *lx) { return lx->pos + 1 < lx->len ? (unsigned char)lx->src[lx->pos + 1] : -1; }
+static int getc_(struct awk_lexer *lx)
+    __attribute__((nonnull(1)));
 static int getc_(struct awk_lexer *lx) { return lx->pos < lx->len ? (unsigned char)lx->src[lx->pos++] : -1; }
 
+static void lex_err(struct awk_lexer *lx, const char *msg)
+    __attribute__((nonnull(1)));
 static void lex_err(struct awk_lexer *lx, const char *msg)
 {
 	lx->err = 1;
@@ -101,6 +109,8 @@ static void lex_err(struct awk_lexer *lx, const char *msg)
  * newline continuations. Stops at a real newline, EOF, or the start of
  * a token -- it does not consume the newline itself, since that is a
  * real token this lexer returns. */
+static void skip_filler(struct awk_lexer *lx)
+    __attribute__((nonnull(1)));
 static void skip_filler(struct awk_lexer *lx)
 {
 	for (;;) {
@@ -113,19 +123,6 @@ static void skip_filler(struct awk_lexer *lx)
 		if (c == '\\' && peekc2(lx) == '\r' && lx->pos + 2 < lx->len && lx->src[lx->pos + 2] == '\n') { lx->pos += 3; continue; }
 		break;
 	}
-}
-
-static char *dupn(const char *s, size_t n)
-{
-	char *r;
-	size_t bytes;
-	if (!__util_size_add(n, 1, &bytes)) return NULL;
-	r = malloc(bytes);
-	if (!r) return NULL;
-	unsafe_assume_readable_span(s, n);
-	memcpy(r, s, n);
-	r[n] = 0;
-	return r;
 }
 
 /* Grows *buf and *cap by at least one byte for *n to write into; returns 0
@@ -157,12 +154,16 @@ static int growbuf(char **buf, size_t *cap, size_t n)
  * byte" pairing that scan_string()/scan_ere() below would otherwise
  * repeat at every one of their own append sites. */
 static int scan_putc(struct awk_lexer *lx, char **buf, size_t *cap, size_t *n, char c)
+    __attribute__((nonnull(1, 2, 4)));
+static int scan_putc(struct awk_lexer *lx, char **buf, size_t *cap, size_t *n, char c)
 {
 	if (!growbuf(buf, cap, *n + 1)) { lex_err(lx, "awk: out of memory"); return 0; }
 	(*buf)[(*n)++] = c;
 	return 1;
 }
 
+static int scan_number(struct awk_lexer *lx, struct awk_token *out)
+    __attribute__((nonnull(1, 2)));
 static int scan_number(struct awk_lexer *lx, struct awk_token *out)
 {
 	size_t start = lx->pos;
@@ -188,7 +189,6 @@ static int scan_number(struct awk_lexer *lx, struct awk_token *out)
 	}
 	n = lx->pos - start;
 	if (n >= sizeof small) n = sizeof small - 1;
-	unsafe_assume_writable_span(small, n);
 	unsafe_assume_readable_span(lx->src + start, n);
 	memcpy(small, lx->src + start, n);
 	small[n] = 0;
@@ -198,6 +198,8 @@ static int scan_number(struct awk_lexer *lx, struct awk_token *out)
 	return 1;
 }
 
+static int scan_string(struct awk_lexer *lx, struct awk_token *out)
+    __attribute__((nonnull(1)));
 static int scan_string(struct awk_lexer *lx, struct awk_token *out)
 {
 	char *buf = NULL;
@@ -254,6 +256,8 @@ static int scan_string(struct awk_lexer *lx, struct awk_token *out)
 	return 1;
 }
 
+static int scan_ere(struct awk_lexer *lx, struct awk_token *out)
+    __attribute__((nonnull(1)));
 static int scan_ere(struct awk_lexer *lx, struct awk_token *out)
 {
 	char *buf = NULL;
@@ -350,7 +354,7 @@ int awk_lex_next(struct awk_lexer *lx, struct awk_token *out)
 		size_t i;
 		while (isalnum((unsigned char)peekc(lx)) || peekc(lx) == '_') lx->pos++;
 		{
-			char *name = dupn(lx->src + start, lx->pos - start);
+			char *name = strndup(lx->src + start, lx->pos - start);
 			if (!name) { lex_err(lx, "awk: out of memory"); return -1; }
 			for (i = 0; i < sizeof keywords / sizeof keywords[0]; i++) {
 				if (!strcmp(keywords[i].name, name)) {

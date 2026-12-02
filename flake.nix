@@ -82,6 +82,77 @@
                  }
                  #endif
               '')
+              (pkgs.writeText "tcc-pe-tls-alignment.patch" ''
+                diff --git a/tccpe.c b/tccpe.c
+                --- a/tccpe.c
+                +++ b/tccpe.c
+                @@ -448,6 +448,7 @@
+                     DWORD tls_dir;
+                     DWORD tls_data;
+                     DWORD tls_size;
+                +    DWORD tls_align;
+                     int subsystem;
+                     DWORD section_align;
+                     DWORD file_align;
+                @@ -1522,7 +1523,10 @@
+                     d->AddressOfIndex = pe->tls_data;
+                     d->AddressOfCallBacks = pe->tls_data + PTR_SIZE;
+                     d->SizeOfZeroFill = 0;
+                -    d->Characteristics = 0;
+                +    /* IMAGE_SCN_ALIGN_1BYTES is 1 << 20; each doubling adds one. */
+                +    for (n = 1, c = pe->tls_align; c > 1; c >>= 1)
+                +        ++n;
+                +    d->Characteristics = (DWORD)n << 20;
+                     /* to reuse logic from linux in xxx-link.c */
+                     s1->tls_end = s1->tls_start;
+                 }
+                @@ -1589,8 +1593,14 @@
+                         for (n = i; n > 1 && k < (c = sec_cls[n - 1]); --n)
+                             sec_cls[n] = c, sec_order[n] = sec_order[n - 1];
+                         sec_cls[n] = k, sec_order[n] = i;
+                -        if (k == sec_tls)
+                +        if (k == sec_tls) {
+                             pe->tls_size = sizeof (IMAGE_TLS_DIRECTORY);
+                +            pe->tls_align = umax(pe->tls_align, s->sh_addralign);
+                +        }
+                +    }
+                +    if (pe->tls_align > 8192) {
+                +        tcc_free(sec_order);
+                +        return tcc_error_noabort("TLS alignment exceeds the PE limit of 8192 bytes");
+                     }
+                     si = NULL;
+                     addr = pe->imagebase + 1;
+                @@ -1602,12 +1612,16 @@
+                             c = sec_data;
+
+                         if (si && c == si->cls && c != sec_debug) {
+                -            /* merge with previous section */
+                -            s->sh_addr = addr = ((addr - 1) | (16 - 1)) + 1;
+                +            /* Every TLS subsection must stay aligned relative to its template. */
+                +            DWORD align = c == sec_tls ? umax(16, s->sh_addralign) : 16;
+                +            addr = ((addr - 1) | (align - 1)) + 1;
+                         } else {
+                             si = NULL;
+                -            s->sh_addr = addr = pe_virtual_align(pe, addr);
+                +            addr = pe_virtual_align(pe, addr);
+                +            if (c == sec_tls && pe->tls_align > pe->section_align)
+                +                addr = ((addr - 1) | (pe->tls_align - 1)) + 1;
+                         }
+                +        s->sh_addr = addr;
+
+                         if (NULL == pe->thunk
+                             && c == (data_section == rodata_section ? sec_data : sec_rdata))
+                @@ -2599,7 +2613,8 @@
+                     if (s1->nb_errors)
+                         goto done;
+                     if (filename) {
+                -        pe_assign_addresses(&pe);
+                +        if (pe_assign_addresses(&pe) < 0)
+                +            goto done;
+                         relocate_syms(s1, s1->symtab, 0);
+                         if (s1->nb_errors)
+                             goto done;
+              '')
             ];
 
             # perl (texi2pod.pl) and texinfo (makeinfo) build tcc.1/
@@ -208,7 +279,327 @@
               rev = "52fef96f65a73013ee922e8143f22575ec727e21";
               hash = "sha256-0WApht2wtfugN0lby3wbZPcqov1BTodGQMCDIlJ+D2E=";
             };
-            patches = [ ];
+            patches = [
+              (pkgs.writeText "wine-unix-datagram-pair.patch" ''
+                --- a/include/wine/afd.h
+                +++ b/include/wine/afd.h
+                @@ -395,6 +395,7 @@
+                 #define IOCTL_AFD_WINE_SET_TCP_KEEPCNT                  WINE_AFD_IOC(302)
+                 #define IOCTL_AFD_WINE_GET_TCP_KEEPINTVL                WINE_AFD_IOC(303)
+                 #define IOCTL_AFD_WINE_SET_TCP_KEEPINTVL                WINE_AFD_IOC(304)
+                +#define IOCTL_AFD_WINE_SOCKETPAIR_DGRAM                WINE_AFD_IOC(305)
+
+                 struct afd_iovec
+                 {
+                --- a/server/sock.c
+                +++ b/server/sock.c
+                @@ -2513,12 +2513,95 @@
+                     return req;
+                 }
+
+                +/* Turn two fresh control endpoints into an anonymous Unix datagram pair.
+                + * The kernel accounts for queued datagrams and makes a full queue block
+                + * its sender. Both endpoints retain their original Windows handles. */
+                +static void socketpair_dgram( struct sock *first )
+                +{
+                +    const obj_handle_t *other = get_req_data();
+                +    struct sock *socks[2];
+                +    struct fd *fds[2];
+                +    int pair[2], i, flags;
+                +    socklen_t len;
+                +
+                +    if (get_req_data_size() != sizeof(*other) || first->family)
+                +    {
+                +        set_error( STATUS_INVALID_PARAMETER );
+                +        return;
+                +    }
+                +
+                +    socks[0] = first;
+                +    if (!(socks[1] = (struct sock *)get_handle_obj( current->process, *other,
+                +                                                  FILE_READ_DATA | FILE_WRITE_DATA, &sock_ops )))
+                +        return;
+                +    if (socks[1] == first || socks[1]->family)
+                +    {
+                +        set_error( STATUS_INVALID_PARAMETER );
+                +        goto done;
+                +    }
+                +    if (socketpair( AF_UNIX, SOCK_DGRAM, 0, pair ) < 0)
+                +    {
+                +        set_error( sock_get_ntstatus( errno ) );
+                +        goto done;
+                +    }
+                +    for (i = 0; i < 2; i++)
+                +    {
+                +        if ((flags = fcntl( pair[i], F_GETFL )) < 0 ||
+                +            fcntl( pair[i], F_SETFL, flags | O_NONBLOCK ) < 0)
+                +        {
+                +            set_error( sock_get_ntstatus( errno ) );
+                +            close( pair[0] );
+                +            close( pair[1] );
+                +            goto done;
+                +        }
+                +    }
+                +    if (!(fds[0] = create_anonymous_fd( &sock_fd_ops, pair[0], &first->obj,
+                +                                       get_fd_options( first->fd ) )))
+                +    {
+                +        close( pair[1] );
+                +        goto done;
+                +    }
+                +    if (!(fds[1] = create_anonymous_fd( &sock_fd_ops, pair[1], &socks[1]->obj,
+                +                                       get_fd_options( socks[1]->fd ) )))
+                +    {
+                +        release_object( fds[0] );
+                +        goto done;
+                +    }
+                +    for (i = 0; i < 2; i++)
+                +    {
+                +        struct sock *sock = socks[i];
+                +
+                +        release_object( sock->fd );
+                +        sock->fd = fds[i];
+                +        sock->state = SOCK_CONNECTIONLESS;
+                +        sock->type = WS_SOCK_DGRAM;
+                +        sock->family = WS_AF_UNIX;
+                +        sock->bound = 1;
+                +        sock->addr.addr.sa_family = sock->peer_addr.addr.sa_family = WS_AF_UNIX;
+                +        sock->addr_len = sock->peer_addr_len = sizeof(sock->addr.addr.sa_family);
+                +        len = sizeof(sock->sndbuf);
+                +        getsockopt( pair[i], SOL_SOCKET, SO_SNDBUF, &sock->sndbuf, &len );
+                +        len = sizeof(sock->rcvbuf);
+                +        getsockopt( pair[i], SOL_SOCKET, SO_RCVBUF, &sock->rcvbuf, &len );
+                +        allow_fd_caching( sock->fd );
+                +    }
+                +
+                +done:
+                +    release_object( socks[1] );
+                +}
+                +
+                 static void sock_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
+                 {
+                     struct sock *sock = get_fd_user( fd );
+                     int unix_fd = -1;
+
+                     assert( sock->obj.ops == &sock_ops );
+                +
+                +    if (code == IOCTL_AFD_WINE_SOCKETPAIR_DGRAM)
+                +    {
+                +        socketpair_dgram( sock );
+                +        return;
+                +    }
+
+                     if (code != IOCTL_AFD_WINE_CREATE && code != IOCTL_AFD_POLL && (unix_fd = get_unix_fd( fd )) < 0)
+                         return;
+                @@ -4345,5 +4428,9 @@
+                          * available, the current request won't be immediately satiable.
+                          */
+                -        if ((!force_async && sock->nonblocking) || check_fd_events( sock->fd, POLLOUT ))
+                +        /* Unix datagram POLLOUT uses a lower watermark than sendmsg().
+                +         * Try the send before queueing it so the kernel decides whether
+                +         * this datagram actually fits. */
+                +        if (sock->family == WS_AF_UNIX || (!force_async && sock->nonblocking) ||
+                +            check_fd_events( sock->fd, POLLOUT ))
+                         {
+                             /* Give the client opportunity to complete synchronously.
+              '')
+              (pkgs.writeText "wine-pe-tls-alignment.patch" ''
+                diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+                --- a/dlls/ntdll/loader.c
+                +++ b/dlls/ntdll/loader.c
+                @@ -1322,6 +1322,42 @@
+                     return TRUE;
+                 }
+
+                +/* TLS alignment is encoded as log2(bytes) + 1 in Characteristics.
+                + * Keep the original heap allocation immediately before the aligned block,
+                + * so the replacement and thread-exit paths can free it without metadata
+                + * from the module directory (which may already have been unloaded). */
+                +static void *alloc_tls_data( const IMAGE_TLS_DIRECTORY *dir )
+                +{
+                +    SIZE_T raw_size, zero_size = dir->SizeOfZeroFill;
+                +    SIZE_T alignment = 2 * sizeof(void *), overhead;
+                +    UINT encoded = (dir->Characteristics >> 20) & 15;
+                +    void *heap_ptr, *data;
+                +
+                +    if (encoded && encoded < 15)
+                +    {
+                +        SIZE_T requested = (SIZE_T)1 << (encoded - 1);
+                +        if (requested > alignment) alignment = requested;
+                +    }
+                +    if (dir->EndAddressOfRawData < dir->StartAddressOfRawData) return NULL;
+                +    raw_size = dir->EndAddressOfRawData - dir->StartAddressOfRawData;
+                +    overhead = sizeof(void *) + alignment - 1;
+                +    if (zero_size > ~(SIZE_T)0 - overhead ||
+                +        raw_size > ~(SIZE_T)0 - overhead - zero_size) return NULL;
+                +    if (!(heap_ptr = RtlAllocateHeap( GetProcessHeap(), 0, raw_size + zero_size + overhead )))
+                +        return NULL;
+                +
+                +    data = (void *)(((ULONG_PTR)heap_ptr + overhead) & ~(ULONG_PTR)(alignment - 1));
+                +    ((void **)data)[-1] = heap_ptr;
+                +    if (raw_size) memcpy( data, (const void *)dir->StartAddressOfRawData, raw_size );
+                +    if (zero_size) memset( (char *)data + raw_size, 0, zero_size );
+                +    return data;
+                +}
+                +
+                +static void free_tls_data( void *data )
+                +{
+                +    if (data) RtlFreeHeap( GetProcessHeap(), 0, ((void **)data)[-1] );
+                +}
+                +
+                 /*************************************************************************
+                  *		alloc_tls_slot
+                  *
+                @@ -1397,15 +1433,16 @@
+                             /* FIXME: can't free old block here, should be freed at thread exit */
+                         }
+
+                -        if (!(new_ptr = RtlAllocateHeap( GetProcessHeap(), 0, size + dir->SizeOfZeroFill ))) return -1;
+                -        memcpy( new_ptr, (void *)dir->StartAddressOfRawData, size );
+                -        memset( (char *)new_ptr + size, 0, dir->SizeOfZeroFill );
+                +        if (!(new_ptr = alloc_tls_data( dir )))
+                +        {
+                +            NtClose( thread );
+                +            return FALSE;
+                +        }
+
+                         TRACE( "thread %04lx slot %lu: %lu/%lu bytes at %p\n",
+                                HandleToULong(teb->ClientId.UniqueThread), i, size, dir->SizeOfZeroFill, new_ptr );
+
+                -        RtlFreeHeap( GetProcessHeap(), 0,
+                -                     InterlockedExchangePointer( (void **)teb->ThreadLocalStoragePointer + i, new_ptr ));
+                +        free_tls_data( InterlockedExchangePointer( (void **)teb->ThreadLocalStoragePointer + i, new_ptr ));
+                     }
+                     if (thread) NtClose( thread );
+
+                @@ -1626,15 +1663,12 @@
+                         size = dir->EndAddressOfRawData - dir->StartAddressOfRawData;
+                         if (!size && !dir->SizeOfZeroFill) continue;
+
+                -        if (!(pointers[i] = RtlAllocateHeap( GetProcessHeap(), 0, size + dir->SizeOfZeroFill )))
+                -        {
+                -            while (i) RtlFreeHeap( GetProcessHeap(), 0, pointers[--i] );
+                +        if (!(pointers[i] = alloc_tls_data( dir )))
+                +        {
+                +            while (i) free_tls_data( pointers[--i] );
+                             RtlFreeHeap( GetProcessHeap(), 0, pointers );
+                             return STATUS_NO_MEMORY;
+                         }
+                -        memcpy( pointers[i], (void *)dir->StartAddressOfRawData, size );
+                -        memset( (char *)pointers[i] + size, 0, dir->SizeOfZeroFill );
+                -
+                         TRACE( "slot %u: %u/%lu bytes at %p\n", i, size, dir->SizeOfZeroFill, pointers[i] );
+                     }
+                     NtCurrentTeb()->ThreadLocalStoragePointer = pointers;
+                @@ -3997,7 +4031,7 @@
+                     if ((pointers = NtCurrentTeb()->ThreadLocalStoragePointer))
+                     {
+                         NtCurrentTeb()->ThreadLocalStoragePointer = NULL;
+                -        for (i = 0; i < tls_module_count; i++) RtlFreeHeap( GetProcessHeap(), 0, pointers[i] );
+                +        for (i = 0; i < tls_module_count; i++) free_tls_data( pointers[i] );
+                         RtlFreeHeap( GetProcessHeap(), 0, pointers );
+                     }
+                     RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 2 );
+              '')
+              (pkgs.writeText "wine-query-file-lock.patch" ''
+                --- a/server/fd.c
+                +++ b/server/fd.c
+                @@ -2642,11 +2642,70 @@
+                     }
+                 }
+
+                +#define FSCTL_WINE_QUERY_FILE_LOCK 0x00092000
+                +
+                +/* Look up a POSIX-style conflict without placing or releasing any lock. */
+                +static void query_file_lock( struct fd *fd )
+                +{
+                +    struct
+                +    {
+                +        file_pos_t start, length;
+                +        unsigned int exclusive, reserved;
+                +    } request;
+                +    struct
+                +    {
+                +        file_pos_t start, length;
+                +        process_id_t owner;
+                +        unsigned int exclusive;
+                +    } reply = {0};
+                +    struct file_lock *lock;
+                +    file_pos_t end;
+                +
+                +    if (!fd->inode)
+                +    {
+                +        set_error( STATUS_INVALID_DEVICE_REQUEST );
+                +        return;
+                +    }
+                +    if (get_req_data_size() != sizeof(request))
+                +    {
+                +        set_error( STATUS_INVALID_PARAMETER );
+                +        return;
+                +    }
+                +    if (get_reply_max_size() < sizeof(reply))
+                +    {
+                +        set_error( STATUS_BUFFER_TOO_SMALL );
+                +        return;
+                +    }
+                +    memcpy( &request, get_req_data(), sizeof(request) );
+                +    end = request.length ? request.start + request.length : 0;
+                +    if (request.length && end < request.start)
+                +    {
+                +        set_error( STATUS_INVALID_PARAMETER );
+                +        return;
+                +    }
+                +    LIST_FOR_EACH_ENTRY( lock, &fd->inode->locks, struct file_lock, inode_entry )
+                +    {
+                +        if (lock->process == current->process || (!request.exclusive && lock->shared) ||
+                +            !lock_overlaps( lock, request.start, end ))
+                +            continue;
+                +        reply.start = lock->start;
+                +        reply.length = lock->end ? lock->end - lock->start : 0;
+                +        reply.owner = get_process_id( lock->process );
+                +        reply.exclusive = !lock->shared;
+                +        break;
+                +    }
+                +    set_reply_data( &reply, sizeof(reply) );
+                +}
+                +
+                 /* default ioctl() routine */
+                 void default_fd_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
+                 {
+                     switch(code)
+                     {
+                +    case FSCTL_WINE_QUERY_FILE_LOCK:
+                +        query_file_lock( fd );
+                +        break;
+                +
+                     case FSCTL_DISMOUNT_VOLUME:
+                         unmount_device( fd );
+                         break;
+              '')
+              (pkgs.writeText "wine-process-owned-file-locks.patch" ''
+                diff --git a/server/fd.c b/server/fd.c
+                --- a/server/fd.c
+                +++ b/server/fd.c
+                @@ -1476,7 +1476,9 @@
+                     LIST_FOR_EACH_ENTRY( lock, &fd->inode->locks, struct file_lock, inode_entry )
+                     {
+                         if (!lock_overlaps( lock, start, end )) continue;
+                -        if (shared && (lock->shared || lock->fd == fd)) continue;
+                +        /* A child can inherit the fd, but it does not inherit its parent's access. */
+                +        if (shared && (lock->shared ||
+                +                       (lock->fd == fd && lock->process == current->process))) continue;
+                         /* found one */
+                         if (!wait)
+                         {
+                @@ -1506,7 +1508,7 @@
+                     /* find an existing lock with the exact same parameters */
+                     LIST_FOR_EACH_ENTRY( lock, &fd->locks, struct file_lock, fd_entry )
+                     {
+                -        if ((lock->start == start) && (lock->end == end))
+                +        if (lock->process == current->process && lock->start == start && lock->end == end)
+                         {
+                             remove_lock( lock, 1 );
+                             return;
+              '')
+            ];
 
             # `wineWow64Packages.minimal`'s own configureFlags picks
             # --enable-archs by *build host* arch (pkgs/applications/
@@ -226,7 +617,8 @@
             # (e.g. --without-x) `minimal` already computed intact.
             configureFlags =
               (pkgs.lib.filter (f: !(pkgs.lib.hasPrefix "--enable-archs=" f)) old.configureFlags)
-              ++ [ "--enable-archs=i386,x86_64" "--without-freetype" ];
+              # CI runs Spicule's tests with this Wine build.
+              ++ [ "--enable-archs=i386,x86_64" "--without-freetype" "--disable-tests" ];
           });
 
           # tools/lint.sh's Z3-backed stages (sizearith, totality, arithub,

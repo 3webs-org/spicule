@@ -193,13 +193,8 @@ static int out_contains(const char *needle)
 	return strstr(buf, needle) != 0;
 }
 
-/* Bounded poll for a marker file a scheduled job is expected to
- * create -- real synchronization on the daemon's own observable
- * effect, never a fixed sleep racing it (this file's own header calls
- * this out explicitly). Polls every 100ms up to max_ms; returns 1 if
- * the file appeared, 0 on timeout. */
-/* A job writes its marker with `echo ... > file`, which creates the file
- * before writing it: waiting only for the file to exist can read it empty. */
+/* Poll every 100ms for the scheduled job's complete marker. The shell
+ * creates the file for redirection before echo writes its contents. */
 static int wait_for_contents(const char *path, const char *want, long max_ms)
 {
 	long waited = 0;
@@ -254,13 +249,17 @@ static void test_at_dash_t_and_atd_runs_it(void)
 
 	snprintf(marker, sizeof marker, "%s/at-marker.txt", home_dir);
 	unlink(marker);
-	snprintf(job_body, sizeof job_body, "echo atran > '%s'\n", marker);
+	snprintf(job_body, sizeof job_body, "echo \"$SPICULE_TEST_AT_VALUE\" > '%s'\n", marker);
 	CHECK(write_file("at-job-body.txt", job_body) == 0);
 
+	CHECK(setenv("SPICULE_TEST_AT_VALUE", "atran", 1) == 0);
+	CHECK(setenv("SPICULE_TEST_AT(x86)", "not a shell assignment", 1) == 0);
 	{
 		char *argv[] = { (char *)"at", (char *)"-t", tspec, 0 };
 		CHECK(run3(at_path, argv, "at-job-body.txt") == 0);
 	}
+	CHECK(unsetenv("SPICULE_TEST_AT_VALUE") == 0);
+	CHECK(unsetenv("SPICULE_TEST_AT(x86)") == 0);
 	CHECK(err_contains("job "));
 
 	setenv("SPICULE_ATD_POLL_MS", "200", 1);

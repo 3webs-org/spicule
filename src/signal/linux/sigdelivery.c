@@ -140,7 +140,7 @@ void __sig_delivery_reinit_after_fork(void)
 /* `h` is built the same bare-pid way __plat_kill_open() builds one for a
  * non-child target; this file has no struct __child to read one from.
  * `data` is deliberately unused: see this file's banner. */
-int __sig_try_deliver_remote_info(int pid, int sig, const void *data) // NOLINT(bugprone-easily-swappable-parameters) -- fixed signal-delivery contract; process ID and signal number have distinct roles
+int __sig_try_deliver_remote_info(int pid, int sig, const siginfo_t *data) // NOLINT(bugprone-easily-swappable-parameters) -- fixed signal-delivery contract; process ID and signal number have distinct roles
 {
 	/* `h` is built the same bare-pid way __plat_kill_open()
 	 * (src/signal/linux/plat_signal.c, already exempt below) builds one

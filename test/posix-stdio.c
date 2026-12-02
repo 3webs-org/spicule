@@ -25,6 +25,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/wait.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <stdint.h>
 #include <limits.h>
@@ -719,16 +720,31 @@ static void test_popen(void)
        * keep it as real coverage instead of a test-economy exception. */
 static void test_popen_emfile(void)
 {
-	FILE *fs[8192];
-	int i, n = 0;
+	FILE *streams[32];
+	struct rlimit original, limited;
+	int n = 0, open_error = 0;
 
-	for (i = 0; i < 8192; i++) {
-		fs[i] = popen("exit 0", "r");
-		if (!fs[i]) break;
+	if (getrlimit(RLIMIT_NOFILE, &original) < 0) {
+		CHECK(0 && "getrlimit(RLIMIT_NOFILE)");
+		return;
+	}
+	limited = original;
+	if (limited.rlim_cur > 32) limited.rlim_cur = 32;
+	if (setrlimit(RLIMIT_NOFILE, &limited) < 0) {
+		CHECK(0 && "lower RLIMIT_NOFILE");
+		return;
+	}
+	while (n < 32) {
+		streams[n] = popen("exit 0", "r");
+		if (!streams[n]) {
+			open_error = errno;
+			break;
+		}
 		n++;
 	}
-	CHECK(fs[n] == 0 && errno == EMFILE);
-	for (i = 0; i < n; i++) pclose(fs[i]);
+	CHECK(open_error == EMFILE);
+	CHECK(setrlimit(RLIMIT_NOFILE, &original) == 0);
+	while (n > 0) pclose(streams[--n]);
 }
 #endif
 

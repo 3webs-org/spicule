@@ -56,11 +56,13 @@
  * getenv() result is guarded by the `p &&` immediately before it, not
  * by this attribute -- var/dflt describe this function's OWN
  * parameters, not what it does with getenv()'s return. */
-static inline const char *__nss_path(const char *var, const char *dflt)
+withtok(null_terminated)
+static inline const char *__nss_path(const char *var withtok(null_terminated), const char *dflt withtok(null_terminated))
     __attribute__((nonnull(1, 2)));
-static inline const char *__nss_path(const char *var, const char *dflt)
+withtok(null_terminated)
+static inline const char *__nss_path(const char *var withtok(null_terminated), const char *dflt withtok(null_terminated))
 {
-	const char *p = getenv(var);
+	const char *p withtok(null_terminated) = getenv(var);
 	return (p && *p) ? p : dflt;
 }
 

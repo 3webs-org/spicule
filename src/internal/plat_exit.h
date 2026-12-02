@@ -22,7 +22,7 @@
  * -- retries forever on the vanishingly unlikely chance the first
  * attempt does not immediately end the process, the same defensive loop
  * __exit_internal() had before this call existed. */
-_Noreturn void __plat_terminate(int code);
+void __plat_terminate(int code) __attribute__((__noreturn__));
 
 #endif
 

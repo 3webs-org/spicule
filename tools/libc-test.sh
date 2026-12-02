@@ -173,25 +173,25 @@ require_suite() {
 read_ledger() {
 	[ -f "$LEDGER" ] || { echo "libc-test: missing $LEDGER" >&2; return 1; }
 	awk -v out="$1" '
-	/^#[ \t]*COUNTS[ \t]/ { print "COUNTS " $0 > out "/counts"; next }
+	/^#[ \t]*COUNTS[ \t]/ { print "COUNTS " $0 > (out "/counts"); next }
 	/^[ \t]*#/ || /^[ \t]*$/ { next }
 	{
-		if (NF < 3) { print "MALFORMED " $0 > out "/errors"; next }
+		if (NF < 3) { print "MALFORMED " $0 > (out "/errors"); next }
 		name=$1; selector=$2; status=$3
 		reason=""
 		for (i=4;i<=NF;i++) reason = reason (i>4?" ":"") $i
 		if (status != "PASS" && status != "BUG" && status != "UNIMPL" &&
 		    status != "NA" && status != "FLAKY") {
-			print "BADSTATUS " name " " status > out "/errors"; next
+			print "BADSTATUS " name " " status > (out "/errors"); next
 		}
 		if (status != "PASS" && reason == "") {
-			print "NOREASON " name > out "/errors"; next
+			print "NOREASON " name > (out "/errors"); next
 		}
 		key=name SUBSEP selector
-		if (key in seen) { print "DUPLICATE " name " " selector > out "/errors"; next }
+		if (key in seen) { print "DUPLICATE " name " " selector > (out "/errors"); next }
 		seen[key]=1
-		print name "\t" selector "\t" status "\t" reason > out "/base"
-	}' "$LEDGER"
+		print name "\t" selector "\t" status "\t" reason > (out "/base")
+	}' "$LEDGER" || return 1
 	[ -f "$1/errors" ] && return 0
 	profile_args=""
 	for term in $SPICULE_TEST_PROFILE; do
@@ -350,7 +350,7 @@ trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/out" obj/libc-test
 
 # The real, independently-discovered case list test/libc-test-expected.txt's
-# wildcard row depends on: every source musl's libc-test ships directly
+# wildcard row depends on: the executable cases musl's libc-test ships
 # under functional/ and regression/ -- never the on-demand math corpus
 # below, which carries no ledger rows at all and stays unaccounted for on
 # purpose. Built from the filesystem, not from what the (now much shorter)
@@ -362,6 +362,13 @@ mkdir -p "$W/out" obj/libc-test
 ledger_corpus=""
 for f in "$SUITE"/src/functional/*.c "$SUITE"/src/regression/*.c; do
 	[ -f "$f" ] || continue
+	# The pinned upstream .mk files give these four companions empty BINS
+	# lists and build them as shared objects. Their executable consumers
+	# remain in the corpus, including tls_align's extra_srcs_for() input.
+	case "${f#"$SUITE"/src/}" in
+		functional/dlopen_dso.c|functional/tls_align_dso.c|functional/tls_init_dso.c|regression/tls_get_new-dtv_dso.c)
+			continue ;;
+	esac
 	ledger_corpus="$ledger_corpus $f"
 done
 for f in $ledger_corpus; do
@@ -661,14 +668,18 @@ for f in $corpus; do
 			unexpected="$unexpected $n"
 		else
 			bugs=$((bugs + 1))
-			echo "BUG $n (failed as declared) -- $(ledger_reason "$n")"
+			echo "BUG $n (rc=$rc, failed as declared) -- $(ledger_reason "$n")"
+			sed 's/^/    /' "$log" | head -20
 		fi ;;
 	FLAKY)
 		flaky=$((flaky + 1))
 		if [ "$SPICULE_TEST_MODE" = strict ] && [ "$rc" != 0 ]; then
 			regressions="$regressions $n(FLAKY-strict)"
 		fi
-		echo "FLAKY $n (rc=$rc) -- $(ledger_reason "$n")" ;;
+		echo "FLAKY $n (rc=$rc) -- $(ledger_reason "$n")"
+		if [ "$rc" != 0 ]; then
+			sed 's/^/    /' "$log" | head -20
+		fi ;;
 	esac
 done
 

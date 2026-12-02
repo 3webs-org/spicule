@@ -79,7 +79,7 @@ static int fill_current(struct passwd *pw, char *buf, size_t bufsz, size_t *need
 	dl = strlen(dir) + 1;
 	sl = strlen(shell) + 1;
 	need = nl + dl + sl;
-	if (need > bufsz) { if (needp) *needp = need; return ERANGE; }
+	if (need > bufsz || !buf) { if (needp) *needp = need; return ERANGE; }
 
 	unsafe_assume_writable_span(buf, nl);
 	memmove(buf, name, nl);

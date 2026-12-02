@@ -4,6 +4,7 @@
 #include "clang/AST/Attr.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ParentMapContext.h"
+#include "clang/AST/RecordLayout.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/StaticAnalyzer/Core/BugReporter/BugReporter.h"
 #include "clang/StaticAnalyzer/Core/BugReporter/BugType.h"
@@ -37,12 +38,21 @@ using namespace clang;
 using namespace ento;
 
 enum class OwnershipKind : unsigned char { Owned, Consumed };
+/* Element regions of elements_withtok(F, n) fields whose index was proven
+ * below the count where the subscript was evaluated. */
+REGISTER_SET_WITH_PROGRAMSTATE(FieldElementInBounds, const MemRegion *)
+
 REGISTER_MAP_WITH_PROGRAMSTATE(OwnershipMap, SymbolRef, OwnershipKind)
 
 REGISTER_MAP_WITH_PROGRAMSTATE(ConstructMap, const MemRegion *,
                                spicule::algebra::LifecycleState)
 REGISTER_MAP_WITH_PROGRAMSTATE(ConstructFamilyMap, const MemRegion *,
                                const IdentifierInfo *)
+/* Constructs whose destroy(...) call has run on this path, whatever it
+ * returned. The leak-at-scope-exit obligation is discharged by attempting
+ * the destroy: a destroy that reports failure (pthread_mutex_destroy's
+ * EBUSY) leaves nothing more the caller could do about the storage. */
+REGISTER_SET_WITH_PROGRAMSTATE(ConstructDestroyAttempted, const MemRegion *)
 
 enum class CapabilityKind : unsigned char { Linear, Duplicable };
 using CapabilityKey = std::pair<const MemRegion *, const IdentifierInfo *>;
@@ -403,6 +413,29 @@ static bool expressionProvidesStringLiteralToken(
   const Expr *Core = Expression->IgnoreParenImpCasts();
   if (isa<StringLiteral>(Core))
     return true;
+  /* x ? x : "": x is nonnull on the branch that yields it, so a field or
+   * variable declared withtok(Family) provides Family there, and the other
+   * branch is a literal. */
+  if (const auto *Choice = dyn_cast<ConditionalOperator>(Core)) {
+    const Expr *Taken = Choice->getTrueExpr()->IgnoreParenImpCasts();
+    const ValueDecl *Declared = nullptr;
+    if (const auto *Member = dyn_cast<MemberExpr>(Taken))
+      Declared = Member->getMemberDecl();
+    else if (const auto *Reference = dyn_cast<DeclRefExpr>(Taken))
+      Declared = Reference->getDecl();
+    bool Typed = false;
+    if (Declared)
+      for (const AnnotateAttr *Attr : Declared->specific_attrs<AnnotateAttr>()) {
+        StringRef Text = Attr->getAnnotation();
+        if (Text.consume_front("withtok:") && Text == Family->getName())
+          Typed = true;
+      }
+    return Typed &&
+           Expr::isSameComparisonOperand(Choice->getCond(),
+                                         Choice->getTrueExpr()) &&
+           expressionProvidesStringLiteralToken(Choice->getFalseExpr(), Family,
+                                                Context);
+  }
   if (const auto *Reference = dyn_cast<DeclRefExpr>(Core))
     return initializedByStringLiteral(Reference->getDecl());
   if (const auto *Access = dyn_cast<ArraySubscriptExpr>(Core))
@@ -601,6 +634,35 @@ static std::string diagnosticMessage(StringRef Reason, const Stmt *Statement,
       .str();
 }
 
+/* consume(F) on a struct pointer releases that struct's owning fields
+ * (AllocationLifetimeChecker checks both sides of that contract); the
+ * pointer itself is not a dynamic-storage argument being freed. */
+static bool structHasOwningFields(QualType Type, unsigned Depth = 0) {
+  const RecordType *Record = Type->getAsStructureType();
+  if (!Record || Depth > 8)
+    return false;
+  const RecordDecl *Definition = Record->getDecl()->getDefinition();
+  if (!Definition)
+    return false;
+  for (const FieldDecl *Field : Definition->fields()) {
+    for (const AnnotateAttr *Attr : Field->specific_attrs<AnnotateAttr>()) {
+      StringRef Text = Attr->getAnnotation();
+      if (Text.starts_with("withtok:") || Text.starts_with("elements_withtok:"))
+        return true;
+    }
+    if (structHasOwningFields(Field->getType(), Depth + 1))
+      return true;
+  }
+  return false;
+}
+
+/* consume on a pointer to a struct with owning fields releases those
+ * fields; on a handle struct (FILE, DIR) the pointer is the allocation. */
+static bool consumesStructFields(const ParmVarDecl *Parameter) {
+  QualType Type = Parameter->getType();
+  return Type->isPointerType() && structHasOwningFields(Type->getPointeeType());
+}
+
 static bool insideDynamicStorageConsumer(CheckerContext &C) {
   const auto *Function =
       dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
@@ -609,6 +671,8 @@ static bool insideDynamicStorageConsumer(CheckerContext &C) {
   for (const ParmVarDecl *Parameter : Function->parameters())
     for (const AnnotateAttr *Attribute :
          Parameter->specific_attrs<AnnotateAttr>()) {
+      if (consumesStructFields(Parameter))
+        continue;
       StringRef Text = Attribute->getAnnotation();
       bool Consumer = Text.consume_front("consume:");
       if (!Consumer) {
@@ -708,7 +772,8 @@ class OwnershipChecker
       for (const AnnotateAttr *Attribute :
            Parameter->specific_attrs<AnnotateAttr>()) {
         StringRef Text = Attribute->getAnnotation();
-        if (Text.consume_front("consume:") && !Text.empty() &&
+        if (!consumesStructFields(Parameter) &&
+            Text.consume_front("consume:") && !Text.empty() &&
             !Text.contains(':') &&
             hasQualifier(findTokenSort(Function->getASTContext(), Text),
                          "qual:dynamic_storage"))
@@ -1155,7 +1220,9 @@ struct ConstructCall {
   bool StaticInitialization;
 };
 
-class OwnedConstructChecker : public Checker<check::PreCall, check::PostCall> {
+class OwnedConstructChecker
+    : public Checker<check::PreCall, check::PostCall,
+                     check::PostStmt<BinaryOperator>, check::EndFunction> {
   mutable std::unique_ptr<BugType> BT;
 
   static LifecycleFamilyId familyId(const IdentifierInfo *Family) {
@@ -1356,7 +1423,128 @@ class OwnedConstructChecker : public Checker<check::PreCall, check::PostCall> {
                       C);
   }
 
+  /* The frame whose locals hold Region, or null for storage that outlives
+   * every frame on the stack (heap, globals, an object reached through a
+   * parameter pointer). */
+  static const StackFrameContext *localStorageFrame(const MemRegion *Region) {
+    if (!Region)
+      return nullptr;
+    if (const auto *Space = dyn_cast<StackLocalsSpaceRegion>(
+            Region->getBaseRegion()->getMemorySpace()))
+      return Space->getStackFrame();
+    return nullptr;
+  }
+
+  static bool isWithin(const MemRegion *Inner, const MemRegion *Outer) {
+    while (Inner) {
+      if (Inner == Outer)
+        return true;
+      const auto *Sub = dyn_cast<SubRegion>(Inner);
+      if (!Sub)
+        return false;
+      Inner = Sub->getSuperRegion();
+    }
+    return false;
+  }
+
+  /* Inner's field/element path below Base, rebuilt below NewBase. */
+  static const MemRegion *rebase(const MemRegion *Inner, const MemRegion *Base,
+                                 const MemRegion *NewBase,
+                                 MemRegionManager &Regions, ASTContext &AST) {
+    if (Inner == Base)
+      return NewBase;
+    auto NewParentOf = [&](const SubRegion *Child) -> const SubRegion * {
+      const MemRegion *Parent =
+          rebase(Child->getSuperRegion(), Base, NewBase, Regions, AST);
+      return Parent ? dyn_cast<SubRegion>(Parent) : nullptr;
+    };
+    if (const auto *Field = dyn_cast<FieldRegion>(Inner)) {
+      if (const SubRegion *Parent = NewParentOf(Field))
+        return Regions.getFieldRegion(Field->getDecl(), Parent);
+      return nullptr;
+    }
+    if (const auto *Element = dyn_cast<ElementRegion>(Inner)) {
+      if (const SubRegion *Parent = NewParentOf(Element))
+        return Regions.getElementRegion(Element->getElementType(),
+                                        Element->getIndex(), Parent, AST);
+      return nullptr;
+    }
+    return nullptr;
+  }
+
 public:
+  /* `dst = src;` of a whole struct moves every live construct inside src's
+   * storage to the same place inside dst's (src/util/sed.c's
+   * `cmd->a1 = a1;` hands a compiled regex_t to the command list). */
+  void checkPostStmt(const BinaryOperator *Statement, CheckerContext &C) const {
+    if (!Statement->isAssignmentOp() ||
+        !Statement->getLHS()->getType()->isRecordType())
+      return;
+    const MemRegion *To = C.getSVal(Statement->getLHS()).getAsRegion();
+    SVal Copied = C.getSVal(Statement->getRHS());
+    const MemRegion *From = nullptr;
+    if (auto Lazy = Copied.getAs<nonloc::LazyCompoundVal>())
+      From = Lazy->getRegion();
+    else
+      From = Copied.getAsRegion();
+    if (!To || !From || To == From)
+      return;
+    ProgramStateRef State = C.getState();
+    llvm::SmallVector<std::pair<const MemRegion *, LifecycleState>, 4> Held;
+    for (const auto &Entry : State->get<ConstructMap>())
+      if (isWithin(Entry.first, From))
+        Held.push_back({Entry.first, Entry.second});
+    if (Held.empty())
+      return;
+    MemRegionManager &Regions = C.getSValBuilder().getRegionManager();
+    for (const auto &Entry : Held) {
+      const IdentifierInfo *const *Family =
+          State->get<ConstructFamilyMap>(Entry.first);
+      const IdentifierInfo *Kept = Family ? *Family : nullptr;
+      State = State->remove<ConstructMap>(Entry.first)
+                  ->remove<ConstructFamilyMap>(Entry.first);
+      const MemRegion *Moved =
+          rebase(Entry.first, From, To, Regions, C.getASTContext());
+      if (!Moved)
+        continue;
+      State = State->set<ConstructMap>(Moved, Entry.second);
+      if (Kept)
+        State = State->set<ConstructFamilyMap>(Moved, Kept);
+    }
+    C.addTransition(State);
+  }
+
+  /* A construct still live in this frame's own locals when the frame ends
+   * is never destroyed: whatever its constructor acquired (regcomp's
+   * compiled program, ...) leaks with the storage. A family declared
+   * implicit_drop may be abandoned. */
+  void checkEndFunction(const ReturnStmt *Return, CheckerContext &C) const {
+    ProgramStateRef State = C.getState();
+    const StackFrameContext *Frame = C.getStackFrame();
+    const Stmt *Site = Return;
+    if (!Site)
+      Site = C.getLocationContext()->getDecl()->getBody();
+    if (!Site)
+      return;
+    for (const auto &Entry : State->get<ConstructMap>()) {
+      if (Entry.second != LifecycleState::Live ||
+          localStorageFrame(Entry.first) != Frame ||
+          State->contains<ConstructDestroyAttempted>(Entry.first))
+        continue;
+      const IdentifierInfo *const *Family =
+          State->get<ConstructFamilyMap>(Entry.first);
+      if (Family && *Family)
+        if (const TypedefNameDecl *Token =
+                findTokenSort(C.getASTContext(), (*Family)->getName()))
+          if (hasQualifier(Token, "qual:implicit_drop"))
+            continue;
+      report("owned construct is still initialized when its storage goes out "
+             "of scope",
+             Site, State, C);
+      return;
+    }
+  }
+
   void checkPreCall(const CallEvent &Call, CheckerContext &C) const {
     for (const ConstructCall &Protocol : protocolsFor(Call)) {
       if (Protocol.Operation == ConstructOperation::Use) {
@@ -1417,6 +1605,9 @@ public:
             familyId(Protocol.Family), Operation);
         State = setConstructFact(State, Region, Transition.After,
                                  Protocol.Family);
+        State = Protocol.Operation == ConstructOperation::Destroy
+                    ? State->add<ConstructDestroyAttempted>(Region)
+                    : State->remove<ConstructDestroyAttempted>(Region);
       }
       C.addTransition(State);
       return;
@@ -1450,11 +1641,19 @@ public:
             familyId(Protocol.Family), Operation);
         Succeeded = setConstructFact(Succeeded, Region, Transition.After,
                                      Protocol.Family);
+        Succeeded = Protocol.Operation == ConstructOperation::Destroy
+                        ? Succeeded->add<ConstructDestroyAttempted>(Region)
+                        : Succeeded->remove<ConstructDestroyAttempted>(Region);
       }
       C.addTransition(Succeeded);
     }
-    if (Failed)
+    if (Failed) {
+      for (const ConstructCall &Protocol : Protocols)
+        if (Protocol.Operation == ConstructOperation::Destroy)
+          if (const MemRegion *Region = argumentRegion(Call, Protocol.Argument))
+            Failed = Failed->add<ConstructDestroyAttempted>(Region);
       C.addTransition(Failed);
+    }
   }
 };
 
@@ -1575,9 +1774,108 @@ static SymbolRef aggregateBaseForExpr(const Expr *Expression,
   return Expression ? aggregateBaseSymbol(C.getSVal(Expression)) : nullptr;
 }
 
-static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
-                                 SymbolRef Upper, ProgramStateRef State,
-                                 CheckerContext &C) {
+/* A struct field `T **v elements_withtok(F, n)`: elements [0, s->n) of
+ * s->v carry token F, n being a sibling field. The field named by
+ * ArrayBase (s->v or s.v), its family and its extent field, or null. */
+static const FieldDecl *elementTokenField(const Expr *ArrayBase,
+                                          ASTContext &Context,
+                                          const IdentifierInfo *&Family,
+                                          const FieldDecl *&Extent) {
+  const auto *Member = dyn_cast_or_null<MemberExpr>(
+      ArrayBase ? ArrayBase->IgnoreParenImpCasts() : nullptr);
+  const auto *Field =
+      Member ? dyn_cast<FieldDecl>(Member->getMemberDecl()) : nullptr;
+  if (!Field)
+    return nullptr;
+  for (const AnnotateAttr *Attr : Field->specific_attrs<AnnotateAttr>()) {
+    StringRef Text = Attr->getAnnotation();
+    if (!Text.consume_front("elements_withtok:"))
+      continue;
+    auto [FamilyName, ExtentName] = Text.split(':');
+    if (FamilyName.empty() || ExtentName.empty() || ExtentName.contains(':'))
+      continue;
+    for (const FieldDecl *Sibling : Field->getParent()->fields())
+      if (Sibling->getName() == ExtentName) {
+        Family = &Context.Idents.get(FamilyName);
+        Extent = Sibling;
+        return Field;
+      }
+  }
+  return nullptr;
+}
+
+/* A struct field declared withtok(readable_elements(n)) and/or
+ * withtok(writable_elements(cap)), n and cap sibling fields: elements
+ * [0, s->n) (resp. [0, s->cap)) of s->v exist. Every such extent field of
+ * the field ArrayBase names. */
+static void elementExtentFields(const Expr *ArrayBase,
+                                llvm::SmallVectorImpl<const FieldDecl *> &Out) {
+  const auto *Member = dyn_cast_or_null<MemberExpr>(
+      ArrayBase ? ArrayBase->IgnoreParenImpCasts() : nullptr);
+  const auto *Field =
+      Member ? dyn_cast<FieldDecl>(Member->getMemberDecl()) : nullptr;
+  if (!Field)
+    return;
+  for (const AnnotateAttr *Attr : Field->specific_attrs<AnnotateAttr>()) {
+    StringRef Text = Attr->getAnnotation();
+    if (!Text.consume_front("withtok:"))
+      continue;
+    if (!Text.consume_front("readable_elements(") &&
+        !Text.consume_front("writable_elements("))
+      continue;
+    if (!Text.consume_back(")"))
+      continue;
+    StringRef ExtentName = Text.trim();
+    for (const FieldDecl *Sibling : Field->getParent()->fields())
+      if (Sibling->getName() == ExtentName)
+        Out.push_back(Sibling);
+  }
+}
+
+/* The current value of the extent field next to ArrayBase's field. */
+static std::optional<NonLoc> elementTokenFieldExtent(const Expr *ArrayBase,
+                                                     const FieldDecl *Extent,
+                                                     CheckerContext &C) {
+  const auto *Member = cast<MemberExpr>(ArrayBase->IgnoreParenImpCasts());
+  ProgramStateRef State = C.getState();
+  if (const auto *Field =
+          dyn_cast_or_null<FieldRegion>(C.getSVal(Member).getAsRegion()))
+    return State
+        ->getSVal(C.getSValBuilder().getRegionManager().getFieldRegion(
+                      Extent, cast<SubRegion>(Field->getSuperRegion())),
+                  Extent->getType())
+        .getAs<NonLoc>();
+  SVal Base = C.getSVal(Member->getBase());
+  /* At a store's location check the member's operands are already pruned;
+   * re-read the object through the variable that names it. */
+  if (Base.isUnknownOrUndef())
+    if (const auto *Reference = dyn_cast<DeclRefExpr>(
+            Member->getBase()->IgnoreParenImpCasts()))
+      if (const auto *Variable = dyn_cast<VarDecl>(Reference->getDecl())) {
+        Loc Where = State->getLValue(Variable, C.getLocationContext());
+        Base = Member->isArrow() ? State->getSVal(Where) : SVal(Where);
+      }
+  if (Base.isUnknownOrUndef())
+    return std::nullopt;
+  /* p->n names element 0 of *p, the way the engine itself does. */
+  if (Member->isArrow())
+    if (const auto *Pointee = dyn_cast_or_null<SubRegion>(Base.getAsRegion()))
+      if (isa<SymbolicRegion>(Pointee))
+        Base = loc::MemRegionVal(
+            C.getSValBuilder().getRegionManager().getElementRegion(
+                Member->getBase()->getType()->getPointeeType(),
+                C.getSValBuilder().makeZeroArrayIndex(), Pointee,
+                C.getASTContext()));
+  SVal Count = State->getLValue(Extent, Base);
+  const MemRegion *CountRegion = Count.getAsRegion();
+  if (!CountRegion)
+    return std::nullopt;
+  return State->getSVal(CountRegion, Extent->getType()).getAs<NonLoc>();
+}
+
+static bool indexProvenBelow(const ArraySubscriptExpr *Access,
+                             std::optional<NonLoc> Upper, QualType UpperType,
+                             ProgramStateRef State, CheckerContext &C) {
   SVal Index = C.getSVal(Access->getIdx());
   // At a call site's checkPreCall -- RedundantPointerAxiomChecker auditing
   // an axiom whose argument is an aggregate element, e.g.
@@ -1606,7 +1904,37 @@ static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
   if (!DefinedIndex || !Upper)
     return false;
   QualType IndexType = Index.getType(C.getASTContext());
-  QualType UpperType = Upper->getType();
+  /* An index whose value the engine still holds in a narrower type
+   * ((size_t)(c - '1') as an int expression): compare it the way the
+   * subscript's own type sees it, as the engine did for any guard. */
+  {
+    QualType Written = Access->getIdx()->IgnoreParenImpCasts()->getType();
+    if (!Index.getAs<nonloc::ConcreteInt>() && !IndexType.isNull() &&
+        Written->isIntegralOrEnumerationType() &&
+        UpperType->isIntegralOrEnumerationType() &&
+        C.getASTContext().getIntWidth(IndexType) !=
+            C.getASTContext().getIntWidth(UpperType) &&
+        C.getASTContext().getIntWidth(Written) ==
+            C.getASTContext().getIntWidth(UpperType)) {
+      Index = C.getSValBuilder().evalCast(Index, Written, IndexType);
+      DefinedIndex = Index.getAs<DefinedOrUnknownSVal>();
+      IndexType = Written;
+      if (!DefinedIndex)
+        return false;
+    }
+  }
+  /* A constant index (a->v[0]) has no declared type of its own: compare it
+   * as a value of the count's type, when it fits. */
+  if (auto Concrete = Index.getAs<nonloc::ConcreteInt>())
+    if (UpperType->isIntegralOrEnumerationType() &&
+        !Concrete->getValue().isNegative() &&
+        Concrete->getValue().getActiveBits() <
+            C.getASTContext().getIntWidth(UpperType)) {
+      Index = C.getSValBuilder().makeIntVal(
+          Concrete->getValue().getZExtValue(), UpperType);
+      DefinedIndex = Index.getAs<DefinedOrUnknownSVal>();
+      IndexType = UpperType;
+    }
   // hasSameType()'s exact canonical-type identity is the wrong tool here:
   // when Index is a concrete integer (e.g. a loop's own "i = 0"
   // initializer, taken on the first-iteration path before i turns
@@ -1635,7 +1963,7 @@ static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
     return false;
   SValBuilder &Builder = C.getSValBuilder();
   SVal Below = Builder.evalBinOp(State, BO_LT, *DefinedIndex,
-                                 nonloc::SymbolVal(Upper),
+                                 *Upper,
                                  Builder.getConditionType());
   std::optional<DefinedOrUnknownSVal> BelowCondition =
       Below.getAs<DefinedOrUnknownSVal>();
@@ -1651,6 +1979,15 @@ static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
       return false;
   }
   return true;
+}
+
+static bool aggregateIndexProven(const ArraySubscriptExpr *Access,
+                                 SymbolRef Upper, ProgramStateRef State,
+                                 CheckerContext &C) {
+  if (!Upper)
+    return false;
+  return indexProvenBelow(Access, NonLoc(nonloc::SymbolVal(Upper)),
+                          Upper->getType(), State, C);
 }
 
 class AggregateElementTokenChecker
@@ -1771,19 +2108,124 @@ public:
       C.addTransition(State);
   }
 
+  /* A field declared withtok(F), F a duplicable token that is not dynamic
+   * storage: every store into it must supply F (OwnershipType's assignment
+   * rule) or the null pointer, so a read carries F wherever the path proves
+   * the field is not null. */
+  static void readTokenedArrayField(const MemberExpr *Member, SVal Value,
+                                    CheckerContext &C) {
+    const auto *Field = dyn_cast<FieldDecl>(Member->getMemberDecl());
+    if (!Field || !Field->getType()->isArrayType())
+      return;
+    ProgramStateRef State = C.getState();
+    bool Changed = false;
+    for (const AnnotateAttr *Attr : Field->specific_attrs<AnnotateAttr>()) {
+      StringRef FamilyName = Attr->getAnnotation();
+      if (!FamilyName.consume_front("withtok:") || FamilyName.empty() ||
+          FamilyName.contains(':') || FamilyName.contains('('))
+        continue;
+      std::optional<CapabilityKind> Kind =
+          dialectTokenKind(C.getASTContext(), FamilyName);
+      if (!Kind || *Kind != CapabilityKind::Duplicable)
+        continue;
+      State = setUnderlyingToken(State, Value,
+                                 &C.getASTContext().Idents.get(FamilyName),
+                                 CapabilityKind::Duplicable);
+      Changed = true;
+    }
+    if (Changed)
+      C.addTransition(State);
+  }
+
+  static void readTokenedField(const MemberExpr *Member, SVal Value,
+                               CheckerContext &C) {
+    const auto *Field = dyn_cast<FieldDecl>(Member->getMemberDecl());
+    if (!Field || !Field->getType()->isPointerType())
+      return;
+    ProgramStateRef State = C.getState();
+    bool Changed = false;
+    for (const AnnotateAttr *Attr : Field->specific_attrs<AnnotateAttr>()) {
+      StringRef FamilyName = Attr->getAnnotation();
+      if (!FamilyName.consume_front("withtok:") || FamilyName.empty() ||
+          FamilyName.contains(':') || FamilyName.contains('('))
+        continue;
+      const TypedefNameDecl *Token =
+          findTokenSort(C.getASTContext(), FamilyName);
+      std::optional<CapabilityKind> Kind =
+          dialectTokenKind(C.getASTContext(), FamilyName);
+      if (!Token || !Kind || *Kind != CapabilityKind::Duplicable ||
+          hasQualifier(Token, "qual:dynamic_storage"))
+        continue;
+      std::optional<DefinedOrUnknownSVal> Defined =
+          Value.getAs<DefinedOrUnknownSVal>();
+      if (!Defined || State->assume(*Defined, false))
+        continue;
+      State = setUnderlyingToken(State, Value,
+                                 &C.getASTContext().Idents.get(FamilyName),
+                                 CapabilityKind::Duplicable);
+      Changed = true;
+    }
+    if (Changed)
+      C.addTransition(State);
+  }
+
   void checkPostStmt(const ImplicitCastExpr *Cast,
                      CheckerContext &C) const {
+    /* An array field declared withtok(F) (struct dirent's d_name): the
+     * array is never null, so its decayed pointer carries F. */
+    if (Cast->getCastKind() == CK_ArrayToPointerDecay) {
+      if (const auto *Member =
+              dyn_cast<MemberExpr>(Cast->getSubExpr()->IgnoreParens()))
+        readTokenedArrayField(Member, C.getSVal(Cast), C);
+      return;
+    }
     if (Cast->getCastKind() != CK_LValueToRValue)
       return;
+    if (const auto *Member =
+            dyn_cast<MemberExpr>(Cast->getSubExpr()->IgnoreParenImpCasts())) {
+      readTokenedField(Member, C.getSVal(Cast), C);
+      return;
+    }
     const auto *Access = dyn_cast<ArraySubscriptExpr>(
         Cast->getSubExpr()->IgnoreParenImpCasts());
     if (!Access)
       return;
+    ProgramStateRef State = C.getState();
+    bool Changed = false;
+    const IdentifierInfo *FieldFamily = nullptr;
+    const FieldDecl *Extent = nullptr;
+    if (elementTokenField(Access->getBase(), C.getASTContext(), FieldFamily,
+                          Extent)) {
+      if (indexProvenBelow(Access,
+                           elementTokenFieldExtent(Access->getBase(), Extent, C),
+                           Extent->getType(), State, C)) {
+        SVal Element = C.getSVal(Cast);
+        /* An element the engine did not model is any value: name it, so
+         * the token has something to attach to. */
+        if (Element.isUnknown()) {
+          Element = C.getSValBuilder().conjureSymbolVal(
+              Cast, C.getLocationContext(), Cast->getType(),
+              C.blockCount());
+          State = State->BindExpr(Cast, C.getLocationContext(), Element);
+        }
+        State = setUnderlyingToken(State, Element, FieldFamily,
+                                   CapabilityKind::Duplicable);
+        if (tokenImpliesNonNull(
+                findTokenSort(C.getASTContext(), FieldFamily->getName())))
+          if (std::optional<DefinedOrUnknownSVal> Defined =
+                  Element.getAs<DefinedOrUnknownSVal>())
+            if (ProgramStateRef NonNull = State->assume(*Defined, true))
+              State = NonNull;
+        Changed = true;
+      }
+    }
+    if (Changed) {
+      C.addTransition(State);
+      return;
+    }
     SymbolRef Aggregate = aggregateBaseForExpr(Access->getBase(), C);
     if (!Aggregate)
       return;
-    ProgramStateRef State = C.getState();
-    bool Changed = false;
     for (const auto &Relation : State->get<AggregateElementExtent>()) {
       if (Relation.first.first != Aggregate ||
           !aggregateIndexProven(Access, Relation.second, State, C))
@@ -1875,7 +2317,7 @@ public:
 
 class CapabilityTokenChecker
     : public Checker<check::BeginFunction, check::PreCall, check::PostCall,
-                     check::EndFunction> {
+                     check::EndFunction, check::PreStmt<BinaryOperator>> {
   mutable std::unique_ptr<BugType> BT;
 
   static bool parameterAnnotation(
@@ -2422,6 +2864,31 @@ public:
       C.addTransition(Failed);
   }
 
+  /* The other half of elementTokenField's read rule: a store into an
+   * element of an elements_withtok(F, n) field must supply a value that
+   * carries F (or the null pointer, used as an end marker). */
+  void checkPreStmt(const BinaryOperator *Statement, CheckerContext &C) const {
+    if (Statement->getOpcode() != BO_Assign)
+      return;
+    const auto *Access =
+        dyn_cast<ArraySubscriptExpr>(Statement->getLHS()->IgnoreParens());
+    const IdentifierInfo *Family = nullptr;
+    const FieldDecl *Extent = nullptr;
+    if (!Access || !elementTokenField(Access->getBase(), C.getASTContext(),
+                                      Family, Extent))
+      return;
+    const Expr *Source = Statement->getRHS();
+    if (Source->isNullPointerConstant(C.getASTContext(),
+                                      Expr::NPC_ValueDependentIsNull))
+      return;
+    ProgramStateRef State = C.getState();
+    CapabilityPresence Present = capabilityFor(
+        State, carrierRegion(Source, C), C.getSVal(Source), Family);
+    if (!Present.Kind)
+      report("required ownership capability token is not held", Statement,
+             State, C);
+  }
+
   void checkEndFunction(const ReturnStmt *Return, CheckerContext &C) const {
     const auto *Function =
         dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
@@ -2639,6 +3106,10 @@ class OwnershipTypeChecker
     ProgramStateRef State = C.getState();
     const MemRegion *SourceCarrier = carrierRegion(Source, C);
     SVal SourceValue = C.getSVal(Source);
+    /* A null value (an inlined callee's `return 0;`, say) holds nothing,
+     * exactly like a null pointer constant. */
+    if (SourceValue.isZeroConstant())
+      return;
     if (SourceCarrier && State->contains<ExpiredStrictLoanSet>(SourceCarrier)) {
       report("borrow accesses a consumed owner", Statement, State, C);
       return;
@@ -3515,8 +3986,10 @@ static OwnershipZ3Engine &ownershipZ3Engine() {
 class ValidPointerChecker
     : public Checker<check::PreStmt<UnaryOperator>,
                      check::PreStmt<ArraySubscriptExpr>,
+                     check::PostStmt<ArraySubscriptExpr>,
                      check::PreStmt<MemberExpr>, check::Location,
-                     check::PostCall, check::BeginFunction,
+                     check::PreStmt<CallExpr>, check::PostCall,
+                     check::BeginFunction, check::Bind,
                      check::PostStmt<ImplicitCastExpr>> {
   mutable std::unique_ptr<BugType> BT;
 
@@ -3756,6 +4229,18 @@ class ValidPointerChecker
         dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
     if (!Function)
       return false;
+    {
+      const IdentifierInfo *Family = nullptr;
+      const FieldDecl *Extent = nullptr;
+      if (elementTokenField(Access->getBase(), C.getASTContext(), Family,
+                            Extent) &&
+          tokenImpliesNonNull(
+              findTokenSort(C.getASTContext(), Family->getName()))) {
+        return indexProvenBelow(
+            Access, elementTokenFieldExtent(Access->getBase(), Extent, C),
+            Extent->getType(), C.getState(), C);
+      }
+    }
     const auto *Reference = dyn_cast<DeclRefExpr>(
         Access->getBase()->IgnoreParenImpCasts());
     const auto *Parameter =
@@ -4172,11 +4657,52 @@ class ValidPointerChecker
   }
 #endif
 
+  struct UnionMemberOffset {
+    const SymbolicRegion *Base;
+    uint64_t Bits;
+  };
+
+  // Clang marks the offset through a union field symbolic even when every
+  // step selects a named field or an element at index zero. Recover the
+  // record-layout offset for that shape. A pointer or array index with a
+  // different offset still needs its own bounds proof.
+  static std::optional<UnionMemberOffset>
+  fixedUnionMemberOffset(const MemRegion *Region, ASTContext &Ctx) {
+    bool ThroughUnion = false;
+    uint64_t Bits = 0;
+    while (true) {
+      if (const auto *Field = dyn_cast<FieldRegion>(Region)) {
+        const FieldDecl *Decl = Field->getDecl();
+        const RecordDecl *Parent = Decl->getParent();
+        uint64_t Next =
+            Ctx.getASTRecordLayout(Parent).getFieldOffset(Decl->getFieldIndex());
+        if (Next > UINT64_MAX - Bits)
+          return std::nullopt;
+        Bits += Next;
+        ThroughUnion |= Parent->isUnion();
+        Region = Field->getSuperRegion();
+      } else if (const auto *Element = dyn_cast<ElementRegion>(Region)) {
+        auto Index = Element->getIndex().getAs<nonloc::ConcreteInt>();
+        if (!Index || !Index->getValue().isZero())
+          return std::nullopt;
+        Region = Element->getSuperRegion();
+      } else {
+        const auto *Base = dyn_cast<SymbolicRegion>(Region);
+        if (ThroughUnion && Base)
+          return UnionMemberOffset{Base, Bits};
+        return std::nullopt;
+      }
+    }
+  }
+
   static bool alignmentProven(const MemRegion *Region, QualType Type,
                               ASTContext &Ctx) {
     if (Type.isNull() || Type->isIncompleteType())
       return false;
     uint64_t Required = Ctx.getTypeAlign(Type);
+    // Every byte address has byte alignment, including symbolic offsets.
+    if (Required == Ctx.getCharWidth())
+      return true;
     RegionOffset Offset = Region->getAsOffset();
     if (!Offset.isValid())
       return false;
@@ -4209,6 +4735,15 @@ class ValidPointerChecker
         return true;
       }
       return false;
+    }
+    if (auto Member = fixedUnionMemberOffset(Region, Ctx)) {
+      QualType BaseType = Member->Base->getSymbol()->getType();
+      if (!BaseType->isPointerType())
+        return false;
+      QualType Pointee = BaseType->getPointeeType();
+      return !Pointee->isIncompleteType() &&
+             Ctx.getTypeAlign(Pointee) >= Required &&
+             Member->Bits % Required == 0;
     }
     const auto *Element = dyn_cast<ElementRegion>(Region);
     if (!Element)
@@ -4301,9 +4836,43 @@ public:
       checkPointerExpression(Unary->getSubExpr(), Unary, C);
   }
 
+  /* s->v[i] with v declared elements_withtok(F, n) and i proven below
+   * s->n: v is an array of at least n > i elements, so it is nonnull. */
+  static bool fieldArrayProvenNonNull(const ArraySubscriptExpr *Subscript,
+                                      CheckerContext &C) {
+    const IdentifierInfo *Family = nullptr;
+    const FieldDecl *Extent = nullptr;
+    llvm::SmallVector<const FieldDecl *, 2> Extents;
+    if (elementTokenField(Subscript->getBase(), C.getASTContext(), Family,
+                          Extent))
+      Extents.push_back(Extent);
+    elementExtentFields(Subscript->getBase(), Extents);
+    for (const FieldDecl *Bound : Extents)
+      if (indexProvenBelow(
+              Subscript,
+              elementTokenFieldExtent(Subscript->getBase(), Bound, C),
+              Bound->getType(), C.getState(), C))
+        return true;
+    return false;
+  }
+
   void checkPreStmt(const ArraySubscriptExpr *Subscript,
                     CheckerContext &C) const {
+    if (fieldArrayProvenNonNull(Subscript, C))
+      if (std::optional<DefinedOrUnknownSVal> Base =
+              C.getSVal(Subscript->getBase()).getAs<DefinedOrUnknownSVal>())
+        if (ProgramStateRef NonNull = C.getState()->assume(*Base, true)) {
+          C.addTransition(NonNull);
+          return;
+        }
     checkPointerExpression(Subscript->getBase(), Subscript, C);
+  }
+
+  void checkPostStmt(const ArraySubscriptExpr *Subscript,
+                     CheckerContext &C) const {
+    const MemRegion *Element = C.getSVal(Subscript).getAsRegion();
+    if (Element && fieldArrayProvenNonNull(Subscript, C))
+      C.addTransition(C.getState()->add<FieldElementInBounds>(Element));
   }
 
   void checkPreStmt(const MemberExpr *Member, CheckerContext &C) const {
@@ -4494,6 +5063,184 @@ public:
   // `if (!p) return;` guard would establish it -- the difference is that
   // the guard the analyzer would otherwise need is the caller's job, not
   // this function's, per the attribute's own meaning.
+  /* The caller side of __attribute__((nonnull)): checkBeginFunction lets a
+   * function assume such a parameter is live, so every call must prove its
+   * argument nonnull on this path. clang's core.NonNullParamChecker only
+   * reports a pointer known to BE null, and narrows a possibly-null one to
+   * nonnull in its own PreCall hook -- so this runs at PreStmt<CallExpr>,
+   * which the engine visits before any PreCall hook. */
+  /* Whether Body assigns, steps or takes the address of Variable. */
+  static bool bodyMutates(const Stmt *Body, const VarDecl *Variable) {
+    if (!Body)
+      return false;
+    auto Names = [&](const Expr *E) {
+      const auto *Reference =
+          E ? dyn_cast<DeclRefExpr>(E->IgnoreParenImpCasts()) : nullptr;
+      return Reference && Reference->getDecl() == Variable;
+    };
+    if (const auto *Assign = dyn_cast<BinaryOperator>(Body))
+      if (Assign->isAssignmentOp() && Names(Assign->getLHS()))
+        return true;
+    if (const auto *Unary = dyn_cast<UnaryOperator>(Body))
+      if ((Unary->isIncrementDecrementOp() || Unary->getOpcode() == UO_AddrOf) &&
+          Names(Unary->getSubExpr()))
+        return true;
+    for (const Stmt *Child : Body->children())
+      if (bodyMutates(Child, Variable))
+        return true;
+    return false;
+  }
+
+  /* An argument naming a parameter the current function declares nonnull,
+   * or main's argv (C11 5.1.2.2.1: it points to argc + 1 pointers), and
+   * never changes: nonnull on every path, whatever an opaque call such as
+   * va_start did to the engine's record of its value. */
+  static bool declaredNonNullParameter(const Expr *Argument, CheckerContext &C) {
+    const auto *Function =
+        dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
+    const auto *Reference =
+        dyn_cast<DeclRefExpr>(Argument->IgnoreParenImpCasts());
+    const auto *Parameter =
+        Reference ? dyn_cast<ParmVarDecl>(Reference->getDecl()) : nullptr;
+    if (!Function || !Parameter || Parameter->getDeclContext() != Function)
+      return false;
+    const auto *NonNull = Function->getAttr<NonNullAttr>();
+    bool Argv = Function->isMain() && Parameter->getFunctionScopeIndex() == 1;
+    if (!Argv &&
+        (!NonNull || !NonNull->isNonNull(Parameter->getFunctionScopeIndex())))
+      return false;
+    return !bodyMutates(Function->getBody(), Parameter);
+  }
+
+  void checkPreStmt(const CallExpr *Call, CheckerContext &C) const {
+    const FunctionDecl *Function = Call->getDirectCallee();
+    if (!Function)
+      return;
+    const auto *NonNull = Function->getAttr<NonNullAttr>();
+    if (!NonNull)
+      return;
+    ProgramStateRef State = C.getState();
+    for (unsigned Index = 0;
+         Index < Call->getNumArgs() && Index < Function->getNumParams();
+         ++Index) {
+      if (!NonNull->isNonNull(Index) ||
+          !Function->getParamDecl(Index)->getType()->isPointerType())
+        continue;
+      /* A value whose own declared type is _Nonnull (stdin/stdout/stderr,
+       * see include/stdio.h) is nonnull by that declaration. */
+      if (std::optional<NullabilityKind> Kind =
+              Call->getArg(Index)->IgnoreParenImpCasts()->getType()->getNullability())
+        if (*Kind == NullabilityKind::NonNull)
+          continue;
+      if (declaredNonNullParameter(Call->getArg(Index), C))
+        continue;
+      std::optional<DefinedOrUnknownSVal> Argument =
+          C.getSVal(Call->getArg(Index)).getAs<DefinedOrUnknownSVal>();
+      if (!Argument)
+        continue;
+      auto [NonNullState, NullState] = State->assume(*Argument);
+      if (NullState) {
+        report("argument to a nonnull parameter is not proven nonnull",
+               Call->getArg(Index)->IgnoreParenImpCasts(), State, C);
+        return;
+      }
+      if (NonNullState)
+        State = NonNullState;
+    }
+    if (State != C.getState())
+      C.addTransition(State);
+  }
+
+  static const Expr *boundSource(const Stmt *Statement) {
+    if (const auto *Assign = dyn_cast_or_null<BinaryOperator>(Statement))
+      return Assign->isAssignmentOp() ? Assign->getRHS() : nullptr;
+    if (const auto *Declaration = dyn_cast_or_null<DeclStmt>(Statement))
+      if (const auto *Variable =
+              dyn_cast_or_null<VarDecl>(Declaration->getSingleDecl()))
+        return Variable->getInit();
+    return nullptr;
+  }
+
+  /* A _Nonnull pointer field or variable is read back as nonnull (see the
+   * argument rule above), so every store into one must prove it. */
+  static bool nonNullPointer(QualType Type) {
+    std::optional<NullabilityKind> Kind =
+        Type->isPointerType() ? Type->getNullability() : std::nullopt;
+    return Kind && *Kind == NullabilityKind::NonNull;
+  }
+
+  /* A struct bound from an initializer list: each _Nonnull pointer field
+   * must get a proven nonnull value, and one the list leaves out is zero. */
+  bool recordBindProven(QualType Type, SVal Value, ProgramStateRef State) const {
+    const auto *Record = Type->getAsRecordDecl();
+    std::optional<nonloc::CompoundVal> Compound =
+        Value.getAs<nonloc::CompoundVal>();
+    if (!Record || !Compound || Record->isUnion())
+      return true;
+    auto It = Compound->begin(), End = Compound->end();
+    for (const FieldDecl *Field : Record->fields()) {
+      if (It == End) {
+        if (nonNullPointer(Field->getType()))
+          return false;
+        continue;
+      }
+      SVal FieldValue = *It;
+      ++It;
+      if (Field->getType()->isRecordType()) {
+        if (!recordBindProven(Field->getType(), FieldValue, State))
+          return false;
+        continue;
+      }
+      if (!nonNullPointer(Field->getType()))
+        continue;
+      std::optional<DefinedOrUnknownSVal> Defined =
+          FieldValue.getAs<DefinedOrUnknownSVal>();
+      if (Defined && State->assume(*Defined, false))
+        return false;
+    }
+    return true;
+  }
+
+  void checkBind(SVal Location, SVal Value, const Stmt *Statement,
+                 CheckerContext &C) const {
+    const auto *Typed =
+        dyn_cast_or_null<TypedValueRegion>(Location.getAsRegion());
+    if (!Typed)
+      return;
+    QualType Type = Typed->getValueType();
+    if (Type->isRecordType()) {
+      if (!recordBindProven(Type, Value, C.getState()))
+        report("store to a nonnull location is not proven nonnull", Statement,
+               C.getState(), C);
+      return;
+    }
+    std::optional<NullabilityKind> Kind =
+        Type->isPointerType() ? Type->getNullability() : std::nullopt;
+    if (!Kind || *Kind != NullabilityKind::NonNull)
+      return;
+    if (const Expr *Source = boundSource(Statement)) {
+      if (std::optional<NullabilityKind> SourceKind =
+              Source->IgnoreParenImpCasts()->getType()->getNullability())
+        if (*SourceKind == NullabilityKind::NonNull)
+          return;
+      if (declaredNonNullParameter(Source, C))
+        return;
+    }
+    std::optional<DefinedOrUnknownSVal> Defined =
+        Value.getAs<DefinedOrUnknownSVal>();
+    if (!Defined)
+      return;
+    ProgramStateRef State = C.getState();
+    auto [NonNullState, NullState] = State->assume(*Defined);
+    if (NullState) {
+      report("store to a nonnull location is not proven nonnull", Statement,
+             State, C);
+      return;
+    }
+    if (NonNullState && NonNullState != State)
+      C.addTransition(NonNullState);
+  }
+
   void checkBeginFunction(CheckerContext &C) const {
     const auto *Function =
         dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
@@ -4597,6 +5344,11 @@ public:
       // relaxation, for the same reason -- see the comment there.)
     }
 
+    /* An element of an elements_withtok(F, n) field below the count: the
+     * annotation itself says those n elements exist. */
+    if (State->contains<FieldElementInBounds>(Region))
+      return;
+
     QualType Type = accessType(Region, Statement);
     if (Type.isNull() || Type->isIncompleteType()) {
       report("dereference extent is not proven sufficient", Statement, State,
@@ -4671,7 +5423,8 @@ public:
       // with no real extent to relate n to, that risk is real and still
       // reported.
       RegionOffset Offset = Region->getAsOffset();
-      if (!Offset.isValid() || Offset.hasSymbolicOffset()) {
+      if ((!Offset.isValid() || Offset.hasSymbolicOffset()) &&
+          !fixedUnionMemberOffset(Region, C.getASTContext())) {
         report("dereference extent is not proven sufficient", Statement, State,
                C);
         return;
@@ -5245,6 +5998,7 @@ class ResourceLifecycleChecker
         {"NtOpenProcess", 0},
         {"NtCreateJobObject", 0},
         {"NtCreateSection", 0},
+        {"NtOpenSection", 0},
         {"NtCreateNamedPipeFile", 0},
         {"NtCreateTimer", 0},
         {"NtOpenSymbolicLinkObject", 0},

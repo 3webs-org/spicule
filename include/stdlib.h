@@ -35,9 +35,12 @@ long atol (const char *);
 long long atoll (const char *);
 double atof (const char *);
 
-float strtof (const char *__restrict, char **__restrict endptr_advances);
-double strtod (const char *__restrict, char **__restrict endptr_advances);
-long double strtold (const char *__restrict, char **__restrict endptr_advances);
+float strtof (const char *__restrict, char **__restrict endptr_advances)
+    __attribute__((nonnull(1)));
+double strtod (const char *__restrict, char **__restrict endptr_advances)
+    __attribute__((nonnull(1)));
+long double strtold (const char *__restrict, char **__restrict endptr_advances)
+    __attribute__((nonnull(1)));
 
 long strtol (const char *__restrict, char **__restrict endptr_advances, int);
 unsigned long strtoul (const char *__restrict, char **__restrict endptr_advances, int);
@@ -135,7 +138,9 @@ size_t __ctype_get_mb_cur_max(void);
 #define WIFSTOPPED(s) ((short)((((unsigned)(s)&0xffff)*0x10001u)>>8) > 0x7f00)
 #define WIFSIGNALED(s) (((s)&0xffff)-1U < 0xffu)
 
-int posix_memalign (void **, size_t, size_t);
+out_on_success
+int posix_memalign (void **result withtok(heap_allocated) out_only,
+                    size_t alignment, size_t size) __attribute__((nonnull(1)));
 int setenv (const char *, const char *, int);
 int unsetenv (const char *);
 /* tools/clang/ErrnoDisciplineChecker.cpp's spicule.ErrnoDiscipline:

@@ -36,6 +36,55 @@ REGISTER_MAP_WITH_PROGRAMSTATE(AllocationLifecycle, SymbolRef,
                                spicule::algebra::LifecycleState)
 REGISTER_MAP_WITH_PROGRAMSTATE(FreerObligation, SymbolRef, bool)
 REGISTER_MAP_WITH_PROGRAMSTATE(ReplacedBy, SymbolRef, SymbolRef)
+/* The local variable whose storage now holds an allocation that was
+ * assigned into one of its withtok(family) fields (or elements). Storing
+ * into a slot moves the obligation to the frame that owns the slot rather
+ * than ending it: a slot in a frame still on the stack is only storage,
+ * and that frame must release, return or hand on what it holds before it
+ * exits. Keyed to the slot's base region so an aggregate copy of the whole
+ * variable (`*out = local;`, `list[i] = local;`) can move the obligation
+ * on again. */
+REGISTER_MAP_WITH_PROGRAMSTATE(AllocationSlot, SymbolRef, const MemRegion *)
+/* Pointer values already passed to a consume(family) freer that were not
+ * tracked as an allocation of this analysis -- typically a value read back
+ * out of an aggregate after its obligation moved into the aggregate.
+ * Releasing the same value again is a double release however the value
+ * was obtained: the allocator handing the address back would have produced
+ * a new symbol. */
+REGISTER_SET_WITH_PROGRAMSTATE(ReleasedValue, SymbolRef)
+/* Owning fields (withtok/elements_withtok of a dynamic-storage family) of
+ * storage that an aggregate copy has moved out of. A copy of an owning
+ * struct is a move: the source still names the allocation its copy now
+ * owns, so reading it again before it is overwritten is reported. Stored
+ * as FieldRegions, cleared by any store into the field or an enclosing
+ * region. */
+REGISTER_SET_WITH_PROGRAMSTATE(MovedOwner, const MemRegion *)
+/* Locals whose address has left the analysis's sight (passed to a call,
+ * stored into memory): a pointer value of unknown origin may name them. */
+REGISTER_SET_WITH_PROGRAMSTATE(EscapedLocal, const MemRegion *)
+/* An owning out-parameter (`T **p withtok(F)`) in flight: the pointee
+ * region passed to a call, so that a call the analysis does not inline
+ * can apply the parameter's contract instead of losing the obligation. */
+REGISTER_SET_WITH_PROGRAMSTATE(OwningOutParameter, const MemRegion *)
+REGISTER_MAP_WITH_PROGRAMSTATE(OwningOutPrevious, const MemRegion *, SymbolRef)
+/* Callee side of the owning-slot contracts, for a function analyzed as the
+ * top frame: what each owning slot reachable from a parameter held on
+ * entry -- an obligation the caller handed over. */
+REGISTER_MAP_WITH_PROGRAMSTATE(EntrySlotValue, SymbolRef, const MemRegion *)
+/* Entry values of out_only slots: storage the callee may overwrite but
+ * does not own, so it must not release it. */
+REGISTER_SET_WITH_PROGRAMSTATE(NotOwnedEntry, SymbolRef)
+/* Allocations this frame stored into storage it does not own (an owning
+ * out parameter): no longer its obligation, but out_on_success still asks
+ * whether one is left there on a failure return. */
+REGISTER_MAP_WITH_PROGRAMSTATE(HandedOutTo, SymbolRef, const MemRegion *)
+/* Owning fields of a struct that a call receives a pointer into, but
+ * outside the object that pointer names, with their values before the
+ * call: the callee cannot reach them, so a call evaluated without its body
+ * leaves them as they were (the engine's invalidation is wider than C
+ * allows). */
+using SiblingOwnerKey = std::pair<const Stmt *, const MemRegion *>;
+REGISTER_MAP_WITH_PROGRAMSTATE(SiblingOwnerBefore, SiblingOwnerKey, SVal)
 /* elements_withtok(family, extent)'s caller-side obligation: a call whose
  * callee parameter carries this annotation hands the caller an array whose
  * [0, extent) elements are each an independent dynamic-storage allocation,
@@ -379,7 +428,8 @@ class AllocationLifetimeChecker
                      check::PreCall, check::PostCall,
                      check::PostStmt<BinaryOperator>,
                      check::PostStmt<ImplicitCastExpr>, check::LiveSymbols,
-                     check::EndFunction> {
+                     check::EndFunction, check::Bind, check::Location,
+                     check::PreStmt<ReturnStmt>> {
   mutable std::unique_ptr<BugType> BT;
   mutable const ASTContext *SingletonContext = nullptr;
   mutable llvm::SmallVector<const VarDecl *, 4> Singletons;
@@ -493,7 +543,141 @@ class AllocationLifetimeChecker
         ->remove<AllocationFamily>(Symbol)
         ->remove<AllocationLifecycle>(Symbol)
         ->remove<FreerObligation>(Symbol)
-        ->remove<ReplacedBy>(Symbol);
+        ->remove<ReplacedBy>(Symbol)
+        ->remove<AllocationSlot>(Symbol);
+  }
+
+  /* The frame whose locals hold Region, or null when Region's storage
+   * outlives every frame on the stack (heap, globals, a caller's object
+   * reached through a parameter pointer). */
+  static const StackFrameContext *localStorageFrame(const MemRegion *Region) {
+    if (!Region)
+      return nullptr;
+    Region = Region->getBaseRegion();
+    if (const auto *Space =
+            dyn_cast<StackLocalsSpaceRegion>(Region->getMemorySpace()))
+      return Space->getStackFrame();
+    return nullptr;
+  }
+
+  /* Store Symbol's obligation into the slot at Destination: kept, owned by
+   * the frame that owns the slot, when that slot is a local of a live
+   * frame; otherwise handed out of the analysis as before. */
+  static ProgramStateRef moveIntoSlot(ProgramStateRef State, SymbolRef Symbol,
+                                      const MemRegion *Destination) {
+    /* An unresolved destination cannot prove an ownership transfer. */
+    if (!Destination)
+      return State;
+    const StackFrameContext *Frame = localStorageFrame(Destination);
+    if (!Frame)
+      return forget(State, Symbol)
+          ->set<HandedOutTo>(Symbol, Destination->getBaseRegion());
+    return State->set<AllocationFrame>(Symbol, Frame)
+        ->set<AllocationSlot>(Symbol, Destination->getBaseRegion());
+  }
+
+  /* Every owning field of an object of Type stored at Base, including the
+   * owning fields of nested struct members. */
+  static void collectOwningFields(const SubRegion *Base, QualType Type,
+                                  MemRegionManager &Regions,
+                                  llvm::SmallVectorImpl<const MemRegion *> &Out,
+                                  unsigned Depth = 0) {
+    const RecordType *Record = Type->getAsStructureType();
+    if (!Record || Depth > 8)
+      return;
+    const RecordDecl *Definition = Record->getDecl()->getDefinition();
+    if (!Definition)
+      return;
+    for (const FieldDecl *Field : Definition->fields()) {
+      const FieldRegion *Slot = Regions.getFieldRegion(Field, Base);
+      if (annotationFamily(Field, "withtok:") || elementDestinationFamily(Field))
+        Out.push_back(Slot);
+      else if (Field->getType()->isStructureType())
+        collectOwningFields(Slot, Field->getType(), Regions, Out, Depth + 1);
+    }
+  }
+
+  static bool isWithin(const MemRegion *Inner, const MemRegion *Outer) {
+    while (Inner) {
+      if (Inner == Outer)
+        return true;
+      const auto *Sub = dyn_cast<SubRegion>(Inner);
+      if (!Sub)
+        return false;
+      Inner = Sub->getSuperRegion();
+    }
+    return false;
+  }
+
+  /* Whether A and B may be the same storage on this path. Array elements
+   * of one array are the same unless the path proves their indices differ
+   * -- a proof cannot assume two symbolic indices are distinct. */
+  static bool mayAlias(const MemRegion *A, const MemRegion *B,
+                       ProgramStateRef State, SValBuilder &Builder) {
+    if (A == B)
+      return true;
+    if (!A || !B)
+      return false;
+    /* Storage reached through two different pointer values (two
+     * parameters, a parameter and a loaded pointer, ...) is the same
+     * storage whenever the path allows the pointers to be equal. */
+    const auto *SymbolicA = dyn_cast<SymbolicRegion>(A);
+    const auto *SymbolicB = dyn_cast<SymbolicRegion>(B);
+    if (SymbolicA && SymbolicB) {
+      DefinedOrUnknownSVal Same = Builder.evalEQ(
+          State, loc::MemRegionVal(SymbolicA), loc::MemRegionVal(SymbolicB));
+      return static_cast<bool>(State->assume(Same, true));
+    }
+    /* A pointer can also name a global or static object, or a local whose
+     * address escaped (EscapedLocal). A local whose address never left the
+     * analysis is reached only through its own region. */
+    auto Reachable = [&](const MemRegion *Region) {
+      if (isa<GlobalsSpaceRegion>(Region->getMemorySpace()))
+        return true;
+      return State->contains<EscapedLocal>(Region->getBaseRegion());
+    };
+    if ((SymbolicA && Reachable(B)) || (SymbolicB && Reachable(A)))
+      return true;
+    if (A->getKind() != B->getKind())
+      return false;
+    if (const auto *FieldA = dyn_cast<FieldRegion>(A)) {
+      const auto *FieldB = cast<FieldRegion>(B);
+      return FieldA->getDecl() == FieldB->getDecl() &&
+             mayAlias(FieldA->getSuperRegion(), FieldB->getSuperRegion(), State,
+                      Builder);
+    }
+    if (const auto *ElementA = dyn_cast<ElementRegion>(A)) {
+      const auto *ElementB = cast<ElementRegion>(B);
+      if (!mayAlias(ElementA->getSuperRegion(), ElementB->getSuperRegion(),
+                    State, Builder))
+        return false;
+      if (ElementA->getElementType() != ElementB->getElementType())
+        return true;
+      DefinedOrUnknownSVal Same =
+          Builder.evalEQ(State, ElementA->getIndex(), ElementB->getIndex());
+      return static_cast<bool>(State->assume(Same, true));
+    }
+    return false;
+  }
+
+  /* Move every obligation held in Source's storage to Destination's
+   * (an aggregate copy or a return by value of the whole variable). */
+  static ProgramStateRef moveSlotContents(ProgramStateRef State,
+                                          const MemRegion *Source,
+                                          const MemRegion *Destination) {
+    if (!Source)
+      return State;
+    Source = Source->getBaseRegion();
+    if (Destination && Destination->getBaseRegion() == Source)
+      return State;
+    llvm::SmallVector<SymbolRef, 4> Held;
+    for (const auto &Entry : State->get<AllocationSlot>())
+      if (Entry.second == Source)
+        Held.push_back(Entry.first);
+    for (SymbolRef Symbol : Held)
+      State = Destination ? moveIntoSlot(State, Symbol, Destination)
+                          : forget(State, Symbol);
+    return State;
   }
 
   static ProgramStateRef track(ProgramStateRef State, SymbolRef Symbol,
@@ -624,16 +808,18 @@ class AllocationLifetimeChecker
   }
 
   void report(StringRef Reason, const Stmt *Statement, ProgramStateRef State,
-              CheckerContext &C) const {
+              CheckerContext &C, StringRef Allocation = StringRef()) const {
     ExplodedNode *Node = C.generateNonFatalErrorNode(State);
     if (!Node)
       return;
     if (!BT)
       BT = std::make_unique<BugType>(this, "Unreleased dynamic allocation",
                                      categories::MemoryError);
-    std::string Message = (Reason + "; context '" + contextName(C) +
-                           "'; allocation '" + sourceText(Statement, C) + "'")
-                              .str();
+    std::string Message =
+        (Reason + "; context '" + contextName(C) + "'; allocation '" +
+         (Allocation.empty() ? StringRef(sourceText(Statement, C)) : Allocation) +
+         "'")
+            .str();
     auto Report = std::make_unique<PathSensitiveBugReport>(*BT, Message, Node);
     if (Statement)
       Report->addRange(Statement->getSourceRange());
@@ -712,8 +898,10 @@ public:
       for (const AnnotateAttr *Attribute :
            Parameter->specific_attrs<AnnotateAttr>()) {
         StringRef Family = Attribute->getAnnotation();
+        /* A struct consumer releases a container's owning fields; it is
+         * not the family's freer (the one function taking the pointer). */
         if (!Family.consume_front("consume:") || Family.empty() ||
-            Family.contains(':') ||
+            Family.contains(':') || consumesStruct(Parameter) ||
             !isDynamicStorageToken(Function->getASTContext(), Family))
           continue;
         StringRef Kind =
@@ -738,9 +926,31 @@ public:
     for (const ParmVarDecl *Parameter : Function->parameters())
       if (const IdentifierInfo *Family =
               annotationFamily(Parameter, "consume:"))
-        Inputs.push_back({Family, Parameter});
+        if (!consumesStruct(Parameter))
+          Inputs.push_back({Family, Parameter});
     llvm::SmallVector<ProgramStateRef, 4> States{C.getState()};
     bool Changed = false;
+    if (C.inTopFrame()) {
+      llvm::SmallVector<EntrySlot, 4> Slots;
+      entrySlots(Function, C, Slots);
+      ProgramStateRef State = States.front();
+      for (const EntrySlot &Entry : Slots) {
+        SymbolRef Held = State->getSVal(Entry.Slot.Region, Entry.Slot.Type)
+                             .getAsLocSymbol(true);
+        if (!Held || hasLifecycleFact(State, Held))
+          continue;
+        if (Entry.Slot.OutOnly) {
+          State = State->add<NotOwnedEntry>(Held);
+          Changed = true;
+          continue;
+        }
+        State = track(State, Held, nullptr, C.getStackFrame(),
+                      Entry.Slot.Family, false)
+                    ->set<EntrySlotValue>(Held, Entry.Slot.Region);
+        Changed = true;
+      }
+      States.front() = State;
+    }
     for (const auto &[Family, Parameter] : Inputs) {
       llvm::SmallVector<ProgramStateRef, 4> NextStates;
       for (ProgramStateRef State : States) {
@@ -782,18 +992,419 @@ public:
         C.addTransition(State);
   }
 
+  /* One owning slot a call can reach through an argument: *p of an
+   * annotated `T **p withtok(F)`, or an owning field of the struct a
+   * non-const `struct S *p` points at (nested structs included). */
+  struct OwningOutSlot {
+    const MemRegion *Region;
+    QualType Type;
+    const IdentifierInfo *Family;
+    bool OutOnly = false;
+  };
+
+  /* out_on_success on a function: its owning out parameters hold a live
+   * allocation only when it returns 0. */
+  static bool outOnSuccess(const FunctionDecl *Function) {
+    if (!Function)
+      return false;
+    for (const AnnotateAttr *Attribute : Function->specific_attrs<AnnotateAttr>())
+      if (Attribute->getAnnotation() == "out_on_success")
+        return true;
+    return false;
+  }
+
+  static bool isOutOnly(const ParmVarDecl *Parameter) {
+    for (const AnnotateAttr *Attribute : Parameter->specific_attrs<AnnotateAttr>())
+      if (Attribute->getAnnotation() == "out_only")
+        return true;
+    return false;
+  }
+
+  /* The object of type Pointee a pointer to Target names, as the analysis
+   * spells accesses through it: element 0 of a symbolic region. */
+  static const SubRegion *pointeeRegion(const MemRegion *Target,
+                                        QualType Pointee,
+                                        SValBuilder &Builder) {
+    if (isa<SymbolicRegion>(Target))
+      return Builder.getRegionManager().getElementRegion(
+          Pointee, Builder.makeZeroArrayIndex(), cast<SubRegion>(Target),
+          Builder.getContext());
+    return dyn_cast<SubRegion>(Target);
+  }
+
+  static void owningOutSlots(const CallEvent &Call, const FunctionDecl *Function,
+                             SValBuilder &Builder,
+                             llvm::SmallVectorImpl<OwningOutSlot> &Out) {
+    MemRegionManager &Regions = Builder.getRegionManager();
+    if (!Function)
+      return;
+    for (unsigned Argument = 0;
+         Argument < Call.getNumArgs() && Argument < Function->getNumParams();
+         ++Argument) {
+      const ParmVarDecl *Parameter = Function->getParamDecl(Argument);
+      QualType Type = Parameter->getType();
+      const MemRegion *Argument_ = Call.getArgSVal(Argument).getAsRegion();
+      if (!Argument_ || !Type->isPointerType())
+        continue;
+      QualType Pointee = Type->getPointeeType();
+      const SubRegion *Target = pointeeRegion(Argument_, Pointee, Builder);
+      if (!Target)
+        continue;
+      if (Pointee->isPointerType()) {
+        if (const IdentifierInfo *Family =
+                annotationFamily(Parameter, "withtok:"))
+          Out.push_back({Target, Pointee, Family, isOutOnly(Parameter)});
+        continue;
+      }
+      const auto *Base = Target;
+      if (!Base || Pointee.isConstQualified() || !Pointee->isStructureType() ||
+          annotationFamily(Parameter, "consume:"))
+        continue;
+      llvm::SmallVector<const MemRegion *, 4> Fields;
+      collectOwningFields(Base, Pointee, Regions, Fields);
+      for (const MemRegion *Field : Fields) {
+        const auto *Slot = cast<FieldRegion>(Field);
+        const IdentifierInfo *Family = annotationFamily(Slot->getDecl(), "withtok:");
+        if (!Family)
+          Family = elementDestinationFamily(Slot->getDecl());
+        if (Family)
+          Out.push_back(
+              {Slot, Slot->getDecl()->getType(), Family, isOutOnly(Parameter)});
+      }
+    }
+  }
+
+  /* `struct S *p consume(F)`: the callee releases every owning field of *p
+   * and leaves it null. The owning fields of the struct Base points at. */
+  static void consumedFields(const SubRegion *Base, QualType Pointee,
+                             MemRegionManager &Regions,
+                             llvm::SmallVectorImpl<OwningOutSlot> &Out) {
+    llvm::SmallVector<const MemRegion *, 4> Fields;
+    collectOwningFields(Base, Pointee, Regions, Fields);
+    for (const MemRegion *Field : Fields) {
+      const auto *Slot = cast<FieldRegion>(Field);
+      const IdentifierInfo *Family = annotationFamily(Slot->getDecl(), "withtok:");
+      if (!Family)
+        Family = elementDestinationFamily(Slot->getDecl());
+      if (Family)
+        Out.push_back({Slot, Slot->getDecl()->getType(), Family});
+    }
+  }
+
+  /* Whether a struct type holds owning fields (nested structs included). A
+   * struct without any (FILE, DIR) is a handle: the pointer itself is the
+   * allocation. */
+  static bool hasOwningFields(QualType Type, unsigned Depth = 0) {
+    const RecordType *Record = Type->getAsStructureType();
+    if (!Record || Depth > 8)
+      return false;
+    const RecordDecl *Definition = Record->getDecl()->getDefinition();
+    if (!Definition)
+      return false;
+    for (const FieldDecl *Field : Definition->fields())
+      if (annotationFamily(Field, "withtok:") || elementDestinationFamily(Field) ||
+          hasOwningFields(Field->getType(), Depth + 1))
+        return true;
+    return false;
+  }
+
+  static bool consumesStruct(const ParmVarDecl *Parameter) {
+    QualType Type = Parameter->getType();
+    return Type->isPointerType() &&
+           hasOwningFields(Type->getPointeeType()) &&
+           annotationFamily(Parameter, "consume:");
+  }
+
+  static void consumedSlots(const CallEvent &Call, const FunctionDecl *Function,
+                            SValBuilder &Builder,
+                            llvm::SmallVectorImpl<OwningOutSlot> &Out) {
+    MemRegionManager &Regions = Builder.getRegionManager();
+    if (!Function)
+      return;
+    for (unsigned Argument = 0;
+         Argument < Call.getNumArgs() && Argument < Function->getNumParams();
+         ++Argument) {
+      const ParmVarDecl *Parameter = Function->getParamDecl(Argument);
+      if (!consumesStruct(Parameter))
+        continue;
+      QualType Pointee = Parameter->getType()->getPointeeType();
+      if (const MemRegion *Target = Call.getArgSVal(Argument).getAsRegion())
+        if (const SubRegion *Base = pointeeRegion(Target, Pointee, Builder))
+          consumedFields(Base, Pointee, Regions, Out);
+    }
+  }
+
+  /* Every owning slot a top-frame function's parameters reach, on the
+   * parameters' entry values: *p of `T **p withtok(F)`, and the owning
+   * fields behind a non-const struct pointer. Consumed is set for the
+   * fields of a `consume(F)` struct parameter. */
+  struct EntrySlot {
+    OwningOutSlot Slot;
+    bool Consumed;
+  };
+
+  static void entrySlots(const FunctionDecl *Function, CheckerContext &C,
+                         llvm::SmallVectorImpl<EntrySlot> &Out) {
+    MemRegionManager &Regions = C.getSValBuilder().getRegionManager();
+    SymbolManager &Symbols = C.getSymbolManager();
+    for (const ParmVarDecl *Parameter : Function->parameters()) {
+      QualType Type = Parameter->getType();
+      if (!Type->isPointerType())
+        continue;
+      const auto *Variable = dyn_cast<TypedValueRegion>(
+          C.getState()->getRegion(Parameter, C.getLocationContext()));
+      if (!Variable)
+        continue;
+      QualType Pointee = Type->getPointeeType();
+      const SubRegion *Target = pointeeRegion(
+          Regions.getSymbolicRegion(Symbols.getRegionValueSymbol(Variable)),
+          Pointee, C.getSValBuilder());
+      if (Pointee->isPointerType()) {
+        if (const IdentifierInfo *Family =
+                annotationFamily(Parameter, "withtok:"))
+          Out.push_back({{Target, Pointee, Family, isOutOnly(Parameter)}, false});
+        continue;
+      }
+      if (Pointee.isConstQualified() || !Pointee->isStructureType())
+        continue;
+      llvm::SmallVector<OwningOutSlot, 4> Fields;
+      consumedFields(Target, Pointee, Regions, Fields);
+      bool Consumed = consumesStruct(Parameter);
+      for (OwningOutSlot Field : Fields) {
+        Field.OutOnly = isOutOnly(Parameter);
+        Out.push_back({Field, Consumed});
+      }
+    }
+  }
+
+  /* After a consume call evaluated without its body, its contract: what
+   * each consumed owning field held (recorded before the call) is released,
+   * as a consume of that pointer would release it, and the field is null.
+   * An inlined call's body did this itself. */
+  ProgramStateRef applyConsumedFields(const CallEvent &Call,
+                                      ProgramStateRef State,
+                                      CheckerContext &C) const {
+    llvm::SmallVector<OwningOutSlot, 4> Slots;
+    consumedSlots(Call, functionOf(Call), C.getSValBuilder(), Slots);
+    for (const OwningOutSlot &Slot : Slots) {
+      if (!State->contains<OwningOutParameter>(Slot.Region))
+        continue;
+      const SymbolRef *Previous = State->get<OwningOutPrevious>(Slot.Region);
+      SymbolRef Held = Previous ? *Previous : nullptr;
+      State = State->remove<OwningOutParameter>(Slot.Region)
+                  ->remove<OwningOutPrevious>(Slot.Region);
+      if (C.wasInlined)
+        continue;
+      State = State->bindLoc(loc::MemRegionVal(Slot.Region),
+                             C.getSValBuilder().makeNullWithType(Slot.Type),
+                             C.getLocationContext());
+      if (!Held)
+        continue;
+      if (!hasLifecycleFact(State, Held)) {
+        if (State->contains<ReleasedValue>(Held)) {
+          if (canBeNonNull(State, Held, C))
+            if (const Stmt *Statement = Call.getOriginExpr())
+              report("double release of a pointer value already released",
+                     Statement, State, C);
+        } else {
+          State = State->add<ReleasedValue>(Held);
+        }
+        continue;
+      }
+      LifecycleTransition Released = applyLifecycleOperation(
+          lifecycleFor(State, Held), familyId(Slot.Family),
+          LifecycleOperation::Release);
+      if (Released.After.State == LifecycleState::Released)
+        State = retireReallocationPeer(State, Held);
+      const IdentifierInfo *const *Actual = State->get<AllocationFamily>(Held);
+      State = setLifecycleFact(State, Held, Released.After,
+                               Actual ? *Actual : Slot.Family);
+      if (const Stmt *Statement = Call.getOriginExpr())
+        reportLifecycleEvents(Released.Events, Statement, State, C);
+    }
+    return State;
+  }
+
+  /* After a call the analysis evaluated without its body, apply each owning
+   * slot's contract: whatever the slot held passed to the callee (whose own
+   * analysis proves it kept or released it), and whatever it holds now is a
+   * live allocation of that family owned by this frame. A call that was
+   * inlined needs none of this: its body was followed. */
+  ProgramStateRef applyOwningOutParameters(const CallEvent &Call,
+                                           ProgramStateRef State,
+                                           CheckerContext &C) const {
+    llvm::SmallVector<OwningOutSlot, 4> Slots;
+    owningOutSlots(Call, functionOf(Call), C.getSValBuilder(), Slots);
+    for (const OwningOutSlot &Slot : Slots) {
+      if (!State->contains<OwningOutParameter>(Slot.Region))
+        continue;
+      const SymbolRef *Previous = State->get<OwningOutPrevious>(Slot.Region);
+      SymbolRef Handed = Previous ? *Previous : nullptr;
+      State = State->remove<OwningOutParameter>(Slot.Region)
+                  ->remove<OwningOutPrevious>(Slot.Region);
+      if (C.wasInlined)
+        continue;
+      if (Handed && hasLifecycleFact(State, Handed)) {
+        if (!Slot.OutOnly) {
+          State = forget(State, Handed);
+        } else if (lifecycleFor(State, Handed).State == LifecycleState::Live &&
+                   canBeNonNull(State, Handed, C)) {
+          if (const Stmt *Statement = Call.getOriginExpr())
+            report("allocation result overwrites a live allocation", Statement,
+                   State, C);
+        }
+      }
+      SymbolRef Now =
+          State->getSVal(Slot.Region, Slot.Type).getAsLocSymbol(true);
+      if (!Now || hasLifecycleFact(State, Now))
+        continue;
+      State = track(State, Now, Call.getOriginExpr(), C.getStackFrame(),
+                    Slot.Family, false);
+      State = moveIntoSlot(State, Now, Slot.Region);
+    }
+    return State;
+  }
+
+  /* An out_on_success call evaluated without its body, on the path where it
+   * returned nonzero: no owning slot received anything, so each holds what
+   * it held before the call (an out_only slot: nothing) and no obligation
+   * is created. */
+  ProgramStateRef clearOwningOutParameters(const CallEvent &Call,
+                                           ProgramStateRef State,
+                                           CheckerContext &C) const {
+    llvm::SmallVector<OwningOutSlot, 4> Slots;
+    owningOutSlots(Call, functionOf(Call), C.getSValBuilder(), Slots);
+    for (const OwningOutSlot &Slot : Slots) {
+      if (!State->contains<OwningOutParameter>(Slot.Region))
+        continue;
+      const SymbolRef *Previous = State->get<OwningOutPrevious>(Slot.Region);
+      SymbolRef Handed = Previous ? *Previous : nullptr;
+      State = State->remove<OwningOutParameter>(Slot.Region)
+                  ->remove<OwningOutPrevious>(Slot.Region);
+      SVal Value = Handed && !Slot.OutOnly
+                       ? SVal(loc::MemRegionVal(
+                             C.getSValBuilder().getRegionManager().getSymbolicRegion(
+                                 Handed)))
+                       : SVal(C.getSValBuilder().makeNullWithType(Slot.Type));
+      State = State->bindLoc(loc::MemRegionVal(Slot.Region), Value,
+                             C.getLocationContext());
+    }
+    return State;
+  }
+
+  /* The outermost struct object enclosing Inner, below any symbolic base. */
+  static const TypedValueRegion *enclosingRecord(const MemRegion *Inner) {
+    const TypedValueRegion *Outer = nullptr;
+    for (const MemRegion *R = Inner; R;) {
+      const auto *Typed = dyn_cast<TypedValueRegion>(R);
+      if (Typed && Typed->getValueType()->isStructureType())
+        Outer = Typed;
+      const auto *Sub = dyn_cast<SubRegion>(R);
+      if (!Sub)
+        break;
+      R = Sub->getSuperRegion();
+    }
+    return Outer;
+  }
+
+  ProgramStateRef recordSiblingOwners(const CallEvent &Call,
+                                      ProgramStateRef State,
+                                      CheckerContext &C) const {
+    MemRegionManager &Regions = C.getSValBuilder().getRegionManager();
+    for (unsigned Argument = 0; Argument < Call.getNumArgs(); ++Argument) {
+      const MemRegion *Target = Call.getArgSVal(Argument).getAsRegion();
+      const TypedValueRegion *Record = Target ? enclosingRecord(Target) : nullptr;
+      if (!Record || Record == Target)
+        continue;
+      llvm::SmallVector<const MemRegion *, 8> Owners;
+      collectOwningFields(Record, Record->getValueType(), Regions, Owners);
+      for (const MemRegion *Owner : Owners) {
+        if (isWithin(Owner, Target))
+          continue;
+        const auto *Field = cast<FieldRegion>(Owner);
+        State = State->set<SiblingOwnerBefore>(
+            {Call.getOriginExpr(), Owner},
+            State->getSVal(Owner, Field->getDecl()->getType()));
+      }
+    }
+    return State;
+  }
+
+  ProgramStateRef restoreSiblingOwners(const CallEvent &Call,
+                                       ProgramStateRef State,
+                                       CheckerContext &C) const {
+    for (const auto &Entry : State->get<SiblingOwnerBefore>()) {
+      if (Entry.first.first != Call.getOriginExpr())
+        continue;
+      if (!C.wasInlined)
+        State = State->bindLoc(loc::MemRegionVal(Entry.first.second),
+                               Entry.second, C.getLocationContext());
+      State = State->remove<SiblingOwnerBefore>(Entry.first);
+    }
+    return State;
+  }
+
   void checkPreCall(const CallEvent &Call, CheckerContext &C) const {
     ProgramStateRef State = C.getState();
     bool Changed = false;
+    {
+      ProgramStateRef Recorded = recordSiblingOwners(Call, State, C);
+      if (Recorded != State) {
+        State = Recorded;
+        Changed = true;
+      }
+    }
+    {
+      llvm::SmallVector<OwningOutSlot, 4> Slots;
+      owningOutSlots(Call, functionOf(Call),
+                     C.getSValBuilder(), Slots);
+      consumedSlots(Call, functionOf(Call),
+                    C.getSValBuilder(), Slots);
+      for (const OwningOutSlot &Slot : Slots) {
+        State = State->add<OwningOutParameter>(Slot.Region);
+        if (SymbolRef Held =
+                State->getSVal(Slot.Region, Slot.Type).getAsLocSymbol(true))
+          State = State->set<OwningOutPrevious>(Slot.Region, Held);
+        Changed = true;
+      }
+    }
+    for (unsigned Argument = 0; Argument < Call.getNumArgs(); ++Argument)
+      if (const MemRegion *Region = Call.getArgSVal(Argument).getAsRegion())
+        if (isa<StackLocalsSpaceRegion>(
+                Region->getBaseRegion()->getMemorySpace()) &&
+            !State->contains<EscapedLocal>(Region->getBaseRegion())) {
+          State = State->add<EscapedLocal>(Region->getBaseRegion());
+          Changed = true;
+        }
     const FunctionDecl *Function = functionOf(Call);
     for (unsigned Argument = 0; Argument < Call.getNumArgs(); ++Argument) {
       if (!Function || Argument >= Function->getNumParams())
         continue;
       const IdentifierInfo *Expected =
           annotationFamily(Function->getParamDecl(Argument), "consume:");
-      if (!Expected)
+      /* A struct consumer's argument points into the struct (often inside
+       * another allocation); its fields are released by
+       * applyConsumedFields, not the pointer's base allocation. */
+      if (!Expected || consumesStruct(Function->getParamDecl(Argument)))
         continue;
       SymbolRef Symbol = Call.getArgSVal(Argument).getAsLocSymbol(true);
+      if (Symbol && State->contains<NotOwnedEntry>(Symbol)) {
+        if (const Stmt *Statement = Call.getOriginExpr())
+          report("allocation is not proven live", Statement, State, C);
+        continue;
+      }
+      if (Symbol && !hasLifecycleFact(State, Symbol)) {
+        if (State->contains<ReleasedValue>(Symbol)) {
+          if (canBeNonNull(State, Symbol, C))
+            if (const Stmt *Statement = Call.getOriginExpr())
+              report("double release of a pointer value already released",
+                     Statement, State, C);
+        } else {
+          State = State->add<ReleasedValue>(Symbol);
+          Changed = true;
+        }
+        continue;
+      }
       if (!hasLifecycleFact(State, Symbol))
         continue;
       const bool *Freer = State->get<FreerObligation>(Symbol);
@@ -866,7 +1477,29 @@ public:
   }
 
   void checkPostCall(const CallEvent &Call, CheckerContext &C) const {
-    ProgramStateRef State = trackAggregateObligations(Call, C.getState());
+    ProgramStateRef Base = restoreSiblingOwners(Call, C.getState(), C);
+    if (!C.wasInlined && outOnSuccess(functionOf(Call))) {
+      SValBuilder &Builder = C.getSValBuilder();
+      std::optional<DefinedOrUnknownSVal> Result =
+          Call.getReturnValue().getAs<DefinedOrUnknownSVal>();
+      QualType ResultType = Call.getResultType();
+      if (Result && ResultType->isIntegralOrEnumerationType()) {
+        std::optional<DefinedOrUnknownSVal> Zero =
+            Builder.evalEQ(Base, *Result, Builder.makeZeroVal(ResultType))
+                .getAs<DefinedOrUnknownSVal>();
+        if (Zero) {
+          auto [Success, Failure] = Base->assume(*Zero);
+          if (Failure)
+            C.addTransition(clearOwningOutParameters(Call, Failure, C));
+          if (!Success)
+            return;
+          Base = Success;
+        }
+      }
+    }
+    ProgramStateRef State = trackAggregateObligations(
+        Call, applyConsumedFields(
+                  Call, applyOwningOutParameters(Call, Base, C), C));
     const FunctionDecl *Function = functionOf(Call);
     std::optional<TokenContract> Returns = returnsOwnership(Function);
     if (!Returns) {
@@ -981,6 +1614,42 @@ public:
   void checkPostStmt(const BinaryOperator *Statement, CheckerContext &C) const {
     if (!Statement->isAssignmentOp())
       return;
+    /* `dst = src;` of a whole struct: whatever src's storage held moves to
+     * dst's. The copy leaves src's fields holding the same pointers, so a
+     * later release through src and again through dst is a double release
+     * (ReleasedValue catches it once the values are read back). */
+    if (Statement->getLHS()->getType()->isRecordType()) {
+      const MemRegion *To = C.getSVal(Statement->getLHS()).getAsRegion();
+      const MemRegion *From = nullptr;
+      SVal Copied = C.getSVal(Statement->getRHS());
+      if (auto Lazy = Copied.getAs<nonloc::LazyCompoundVal>())
+        From = Lazy->getRegion();
+      else
+        From = Copied.getAsRegion();
+      ProgramStateRef State = C.getState();
+      ProgramStateRef Moved = moveSlotContents(State, From, To);
+      if (From && To != From && !isa<CompoundLiteralRegion>(From)) {
+        SValBuilder &Builder = C.getSValBuilder();
+        for (const MemRegion *Owner : Moved->get<MovedOwner>()) {
+          const auto *Field = dyn_cast<FieldRegion>(Owner);
+          if (Field && mayAlias(Field->getSuperRegion(), From, Moved, Builder)) {
+            report("copy of an owner already moved out by an earlier struct copy",
+                   Statement, Moved, C);
+            break;
+          }
+        }
+        if (const auto *Source = dyn_cast<SubRegion>(From)) {
+          llvm::SmallVector<const MemRegion *, 4> Owners;
+          collectOwningFields(Source, Statement->getRHS()->getType(),
+                              C.getSValBuilder().getRegionManager(), Owners);
+          for (const MemRegion *Owner : Owners)
+            Moved = Moved->add<MovedOwner>(Owner);
+        }
+      }
+      if (Moved != State)
+        C.addTransition(Moved);
+      return;
+    }
     const ValueDecl *Destination = destinationDeclaration(Statement->getLHS());
     const IdentifierInfo *DestinationFamily =
         annotationFamily(Destination, "withtok:");
@@ -1009,7 +1678,8 @@ public:
     reportLifecycleEvents(Transfer.Events, Statement, State, C);
     if (!Transfer.permitted())
       return;
-    C.addTransition(forget(State, Source));
+    C.addTransition(
+        moveIntoSlot(State, Source, C.getSVal(Statement->getLHS()).getAsRegion()));
   }
 
   /* Mints one element's own allocation obligation the first time it is
@@ -1061,12 +1731,116 @@ public:
    * entry at all, and reaping the symbol's range would make the bound
    * itself unprovable again exactly as observed without this. */
   void checkLiveSymbols(ProgramStateRef State, SymbolReaper &SR) const {
+    /* A tracked allocation's constraints (a path's "this is null") must
+     * outlive the last variable that held it, or the exit check cannot
+     * tell a null result from a leaked one. */
+    for (const auto &Entry : State->get<AllocationLifecycle>())
+      SR.markLive(Entry.first);
+    /* The callee-side check reads each entry slot at exit, after the
+     * parameters themselves are dead. */
+    for (const auto &Entry : State->get<EntrySlotValue>()) {
+      SR.markLive(Entry.second);
+      if (const auto *Base = dyn_cast<SymbolicRegion>(
+              Entry.second->getBaseRegion()))
+        SR.markLive(Base->getSymbol());
+    }
     for (const auto &Entry : State->get<AggregateObligationExtent>()) {
       if (const MemRegion *Aggregate = Entry.first.first)
         SR.markLive(Aggregate);
       if (SymbolRef Extent = Entry.second)
         for (const SymExpr *Leaf : Extent->symbols())
           SR.markLive(Leaf);
+    }
+  }
+
+  /* A store into a moved-out owner (or anything enclosing it) clears it:
+   * the code has replaced what the earlier copy moved away. */
+  void checkBind(SVal Location, SVal Value, const Stmt *,
+                 CheckerContext &C) const {
+    const MemRegion *Target = Location.getAsRegion();
+    if (!Target)
+      return;
+    ProgramStateRef State = C.getState();
+    ProgramStateRef Cleared = State;
+    if (const MemRegion *Stored = Value.getAsRegion())
+      if (isa<StackLocalsSpaceRegion>(Stored->getBaseRegion()->getMemorySpace()) &&
+          !isa<StackLocalsSpaceRegion>(Target->getBaseRegion()->getMemorySpace()))
+        Cleared = Cleared->add<EscapedLocal>(Stored->getBaseRegion());
+    for (const MemRegion *Owner : State->get<MovedOwner>())
+      if (isWithin(Owner, Target))
+        Cleared = Cleared->remove<MovedOwner>(Owner);
+    for (const auto &Handed : State->get<HandedOutTo>())
+      if (Handed.second == Target->getBaseRegion())
+        Cleared = Cleared->remove<HandedOutTo>(Handed.first);
+    if (Cleared != State)
+      C.addTransition(Cleared);
+  }
+
+  /* Reading an owner that an earlier struct copy moved out of. */
+  void checkLocation(SVal Location, bool IsLoad, const Stmt *Statement,
+                     CheckerContext &C) const {
+    if (!IsLoad || !Statement)
+      return;
+    const MemRegion *Read = Location.getAsRegion();
+    if (!Read)
+      return;
+    ProgramStateRef State = C.getState();
+    SValBuilder &Builder = C.getSValBuilder();
+    for (const MemRegion *Owner : State->get<MovedOwner>()) {
+      if (!mayAlias(Read, Owner, State, Builder))
+        continue;
+      report("read of an owner moved out by an earlier struct copy", Statement,
+             State->remove<MovedOwner>(Owner), C);
+      return;
+    }
+  }
+
+  /* out_on_success's callee side: a return that may be nonzero must not
+   * leave an allocation in an owning out slot. Checked before the return,
+   * while the slot's binding is still live (by the end of the function the
+   * engine has already dropped it as dead). */
+  void checkPreStmt(const ReturnStmt *Return, CheckerContext &C) const {
+    const auto *Function =
+        dyn_cast_or_null<FunctionDecl>(C.getLocationContext()->getDecl());
+    if (!Function || !C.inTopFrame() || !outOnSuccess(Function) ||
+        !Return->getRetValue())
+      return;
+    ProgramStateRef State = C.getState();
+    SValBuilder &Builder = C.getSValBuilder();
+    QualType ResultType = Return->getRetValue()->getType();
+    std::optional<DefinedOrUnknownSVal> Result =
+        C.getSVal(Return->getRetValue()).getAs<DefinedOrUnknownSVal>();
+    std::optional<DefinedOrUnknownSVal> Zero =
+        Result && ResultType->isIntegralOrEnumerationType()
+            ? Builder.evalEQ(State, *Result, Builder.makeZeroVal(ResultType))
+                  .getAs<DefinedOrUnknownSVal>()
+            : std::nullopt;
+    ProgramStateRef Failure = Zero ? State->assume(*Zero, false) : nullptr;
+    if (!Failure)
+      return;
+    for (const ParmVarDecl *Parameter : Function->parameters()) {
+      QualType Type = Parameter->getType();
+      if (!Type->isPointerType())
+        continue;
+      QualType Pointee = Type->getPointeeType();
+      bool Owning = Pointee->isPointerType()
+                        ? annotationFamily(Parameter, "withtok:") != nullptr
+                        : !Pointee.isConstQualified() && hasOwningFields(Pointee);
+      if (!Owning)
+        continue;
+      const MemRegion *Slot =
+          Failure->getSVal(Failure->getRegion(Parameter, C.getLocationContext()))
+              .getAsRegion();
+      if (!Slot)
+        continue;
+      for (const auto &Handed : Failure->get<HandedOutTo>())
+        if (Handed.second == Slot->getBaseRegion() &&
+            canBeNonNull(Failure, Handed.first, C)) {
+          report("out_on_success function returns failure with an "
+                 "allocation in an out parameter",
+                 Return, Failure, C);
+          return;
+        }
     }
   }
 
@@ -1080,7 +1854,35 @@ public:
             ? C.getSVal(Return->getRetValue()).getAsLocSymbol(true)
             : nullptr;
 
-    if (Returned && belongsToFrame(State, Returned, C.getStackFrame())) {
+    if (Return && Return->getRetValue() &&
+        Return->getRetValue()->getType()->isRecordType()) {
+      SVal Value = C.getSVal(Return->getRetValue());
+      const MemRegion *From = nullptr;
+      if (auto Lazy = Value.getAs<nonloc::LazyCompoundVal>())
+        From = Lazy->getRegion();
+      else
+        From = Value.getAsRegion();
+      State = moveSlotContents(State, From, nullptr);
+    }
+
+    llvm::SmallVector<EntrySlot, 4> Slots;
+    if (Function && C.inTopFrame())
+      entrySlots(Function, C, Slots);
+
+    /* An accessor may return a view of a live allocation still held by a
+     * caller's non-consuming slot. The slot keeps the release obligation. */
+    bool ReturnedBorrow = false;
+    if (Returned && !Returns &&
+        lifecycleFor(State, Returned).State == LifecycleState::Live)
+      if (const MemRegion *const *Entry = State->get<EntrySlotValue>(Returned))
+        ReturnedBorrow = llvm::any_of(Slots, [&](const EntrySlot &Slot) {
+          return !Slot.Consumed && Slot.Slot.Region == *Entry &&
+                 State->getSVal(*Entry, Slot.Slot.Type).getAsLocSymbol(true) ==
+                     Returned;
+        });
+
+    if (Returned && !ReturnedBorrow &&
+        belongsToFrame(State, Returned, C.getStackFrame())) {
       const Stmt *const *Origin = State->get<AllocationOrigin>(Returned);
       if (!Returns) {
         report("returned allocation has no dynamic-storage token contract",
@@ -1121,8 +1923,99 @@ public:
       reportLifecycleEvents(Events, Return, State, C);
     }
 
-    for (const auto &Entry : State->get<AllocationLifecycle>()) {
-      SymbolRef Symbol = Entry.first;
+    if (Function && C.inTopFrame()) {
+      for (const EntrySlot &Entry : Slots) {
+        SymbolRef Now = State->getSVal(Entry.Slot.Region, Entry.Slot.Type)
+                            .getAsLocSymbol(true);
+        if (Now && canBeNonNull(State, Now, C) &&
+            (State->contains<ReleasedValue>(Now) ||
+             (hasLifecycleFact(State, Now) &&
+              lifecycleFor(State, Now).State == LifecycleState::Released))) {
+          report("owning slot left holding a released allocation",
+                 Return ? static_cast<const Stmt *>(Return)
+                        : Function->getBody(),
+                 State, C);
+          return;
+        }
+      }
+      /* An entry obligation inside an object the path has shown to be null
+       * never existed: a null struct pointer has no fields. */
+      for (const auto &Entry : State->get<EntrySlotValue>()) {
+        const auto *Holder = dyn_cast<SymbolicRegion>(
+            Entry.second->getBaseRegion());
+        if (!Holder)
+          continue;
+        DefinedOrUnknownSVal Pointer = loc::MemRegionVal(Holder);
+        if (!State->assume(Pointer, true))
+          State = forget(State, Entry.first)->remove<EntrySlotValue>(Entry.first);
+      }
+      for (const auto &Entry : State->get<EntrySlotValue>()) {
+        SymbolRef Handed = Entry.first;
+        bool Consumed = false;
+        QualType Type;
+        for (const EntrySlot &Slot : Slots)
+          if (Slot.Slot.Region == Entry.second) {
+            Consumed = Slot.Consumed;
+            Type = Slot.Slot.Type;
+          }
+        if (Consumed || Type.isNull())
+          continue;
+        if (State->getSVal(Entry.second, Type).getAsLocSymbol(true) == Handed)
+          State = forget(State, Handed);
+      }
+    }
+    if (Function && C.inTopFrame())
+      for (const ParmVarDecl *Parameter : Function->parameters()) {
+        if (!consumesStruct(Parameter))
+          continue;
+        SVal Argument =
+            State->getSVal(State->getRegion(Parameter, C.getLocationContext()));
+        /* A null argument has no fields to release (wordfree(NULL)). */
+        if (std::optional<DefinedOrUnknownSVal> Defined =
+                Argument.getAs<DefinedOrUnknownSVal>())
+          if (!State->assume(*Defined, true))
+            continue;
+        const MemRegion *Target = Argument.getAsRegion();
+        const SubRegion *Base =
+            Target ? pointeeRegion(Target,
+                                   Parameter->getType()->getPointeeType(),
+                                   C.getSValBuilder())
+                   : nullptr;
+        if (!Base)
+          continue;
+        llvm::SmallVector<OwningOutSlot, 4> Slots;
+        consumedFields(Base, Parameter->getType()->getPointeeType(),
+                       C.getSValBuilder().getRegionManager(), Slots);
+        for (const OwningOutSlot &Slot : Slots) {
+          auto Value =
+              State->getSVal(Slot.Region, Slot.Type).getAs<DefinedOrUnknownSVal>();
+          if (Value && State->assume(*Value, true)) {
+            report("consume function exits without releasing its argument",
+                   Return ? static_cast<const Stmt *>(Return)
+                          : Function->getBody(),
+                   State, C);
+            return;
+          }
+        }
+      }
+
+    /* Every leaked allocation, in symbol creation order: the map orders
+     * symbols by address, which varies from run to run, and reporting only
+     * the first made the output depend on it. */
+    llvm::SmallVector<SymbolRef, 8> Tracked;
+    for (const auto &Entry : State->get<AllocationLifecycle>())
+      Tracked.push_back(Entry.first);
+    auto Key = [](SymbolRef Symbol) {
+      if (const auto *Data = dyn_cast<SymbolData>(Symbol))
+        return std::make_pair(Data->getSymbolID(), std::string());
+      std::string Text;
+      llvm::raw_string_ostream Out(Text);
+      Symbol->dumpToStream(Out);
+      return std::make_pair(~0u, Out.str());
+    };
+    llvm::sort(Tracked,
+               [&](SymbolRef A, SymbolRef B) { return Key(A) < Key(B); });
+    for (SymbolRef Symbol : Tracked) {
       if (!belongsToFrame(State, Symbol, C.getStackFrame()) ||
           replacedOnThisPath(State, Symbol, C) ||
           !canBeNonNull(State, Symbol, C))
@@ -1150,14 +2043,21 @@ public:
                                 : (Return ? static_cast<const Stmt *>(Return)
                                    : Function ? Function->getBody()
                                               : nullptr);
+      std::string Slot;
+      if (!Origin || !*Origin)
+        if (const MemRegion *const *Entry = State->get<EntrySlotValue>(Symbol)) {
+          llvm::raw_string_ostream Out(Slot);
+          Out << "what entry slot ";
+          (*Entry)->dumpToStream(Out);
+          Out << " held";
+        }
       if (contains(Observation.Events, LifecycleEvent::StateUnproven))
-        report("allocation lifecycle state is not proven", Site, State, C);
+        report("allocation lifecycle state is not proven", Site, State, C, Slot);
       else
         report(Freer && *Freer
                    ? "consume function exits without releasing its argument"
                    : "dynamic allocation is not freed before function exit",
-               Site, State, C);
-      return;
+               Site, State, C, Slot);
     }
   }
 };

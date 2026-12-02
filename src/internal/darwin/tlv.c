@@ -78,14 +78,15 @@ static unsigned long tlv_nmodules, tlv_capacity;
 void **__darwin_tlv_main_tsd;
 void **__darwin_tlv_main_vec;
 
-static void tlv_fatal(const char *what) __attribute__((nonnull(1)));
-static void tlv_fatal(const char *what)
+static _Noreturn void tlv_fatal(const char *what) __attribute__((nonnull(1)));
+static _Noreturn void tlv_fatal(const char *what)
 {
 	static const char prefix[] = "spicule: thread-local setup failed: ";
 	__k_write(2, prefix, sizeof prefix - 1);
 	__k_write(2, what, strlen(what));
 	__k_write(2, "\n", 1);
 	__k_exit(111);
+	__builtin_trap();
 }
 
 static void *tlv_map(size_t bytes)

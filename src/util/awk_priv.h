@@ -535,7 +535,7 @@ void awk_interp_set_str(struct awk_interp *ip, const char *name, const char *val
 /* Builds the ARGV array (ARGV[0]==prog_name, ARGV[1..]==operands) and
  * ARGC. Every element is a numeric string subject to the same
  * classification, per XCU's own ARGV/ENVIRON callout. */
-void awk_interp_setup_argv(struct awk_interp *ip, const char *prog_name, int nargs, char **args) __attribute__((nonnull(1, 2)));
+void awk_interp_setup_argv(struct awk_interp *ip, const char *prog_name, int nargs, char **args) __attribute__((nonnull(1, 2, 4)));
 void awk_interp_setup_environ(struct awk_interp *ip, char **envp) __attribute__((nonnull(1)));
 /* Runs BEGIN, the main input loop (consuming ARGV, applying var=value
  * operands as they are reached -- see src/util/awk.c's header), and

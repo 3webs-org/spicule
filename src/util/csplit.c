@@ -55,76 +55,85 @@
 #include <regex.h>
 #include "util.h"
 
+struct line {
+	char *text withtok(heap_allocated);
+	size_t len;
+};
+
 struct lines {
-	char **text;   /* text[i]: malloc'd line i, WITH its trailing '\n' if the input had one */
-	size_t *len;
+	struct line *entries withtok(heap_allocated);
 	int n;
 };
 
-/* Frees everything a struct lines can own, at any point in its life --
- * fresh-zeroed, fully populated, or (the reason this exists as a
- * separate function rather than being inlined at the one success-path
- * call site) left however read_all_lines() below stopped partway
- * through on an allocation failure: L->n always reflects exactly how
- * many of L->text[]/L->len[]'s slots hold a real, owned line. */
-static void free_lines(struct lines *L)
+static void free_line(struct line *line consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void free_line(struct line *line consume(heap_allocated))
 {
-	int i;
-	for (i = 0; i < L->n; i++) free(L->text[i]);
-	free((void *)L->text);
-	free(L->len);
-	L->text = 0;
-	L->len = 0;
+	free(line->text);
+	line->text = 0;
+}
+
+static void free_lines(struct lines *L consume(heap_allocated))
+    __attribute__((nonnull(1)));
+static void free_lines(struct lines *L consume(heap_allocated))
+{
+	if (L->entries)
+		for (int i = 0; i < L->n; i++) free_line(&L->entries[i]);
+	free(L->entries);
+	L->entries = 0;
 	L->n = 0;
 }
 
-static int read_all_lines(FILE *f, struct lines *L)
+static int read_all_lines(FILE *f, struct lines *L out_only)
+    __attribute__((nonnull(1, 2)));
+static int read_all_lines(FILE *f, struct lines *L out_only)
 {
 	char *buf = 0;
-	size_t cap = 0;
-	int alloc = 0;
+	size_t cap = 0, alloc = 0;
+	int error = 0;
 
-	L->text = 0;
-	L->len = 0;
+	L->entries = 0;
 	L->n = 0;
 	for (;;) {
 		ssize_t got = getline(&buf, &cap, f);
-		if (got < 0) break;
-		if (L->n >= alloc) {
-			if (alloc > INT_MAX / 2) { free(buf); return -1; }
-			int newalloc = alloc ? alloc * 2 : 64;
-			/* realloc()'s own contract: on success the old block is
-			 * gone (freed or moved) regardless of what the caller does
-			 * with the return value, so L->text/L->len are committed
-			 * to each new pointer the instant it is known good --
-			 * never left holding a stale pointer to memory realloc()
-			 * has already invalidated while a *second* realloc() (for
-			 * the other array) is still pending and might fail. */
-			char **nt = (char **)__util_reallocarray((void *)L->text, (size_t)newalloc, sizeof *nt);
-			size_t *nl;
-			if (!nt) { free(buf); return -1; }
-			L->text = nt;
-			nl = __util_reallocarray(L->len, (size_t)newalloc, sizeof *nl);
-			if (!nl) { free(buf); return -1; }
-			L->len = nl;
-			alloc = newalloc;
+		size_t bytes;
+		char *text;
+		if (got < 0) {
+			if (ferror(f) || !feof(f)) error = errno ? errno : EIO;
+			break;
 		}
-		{
-			size_t bytes;
-			if (!__util_size_add((size_t)got, 1, &bytes)) { free(buf); return -1; }
-			L->text[L->n] = malloc(bytes);
+		if ((size_t)L->n >= alloc) {
+			size_t grown;
+			struct line *entries;
+			if (!__util_array_capacity(alloc, (size_t)L->n, 1, 64,
+			                           sizeof *entries, &grown) || grown > INT_MAX) {
+				error = EOVERFLOW;
+				break;
+			}
+			entries = __util_reallocarray(L->entries, grown, sizeof *entries);
+			if (!entries) { error = errno ? errno : ENOMEM; break; }
+			L->entries = entries;
+			alloc = grown;
 		}
-		if (!L->text[L->n]) { free(buf); return -1; }
-		memcpy(L->text[L->n], buf, (size_t)got + 1);
-		L->len[L->n] = (size_t)got;
-		L->n++;
+		if (!__util_size_add((size_t)got, 1, &bytes)) {
+			error = EOVERFLOW;
+			break;
+		}
+		text = malloc(bytes);
+		if (!text) { error = errno ? errno : ENOMEM; break; }
+		memcpy(text, buf, bytes);
+		L->entries[L->n].text = text;
+		L->entries[L->n++].len = (size_t)got;
 	}
 	free(buf);
+	if (error) { errno = error; return -1; }
 	return 0;
 }
 
 /* Parses "<delim>pattern<delim>[+-]offset" starting at arg[0]==delim;
  * <delim> may appear literally inside pattern as "\<delim>". */
+static int extract_delimited(const char *arg, char delim, char *pat, size_t patsz, long *offset)
+    __attribute__((nonnull(1, 3, 5)));
 static int extract_delimited(const char *arg, char delim, char *pat, size_t patsz, long *offset)
 {
 	size_t i = 1, o = 0;
@@ -153,20 +162,24 @@ static int extract_delimited(const char *arg, char delim, char *pat, size_t pats
 /* Searches lines[from..n) for the first line regexec() matches;
  * returns its index, or -1 if none matched. */
 static int find_match(struct lines *L, int from, const char *pattern)
+    __attribute__((nonnull(1, 3)));
+static int find_match(struct lines *L, int from, const char *pattern)
 {
 	regex_t re;
 	int i, found = -1;
 
 	if (regcomp(&re, pattern, REG_NOSUB) != 0) return -2; /* bad pattern: distinct from "no match" */
 	for (i = from; i < L->n; i++) {
-		/* regexec() wants a NUL-terminated string; L->text[i] already
+		/* regexec() wants a NUL-terminated string; L->entries[i].text already
 		 * is one (read_all_lines() copies getline()'s own NUL). */
-		if (regexec(&re, L->text[i], 0, 0, 0) == 0) { found = i; break; }
+		if (regexec(&re, L->entries[i].text, 0, 0, 0) == 0) { found = i; break; }
 	}
 	regfree(&re);
 	return found;
 }
 
+static int apply_offset(int base, long offset, int maximum, int *result)
+    __attribute__((nonnull(4)));
 static int apply_offset(int base, long offset, int maximum, int *result)
 {
 	size_t sum;
@@ -184,10 +197,12 @@ static int apply_offset(int base, long offset, int maximum, int *result)
 }
 
 struct created {
-	char **names;
+	char **names withtok(heap_allocated) elements_withtok(heap_allocated, n);
 	int n, cap;
 };
 
+static int remember_created(struct created *c, const char *name)
+    __attribute__((nonnull(1)));
 static int remember_created(struct created *c, const char *name)
 {
 	if (c->n >= c->cap) {
@@ -196,7 +211,7 @@ static int remember_created(struct created *c, const char *name)
 		if (!__util_array_capacity((size_t)c->cap, (size_t)c->n, 1, 16,
 		    sizeof *c->names, &grown) || grown > INT_MAX) return -1;
 		newcap = (int)grown;
-		char **nn = (char **)__util_reallocarray((void *)c->names, (size_t)newcap, sizeof *nn);
+		char **nn = __util_reallocarray(c->names, (size_t)newcap, sizeof *nn);
 		if (!nn) return -1;
 		c->names = nn;
 		c->cap = newcap;
@@ -207,25 +222,14 @@ static int remember_created(struct created *c, const char *name)
 	return 0;
 }
 
-static void cleanup_created(struct created *c, int keep)
+static void cleanup_created(char **names consume(heap_allocated)
+    elements_withtok(heap_allocated, n), int n, int keep)
 {
-	int i;
-	if (!keep) for (i = 0; i < c->n; i++) (void)unlink(c->names[i]);
-	for (i = 0; i < c->n; i++) free(c->names[i]);
-	free((void *)c->names);
-}
-
-/* Common failure exit for write_piece() below: closes `f` (skipped when
- * `f` is NULL, meaning it was already closed), unlinks the half-written
- * piece, restores `saved` as errno for the diagnostic, and always
- * returns -1 so every call site below can just `return piece_fail(...)`. */
-static int piece_fail(FILE *f, const char *name, int saved)
-{
-	if (f) (void)fclose(f);
-	(void)unlink(name);
-	errno = saved;
-	__util_diagf("csplit: %s: %s\n", name, strerror(saved));
-	return -1;
+	for (int i = 0; names && i < n; i++) {
+		if (!keep) (void)unlink(names[i]);
+		free(names[i]);
+	}
+	free(names);
 }
 
 /* Writes lines[from..to) to a new piece file, records it, and reports
@@ -236,35 +240,49 @@ static int write_piece(struct lines *L, int from, int to, const char *prefix, in
 	char name[512];
 	FILE *f;
 	long size = 0;
-	int i, n;
+	int i, n, error = 0;
 
 	n = snprintf(name, sizeof name, "%s%0*d", prefix, ndigits, piece_no);
 	if (n < 0 || (size_t)n >= sizeof name) {
 		if (n >= 0) errno = ENAMETOOLONG;
 		return -1;
 	}
-	f = fopen(name, "wb");
-	if (!f) {
-		int saved = errno;
-		__util_diagf("csplit: %s: %s\n", name, strerror(saved));
-		return -1;
-	}
-	for (i = from; i < to; i++) {
-		size_t next_size;
-		if (!__util_size_add((size_t)size, L->len[i], &next_size) ||
-		    next_size > LONG_MAX)
-			return piece_fail(f, name, EFBIG);
-		if (fwrite(L->text[i], 1, L->len[i], f) != L->len[i])
-			return piece_fail(f, name, errno);
-		size = (long)next_size;
-	}
-	if (fclose(f) < 0) return piece_fail(0, name, errno);
 	if (remember_created(created, name) < 0) {
 		__util_diagf("csplit: out of memory\n");
 		return -1;
 	}
+	f = fopen(name, "wb");
+	if (!f) {
+		error = errno ? errno : EIO;
+		goto failed;
+	}
+	for (i = from; i < to; i++) {
+		size_t next_size;
+		if (!__util_size_add((size_t)size, L->entries[i].len, &next_size) ||
+		    next_size > LONG_MAX) {
+			error = EFBIG;
+			break;
+		}
+		if (fwrite(L->entries[i].text, 1, L->entries[i].len, f) != L->entries[i].len) {
+			error = errno ? errno : EIO;
+			break;
+		}
+		size = (long)next_size;
+	}
+	if (fclose(f) != 0 && !error) error = errno ? errno : EIO;
+	if (error) {
+		(void)unlink(name);
+		goto failed;
+	}
 	if (!quiet) printf("%ld\n", size);
 	return 0;
+
+failed:
+	free(created->names[--created->n]);
+	created->names[created->n] = 0;
+	__util_diagf("csplit: %s: %s\n", name, strerror(error));
+	errno = error;
+	return -1;
 }
 
 int __util_csplit_main(
@@ -295,15 +313,11 @@ int __util_csplit_main(
 		}
 		if (!strcmp(a, "-n")) {
 			char *end;
-			long v;
+			long long v;
 			if (i + 1 >= argc) { __util_diagf("csplit: -n: option requires an argument\n"); return 1; }
-			v = strtol(argv[++i], &end, 10);
-			/* Same cast-before-validate hazard as the line_no operand
-			 * below: check the un-narrowed `long` against INT_MAX before
-			 * ever casting to `int`, so a digit count too large to be a
-			 * real `int` is rejected outright rather than silently
-			 * wrapping into some small (or negative) value that then
-			 * slips past the `ndigits <= 0` check. */
+			v = strtoll(argv[++i], &end, 10);
+			/* Parse wider than int even on ILP32 and LLP64, where a
+			 * saturated strtol result equals a valid INT_MAX. */
 			if (*end || v <= 0 || v > INT_MAX) { __util_diagf("csplit: -n: invalid digit count\n"); return 1; }
 			ndigits = (int)v;
 			continue;
@@ -328,10 +342,11 @@ int __util_csplit_main(
 		return 1;
 	}
 	if (read_all_lines(f, &L) < 0) {
+		int saved = errno;
 		/* The allocation/read failure is primary; close is cleanup only. */
 		if (!use_stdin) (void)fclose(f);
-		free_lines(&L); /* frees whatever lines were read before the allocation failure */
-		__util_diagf("csplit: %s: out of memory reading file\n", filename);
+		free_lines(&L);
+		__util_diagf("csplit: %s: %s\n", filename, strerror(saved));
 		return 1;
 	}
 	if (!use_stdin && fclose(f) != 0) {
@@ -435,13 +450,7 @@ int __util_csplit_main(
 			had_error = 1;
 	}
 
-	if (had_error) {
-		/* "By default, csplit shall remove created files if an error
-		 * occurs" -- -k keeps them instead. */
-		cleanup_created(&created, opt_k);
-	} else {
-		cleanup_created(&created, 1); /* success: never remove */
-	}
+	cleanup_created(created.names, created.n, !had_error || opt_k);
 
 	free_lines(&L);
 

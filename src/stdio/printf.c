@@ -84,7 +84,7 @@ enum { LM_NONE, LM_hh, LM_h, LM_l, LM_ll, LM_j, LM_z, LM_t, LM_L };
  * buffers the high surrogate until its partner arrives.
  * ------------------------------------------------------------------ */
 struct sink {
-	FILE *f;
+	FILE *never_null f;
 	int wide;       /* emit wide characters, and count them */
 	int widemem;    /* wide AND the buffer holds wchar_t: precomputed,
 	                 * because out() is the hottest function here and
@@ -112,7 +112,7 @@ static int count_fits(struct sink *sk, size_t n)
  * itself, so only a buffer holding wchar_t directly (f->wmem) needs
  * converting.  A short write is a real error unless f is a fixed memory
  * buffer (sprintf/snprintf), where it is just truncation. */
-static void out(struct sink *sk, const char *s, size_t n) __attribute__((nonnull(1)));
+static void out(struct sink *sk, const char *s, size_t n) __attribute__((nonnull(1, 2)));
 static void out(struct sink *sk, const char *s, size_t n)
 {
 	if (sk->bad) return;
@@ -187,7 +187,7 @@ static void out_reversed(struct sink *sk, const char *digits, int n)
  * sk->ost: a supplementary character is two wchar_t here, and wcrtomb()
  * answers 0 (nothing written) for the high surrogate until its partner
  * arrives, though the count still advances by wide characters. */
-static void out_units(struct sink *sk, const wchar_t *w, size_t n) __attribute__((nonnull(1)));
+static void out_units(struct sink *sk, const wchar_t *w, size_t n) __attribute__((nonnull(1, 2)));
 static void out_units(struct sink *sk, const wchar_t *w, size_t n)
 {
 	if (sk->bad) return;
@@ -347,6 +347,8 @@ struct dec {
 };
 
 static void dec_exact(double v, struct dec *D)
+    __attribute__((nonnull(2)));
+static void dec_exact(double v, struct dec *D)
 {
 	union { double f; uint64_t i; } u;
 	uint32_t bn[DEC_LIMBS];
@@ -414,6 +416,8 @@ static void dec_exact(double v, struct dec *D)
  * even.  Asking for more digits than the expansion has is a no-op.  A
  * carry out of the leading digit bumps decexp, leaving "1" and zeros. */
 static void dec_round(struct dec *D, int want)
+    __attribute__((nonnull(1)));
+static void dec_round(struct dec *D, int want)
 {
 	int i, up;
 
@@ -441,6 +445,8 @@ static void dec_round(struct dec *D, int want)
  * and prec digits after it, from D rounded to decexp+1+prec significant
  * digits.  When that count is not positive, the value rounds to a zero
  * or a one at the last place shown. */
+static int fmt_f(char *buf, struct dec *D, int prec, int alt)
+    __attribute__((nonnull(1, 2)));
 static int fmt_f(char *buf, struct dec *D, int prec, int alt)
 {
 	int want = D->decexp + 1 + prec, pos, i, n = 0;

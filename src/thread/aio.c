@@ -114,7 +114,7 @@ static void wake_waiters_locked(const struct aio_request *request)
 		for (i = 0; i < waiter->count; i++) {
 			if (waiter->list[i] != request->cb) continue;
 			waiter->triggered = 1;
-			__plat_event_set(waiter->event);
+			if (waiter->event) __plat_event_set(waiter->event);
 			break;
 		}
 	}
@@ -135,6 +135,8 @@ static unsigned __PLAT_APC_CALL notice_thread(void *argument)
 
 /* SIGEV_NONE never notifies; SIGEV_SIGNAL naming signal 0 is also silence,
  * mirroring kill()/raise()'s "signal 0 is a null signal" rule. */
+static int event_wants_notify(const struct sigevent *event)
+    __attribute__((nonnull(1)));
 static int event_wants_notify(const struct sigevent *event)
 {
 	return event->sigev_notify != SIGEV_NONE &&
@@ -288,7 +290,7 @@ static unsigned __PLAT_APC_CALL aio_worker(void *unused)
 			/* Checked here, not just before the wait, so a shutdown
 			 * requested mid-queue still lets outstanding AIO finish
 			 * before the worker exits. */
-			if (shutdown) break;
+			if (shutdown || !wake) break;
 			__plat_wait_one(wake, 0, 0, 0);
 			continue;
 		}
@@ -311,6 +313,15 @@ static unsigned __PLAT_APC_CALL aio_worker(void *unused)
 	return 0;
 }
 
+static void wake_worker_locked(void) SPICULE_REQUIRES(__spicule_sig_lock_token);
+static void wake_worker_locked(void)
+{
+	int saved_errno = errno;
+	/* A pending wake already covers every request on the queue. */
+	if (worker_wake) __plat_semaphore_post(worker_wake);
+	errno = saved_errno;
+}
+
 /* Registered once by start_worker() the first time a real background worker
  * spawns (the worker_synchronous fallback has nothing to clean up). Blocks
  * until aio_worker() has actually finished, closing the gap where
@@ -323,7 +334,7 @@ static void aio_worker_atexit(void)
 
 	__sig_lock();
 	worker_shutdown = 1;
-	if (worker_wake) __plat_event_set(worker_wake);
+	wake_worker_locked();
 	need_wait = !worker_exited && worker_done_event != 0;
 	done = worker_done_event;
 	__sig_unlock();
@@ -334,31 +345,31 @@ static void aio_worker_atexit(void)
 static int start_worker(void) SPICULE_REQUIRES(__spicule_sig_lock_token);
 static int start_worker(void)
 {
-	__plat_handle_t thread, event, done;
+	__plat_handle_t thread, wake, done;
 	int result;
 	if (worker_started) return 0;
-	result = __plat_event_create(&event);
+	result = __plat_event_create(&done);
 	if (result == -2) {
 		worker_synchronous = 1;
 		worker_started = 1;
 		return 0;
 	}
 	if (result < 0) { errno = EAGAIN; return -1; }
-	/* Created alongside worker_wake, before the worker can run, so both
-	 * handles are valid for its whole lifetime. */
-	result = __plat_event_create(&done);
+	/* A binary semaphore consumes each wake, including on backends
+	 * whose normal events stay signaled after a wait. */
+	result = __plat_semaphore_create(0, 1, 0, &wake);
 	if (result < 0) {
-		__plat_close(event);
+		__plat_close(done);
 		errno = EAGAIN;
 		return -1;
 	}
-	worker_wake = event;
+	worker_wake = wake;
 	worker_done_event = done;
 	result = __plat_thread_spawn(aio_worker, 0, 0, 0, &thread);
 	if (result < 0) {
 		worker_wake = 0;
 		worker_done_event = 0;
-		__plat_close(event);
+		__plat_close(wake);
 		__plat_close(done);
 		if (result == -2) {
 			worker_synchronous = 1;
@@ -382,6 +393,8 @@ static int start_worker(void)
 	return 0;
 }
 
+static int valid_event(const struct sigevent *event)
+    __attribute__((nonnull(1)));
 static int valid_event(const struct sigevent *event)
 {
 	if (event->sigev_notify == SIGEV_NONE) return 1;
@@ -442,7 +455,7 @@ static int submit(struct aiocb *cb, int op, struct aio_group *group)
 		if (have_list) notify(&list);
 		return 0;
 	}
-	__plat_event_set(worker_wake);
+	wake_worker_locked();
 	__sig_unlock();
 	return 0;
 }
@@ -571,7 +584,7 @@ int aio_suspend(const struct aiocb *const list[], int count,
 	__plat_handle_t signal_event;
 	unsigned long caught = __sig_caught_count();
 	int any, handle_count;
-	if (count < 0 || !timeout_valid(timeout)) { errno = EINVAL; return -1; }
+	if (count < 0 || !list || !timeout_valid(timeout)) { errno = EINVAL; return -1; }
 	if (timeout) {
 		start = __plat_query_system_time();
 		deadline = timeout_deadline(timeout, start);

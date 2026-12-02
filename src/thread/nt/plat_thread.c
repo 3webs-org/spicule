@@ -20,6 +20,7 @@
 #include "plat_fd.h"
 #include "pe.h"
 #include "unsafe_pointer.h"
+#include "ownership_stubs.h"
 
 /* Shared by every \BaseNamedObjects-rooted object this file creates or
  * opens. `openif` clears OBJ_INHERIT and sets OBJ_OPENIF, for the one
@@ -27,6 +28,9 @@
  * instead of plain inheritable-by-fork creation. 128 WCHARs comfortably
  * covers every name this subsystem builds (the longest is capped at 112
  * bytes -- mqueue.c's struct mq_header). */
+static void build_object_attributes(const char *ascii, OBJECT_ATTRIBUTES *oa,
+	UNICODE_STRING *us, WCHAR *wide, size_t cap, int openif)
+	__attribute__((nonnull(1, 2, 3, 4)));
 static void build_object_attributes(const char *ascii, OBJECT_ATTRIBUTES *oa,
 	UNICODE_STRING *us, WCHAR *wide, size_t cap, int openif) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
@@ -43,6 +47,66 @@ static void build_object_attributes(const char *ascii, OBJECT_ATTRIBUTES *oa,
 }
 
 /* ---- waiting -------------------------------------------------------- */
+
+#ifndef _SPICULE_NATIVE_BUILD
+static PVOID address_wait_export(ANSI_STRING symbol)
+{
+	UNICODE_STRING module;
+	PVOID ntdll, address;
+	RtlInitUnicodeString(&module, L"ntdll.dll");
+	if (!NT_SUCCESS(LdrGetDllHandle(0, 0, &module, &ntdll)) ||
+	    !NT_SUCCESS(LdrGetProcedureAddress(ntdll, &symbol, 0, &address))) return 0;
+	return address;
+}
+#endif
+
+void __plat_shared_word_wait(volatile int *word, int expected, long long ticks)
+{
+	LARGE_INTEGER timeout = -ticks;
+#ifndef _SPICULE_NATIVE_BUILD
+	typedef NTSTATUS (NTAPI *wait_fn)(volatile void *, void *, SIZE_T, LARGE_INTEGER *);
+	static __thread wait_fn wait;
+	static __thread int resolved;
+	if (!resolved) {
+		char name[] = "RtlWaitOnAddress";
+		ANSI_STRING symbol = {sizeof name - 1, sizeof name, name};
+		wait = (wait_fn)address_wait_export(symbol);
+		resolved = 1;
+	}
+	if (wait) {
+		wait(word, &expected, sizeof expected, &timeout);
+		return;
+	}
+#else
+	(void)word;
+	(void)expected;
+#endif
+	NtDelayExecution(FALSE, &timeout);
+}
+
+void __plat_shared_word_wake(volatile int *word, int all)
+{
+#ifndef _SPICULE_NATIVE_BUILD
+	typedef void (NTAPI *wake_fn)(void *);
+	static __thread wake_fn wake_one, wake_all;
+	static __thread int resolved;
+	if (!resolved) {
+		char single_name[] = "RtlWakeAddressSingle";
+		char broadcast_name[] = "RtlWakeAddressAll";
+		ANSI_STRING single = {sizeof single_name - 1, sizeof single_name, single_name};
+		ANSI_STRING broadcast = {sizeof broadcast_name - 1, sizeof broadcast_name,
+			broadcast_name};
+		wake_one = (wake_fn)address_wait_export(single);
+		wake_all = (wake_fn)address_wait_export(broadcast);
+		resolved = 1;
+	}
+	wake_fn wake = all ? wake_all : wake_one;
+	if (wake) wake((void *)word);
+#else
+	(void)word;
+	(void)all;
+#endif
+}
 
 int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 	long long relative_ticks)
@@ -291,6 +355,15 @@ int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
  * loader_init() just installed, once, and nothing downstream of it in
  * this thread's lifetime touches the slot again -- no flag, no skipped
  * loader work, no race. */
+#if defined(_WIN32) || !(defined(_SPICULE_NATIVE_BUILD) || \
+                         defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer))
+/* What __plat_thread_tls_fixup() replaced, for __plat_thread_tls_release(). */
+static __thread PVOID tls_original;
+static __thread PVOID tls_replacement;
+static __thread ULONG tls_index;
+static __thread int tls_array_ours;
+#endif
+
 void __plat_thread_tls_fixup(void)
 {
 #if !defined(_WIN32) && (defined(_SPICULE_NATIVE_BUILD) || \
@@ -323,9 +396,10 @@ void __plat_thread_tls_fixup(void)
 	ULONG index;
 	uintptr_t raw_start, raw_end, index_addr;
 	size_t raw_size, total_size;
-	PVOID block = 0;
+	PVOID block = 0, original;
 	SIZE_T block_size;
 	NTSTATUS status;
+	int array_is_ours = 0;
 
 	if (!spicule_pe_tls_directory(__peb->ImageBaseAddress, &dir)) return;
 	raw_start = (uintptr_t)dir->StartAddressOfRawData;
@@ -383,16 +457,51 @@ void __plat_thread_tls_fixup(void)
 			NtFreeVirtualMemory(NtCurrentProcess(), &block, &free_size, MEM_RELEASE);
 			return;
 		}
+		array_is_ours = 1;
 		slots = (PVOID *)array;
 		teb->ThreadLocalStoragePointer = array;
 	}
-	/* Deliberately not freeing whatever slots[index] already held: by this
-	 * point it is the platform loader's own RtlAllocateHeap() block, not
-	 * one of ours, and freeing it through the wrong allocator would
-	 * corrupt that heap. It is unused from here on and reclaimed only
-	 * when the process exits -- a bounded, one-time leak per spawned
-	 * thread, not an accumulating one. */
+	/* The loader's own block stays as it was: at thread exit
+	 * LdrpFreeTls() frees every slot and the array on the loader's private
+	 * heap, so __plat_thread_tls_release() puts it back first and frees
+	 * the replacement itself. */
+	/* The loader sizes this array to cover every loaded module's TLS index,
+	 * this image's own _tls_index (the `index` read above) among them. */
+	unsafe_assume_writable_span(slots, ((size_t)index + 1) * sizeof *slots);
+	original = slots[index];
 	slots[index] = block;
+	tls_original = original;
+	tls_replacement = block;
+	tls_index = index;
+	tls_array_ours = array_is_ours;
+#endif
+}
+
+void __plat_thread_tls_release(void)
+{
+#if !defined(_WIN32) && (defined(_SPICULE_NATIVE_BUILD) || \
+                        defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer))
+#else
+	PVOID block = tls_replacement, original = tls_original;
+	ULONG index = tls_index;
+	int array_ours = tls_array_ours;
+	PTEB teb = __teb();
+	PVOID *slots = (PVOID *)teb->ThreadLocalStoragePointer;
+	SIZE_T free_size = 0;
+
+	if (!block || !slots) return;
+	/* The same slot __plat_thread_tls_fixup() wrote into. */
+	unsafe_assume_writable_span(slots + index, sizeof original);
+	memcpy(slots + index, &original, sizeof original);
+	/* No __thread access past this point: the block that held them is
+	 * gone. */
+	NtFreeVirtualMemory(NtCurrentProcess(), &block, &free_size, MEM_RELEASE);
+	if (array_ours) {
+		PVOID array = slots;
+		teb->ThreadLocalStoragePointer = 0;
+		free_size = 0;
+		NtFreeVirtualMemory(NtCurrentProcess(), &array, &free_size, MEM_RELEASE);
+	}
 #endif
 }
 
@@ -423,6 +532,11 @@ int __plat_thread_queue_apc(__plat_handle_t h, __plat_apc_fn fn, void *arg1,
 	NTSTATUS status = NtQueueApcThread(h, (PKNORMAL_ROUTINE)fn, arg1, arg2, 0);
 	if (!NT_SUCCESS(status)) return __set_errno_status(status);
 	return 0;
+}
+
+int __plat_thread_tls_ready(void)
+{
+	return __teb()->ThreadLocalStoragePointer != 0;
 }
 
 int __plat_thread_redirect_ip(__plat_handle_t h, void *target) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles

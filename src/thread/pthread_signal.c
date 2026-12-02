@@ -11,13 +11,41 @@
 #include "pthread_impl.h"
 #include "plat_thread.h"
 
+/* thread_entry()'s hook: raise every signal signal_apc() counted before
+ * this thread had TLS. */
+static void raise_early_signals(struct __pthread *self) __attribute__((nonnull(1)));
+static void raise_early_signals(struct __pthread *self)
+{
+	int sig;
+	for (sig = 1; sig < _NSIG; sig++) {
+		unsigned n = self->early_signals[sig];
+		self->early_signals[sig] = 0;
+		while (n--) {
+			__sig_lock();
+			(void)__raise_thread_internal(sig);
+			__sig_unlock();
+		}
+	}
+}
+
 static void __PLAT_APC_CALL signal_apc(void *argument, void *signal_value, void *unused) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	struct __pthread *thread = argument;
 	(void)unused;
 	/* Native user APCs queued immediately after creation may run before
-	 * thread_entry().  Establish the control block and inherited mask before
-	 * invoking user code so pthread_self() already names the target thread. */
+	 * thread_entry(), and on NT before the loader has allocated this
+	 * thread's TLS: until it has, every __thread access below faults, so
+	 * the signal is counted on the thread and thread_entry() raises it. */
+	if (!__plat_thread_tls_ready()) {
+		int sig = (int)(ULONG_PTR)signal_value;
+		if (sig > 0 && sig < _NSIG) {
+			thread->early_signals[sig]++;
+			__pthread_raise_early_signals = raise_early_signals;
+		}
+		return;
+	}
+	/* Establish the control block and inherited mask before invoking user
+	 * code so pthread_self() already names the target thread. */
 	__pthread_adopt_current(thread);
 	__sig_lock();
 	__raise_thread_internal((int)(ULONG_PTR)signal_value);

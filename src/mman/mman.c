@@ -340,7 +340,8 @@ static struct mapping *find_slot(void)
 	return map_at(maps_len++);
 }
 
-static void release_slot(struct mapping *m) parameter_element_of(0, maps);
+static void release_slot(struct mapping *m) parameter_element_of(0, maps)
+    __attribute__((nonnull(1)));
 static void release_slot(struct mapping *m)
 {
 	size_t i = (size_t)(m - maps);
@@ -356,6 +357,8 @@ static void mark_recent(struct mapping *m)
 	maps_recent = (size_t)(m - maps);
 }
 
+static void init_page_state(struct mapping *m, size_t npages)
+    __attribute__((nonnull(1)));
 static void init_page_state(struct mapping *m, size_t npages)
 {
 	m->npages = npages;

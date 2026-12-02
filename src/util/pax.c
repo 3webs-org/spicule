@@ -158,6 +158,8 @@ static int fits_octal(unsigned long value, int ndigits __arith_range(1, 11))
 }
 
 static unsigned long parse_octal_field(const char *field, size_t width)
+    __attribute__((nonnull(1)));
+static unsigned long parse_octal_field(const char *field, size_t width)
 {
 	char buf[24];
 	size_t n = width < sizeof buf - 1 ? width : sizeof buf - 1;
@@ -343,6 +345,8 @@ static int write_ustar_header(FILE *out, const struct pax_member *m)
  * terminator blocks; this build accepts a single all-zero block as
  * end-of-archive on read (lenient) even though it always writes two. */
 static void parse_ustar_block(const unsigned char block[USTAR_BLOCK], struct pax_member *m, int *end)
+    __attribute__((nonnull(3)));
+static void parse_ustar_block(const unsigned char block[USTAR_BLOCK], struct pax_member *m, int *end)
 {
 	size_t i;
 	char prefix[156], name[101];
@@ -419,6 +423,8 @@ static int cpio_put_field(char *field, int width __arith_range(6, 11),
  * target text itself is written in place of file data (odc has no
  * separate linkname field -- the target *is* the member's "data"). */
 static int write_cpio_header(FILE *out, const struct pax_member *m, unsigned long *out_datasize)
+    __attribute__((nonnull(2, 3)));
+static int write_cpio_header(FILE *out, const struct pax_member *m, unsigned long *out_datasize)
 {
 	char hdr[CPIO_HDR_LEN];
 	size_t namelen = strlen(m->name) + 1; /* cpio's namesize includes the NUL */
@@ -457,6 +463,8 @@ static int write_cpio_trailer(FILE *out)
  * caller for detection/format-check purposes) into `m`. `*end` is set
  * if this is the "TRAILER!!!" member. Returns 0 on success, -1 on a
  * malformed header (diagnostic already printed). */
+static int read_cpio_header(FILE *in, struct pax_member *m, int *end)
+    __attribute__((nonnull(2, 3)));
 static int read_cpio_header(FILE *in, struct pax_member *m, int *end)
 {
 	char hdr[CPIO_HDR_LEN - 6];
@@ -505,7 +513,7 @@ static int read_cpio_header(FILE *in, struct pax_member *m, int *end)
 /* ==== archive reader ====================================================== */
 
 struct pax_reader {
-	FILE *f;
+	FILE *never_null f;
 	enum pax_format fmt;
 	/* The very first member's header is unavoidably peeked at during
 	 * format detection (see pax_reader_open() below) -- for ustar the
@@ -528,6 +536,8 @@ struct pax_reader {
  * must be (if anything) a ustar header, so the remaining 506 bytes are
  * read to complete that first 512-byte block, which is kept on `r`
  * (see struct pax_reader above) for pax_reader_next()'s first call. */
+static int pax_reader_open(struct pax_reader *r, const char *path)
+    __attribute__((nonnull(1)));
 static int pax_reader_open(struct pax_reader *r, const char *path)
 {
 	unsigned char magic[6];
@@ -578,6 +588,8 @@ static int pax_reader_open(struct pax_reader *r, const char *path)
  * printed). Positions the stream at the start of the member's data on
  * a 1 return. */
 static int pax_reader_next(struct pax_reader *r, struct pax_member *m)
+    __attribute__((nonnull(1, 2)));
+static int pax_reader_next(struct pax_reader *r, struct pax_member *m)
 {
 	if (r->fmt == PAX_FMT_CPIO) {
 		int end;
@@ -614,6 +626,8 @@ static int pax_reader_next(struct pax_reader *r, struct pax_member *m)
  * discards them if `out < 0`. Consumes ustar's block padding too.
  * Returns 0, or -1 on a short read (diagnostic already printed). */
 static int pax_reader_copy_data(struct pax_reader *r, const struct pax_member *m, int out)
+    __attribute__((nonnull(1, 2)));
+static int pax_reader_copy_data(struct pax_reader *r, const struct pax_member *m, int out)
 {
 	unsigned long remain = m->size;
 	char buf[65536];
@@ -647,6 +661,8 @@ static int pax_reader_copy_data(struct pax_reader *r, const struct pax_member *m
 /* ==== archive writer ====================================================== */
 
 static int pax_write_data_from_fd(FILE *out, int fd, unsigned long size, enum pax_format fmt)
+    __attribute__((nonnull(1)));
+static int pax_write_data_from_fd(FILE *out, int fd, unsigned long size, enum pax_format fmt)
 {
 	char buf[65536];
 	unsigned long remain = size;
@@ -675,6 +691,8 @@ static int pax_write_data_from_fd(FILE *out, int fd, unsigned long size, enum pa
  * has no separate linkname field) and, for a regular file, its data
  * read from `srcfd` (ignored for every other type). Returns 0, or -1
  * on any I/O/format error. */
+static int pax_write_member(FILE *out, enum pax_format fmt, const struct pax_member *m, int srcfd, int verbose)
+    __attribute__((nonnull(1, 3)));
 static int pax_write_member(FILE *out, enum pax_format fmt, const struct pax_member *m, int srcfd, int verbose)
 {
 	if (verbose) __util_diagf("%s\n", m->name);
@@ -716,6 +734,8 @@ static int pax_write_trailer(FILE *out, enum pax_format fmt)
  * selects both a member literally named "usr" and every member under
  * "usr/..."), which is the well-established behaviour every real pax/
  * tar shares for a plain non-wildcard pattern operand. */
+static int is_plain_pattern(const char *pat)
+    __attribute__((nonnull(1)));
 static int is_plain_pattern(const char *pat)
 {
 	return strpbrk(pat, "*?[") == NULL;
@@ -962,6 +982,9 @@ static int walk_cb(const char *path, const struct stat *st, int type, struct FTW
  * walk_cb() above). */
 static int walk_operands(char **files, int nfiles, int no_recurse,
                            void (*emit)(const char *path, const struct stat *st, void *ud), void *ud)
+    __attribute__((nonnull(1)));
+static int walk_operands(char **files, int nfiles, int no_recurse,
+                           void (*emit)(const char *path, const struct stat *st, void *ud), void *ud)
 {
 	int i, failed = 0;
 
@@ -1019,11 +1042,13 @@ static int build_member_from_stat(const char *path, const struct stat *st, struc
 
 /* ==== write mode ========================================================== */
 
-struct write_ctx { FILE *out; enum pax_format fmt; int verbose; int failed; };
+struct write_ctx { FILE *never_null out; enum pax_format fmt; int verbose; int failed; };
 
 /* ud is always &ctx from do_write()'s own walk_operands(..., write_emit,
  * &ctx) call below -- the sole call site. */
 __attribute__((nonnull(3)))
+static void write_emit(const char *path, const struct stat *st, void *ud)
+    __attribute__((nonnull(1, 2)));
 static void write_emit(const char *path, const struct stat *st, void *ud)
 {
 	struct write_ctx *ctx = ud;
@@ -1047,6 +1072,8 @@ static void write_emit(const char *path, const struct stat *st, void *ud)
  * the standard input" -- pax(1p)). Returns a NULL-terminated, malloc'd
  * argv-style array the caller frees with free_stdin_list() below, or
  * NULL on allocation failure. */
+static char **read_stdin_file_list(int *out_n)
+    __attribute__((nonnull(1)));
 static char **read_stdin_file_list(int *out_n)
 {
 	char **list = NULL;
@@ -1120,6 +1147,8 @@ static int do_write(const char *archive, enum pax_format fmt, char **files, int 
 /* ==== list / read mode ==================================================== */
 
 static void print_listing(const struct pax_member *m, int verbose)
+    __attribute__((nonnull(1)));
+static void print_listing(const struct pax_member *m, int verbose)
 {
 	if (!verbose) { printf("%s\n", m->name); return; }
 	{
@@ -1149,6 +1178,8 @@ static void print_listing(const struct pax_member *m, int verbose)
  * whose header was consumed but not materialized (unmatched pattern,
  * list mode, or a name-safety refusal) -- keeps the stream positioned at
  * the next header. Only PAX_REG/PAX_HARDLINK carry data of their own. */
+static void reader_skip_data(struct pax_reader *r, const struct pax_member *m)
+    __attribute__((nonnull(1, 2)));
 static void reader_skip_data(struct pax_reader *r, const struct pax_member *m)
 {
 	if (m->type == PAX_REG || m->type == PAX_HARDLINK) pax_reader_copy_data(r, m, -1);
@@ -1224,6 +1255,8 @@ struct copy_ctx { const char *destdir; int keep_existing; int newer_only; int ve
  * call below -- the sole call site, and the same "a real caller-supplied
  * accumulator, never optional" shape write_emit()'s own ctx has. */
 __attribute__((nonnull(3)))
+static void copy_emit(const char *path, const struct stat *st, void *ud)
+    __attribute__((nonnull(1, 2)));
 static void copy_emit(const char *path, const struct stat *st, void *ud)
 {
 	struct copy_ctx *ctx = ud;

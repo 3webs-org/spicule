@@ -4,6 +4,7 @@
 #include <getopt.h>
 #include <libgen.h>
 #include <locale.h>
+#include <limits.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -107,7 +108,7 @@ int main(void)
 	/* locale */
 	CHECK(streq(setlocale(LC_ALL, "C"), "C") && streq(setlocale(LC_ALL, ""), "C") && streq(setlocale(LC_CTYPE, "POSIX"), "C"));
 	CHECK(streq(setlocale(LC_ALL, 0), "C") && setlocale(LC_ALL, "en_US.UTF-8") == 0);
-	CHECK(streq(localeconv()->decimal_point, ".") && streq(localeconv()->thousands_sep, "") && localeconv()->frac_digits == 127);
+	CHECK(streq(localeconv()->decimal_point, ".") && streq(localeconv()->thousands_sep, "") && localeconv()->frac_digits == CHAR_MAX);
 	{
 		locale_t l = newlocale(LC_ALL_MASK, "C", 0);
 		CHECK(l != 0 && duplocale(l) != 0 && newlocale(LC_ALL_MASK, "fr_FR", 0) == 0);

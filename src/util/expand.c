@@ -28,6 +28,8 @@
 #include "tablist.h"
 
 static void expand_stream(FILE *f, const struct tablist *tl)
+    __attribute__((nonnull(1, 2)));
+static void expand_stream(FILE *f, const struct tablist *tl)
 {
 	long col = 1;
 	int c;
@@ -53,8 +55,7 @@ static void expand_stream(FILE *f, const struct tablist *tl)
 int __util_expand_main(
 	int argc, char **argv elements_withtok(null_terminated, argc))
 {
-	struct tablist tl;
-	int have_t = 0;
+	struct tablist tl = { 8, NULL, 0 };
 	int i = 1;
 	int had_error = 0;
 
@@ -66,20 +67,24 @@ int __util_expand_main(
 		if (!strcmp(a, "-t") || (a[1] == 't' && a[2])) {
 			const char *spec = a[2] ? a + 2 : NULL;
 			if (!spec) {
-				if (i + 1 >= argc) { fprintf(stderr, "expand: -t: option requires an argument\n"); return 2; }
+				if (i + 1 >= argc) {
+					fprintf(stderr, "expand: -t: option requires an argument\n");
+					__util_tablist_free(&tl);
+					return 2;
+				}
 				spec = argv[++i];
 			}
+			__util_tablist_free(&tl);
 			if (__util_tablist_parse(spec, &tl) < 0) {
 				fprintf(stderr, "expand: %s: invalid tablist\n", spec);
 				return 2;
 			}
-			have_t = 1;
 			continue;
 		}
 		fprintf(stderr, "expand: invalid option -- '%s'\n", a);
+		__util_tablist_free(&tl);
 		return 2;
 	}
-	if (!have_t) { tl.interval = 8; tl.stops = NULL; tl.nstops = 0; }
 
 	if (i >= argc) {
 		expand_stream(stdin, &tl);

@@ -1073,6 +1073,7 @@ static void test_posix_fallocate_efbig(void)
 	int fd = open("tail-falloc-efbig.tmp", O_RDWR | O_CREAT | O_TRUNC, 0644);
 	CHECK(fd >= 0);
 	if (fd < 0) return;
+#ifdef _WIN32
 	/* Past any file size NTFS can represent, with no overflow of off_t in
 	 * the sum.
 	 *
@@ -1089,6 +1090,7 @@ static void test_posix_fallocate_efbig(void)
 	 * 4096 * (2^32-1) = 16 TiB, so these are far past it. */
 	CHECK(posix_fallocate(fd, (off_t)1 << 60, (off_t)1 << 60) == EFBIG);
 	CHECK(posix_fallocate(fd, 0, (off_t)1 << 61) == EFBIG);
+#endif
 	/* The representability guard itself, which the two assertions above
 	 * do NOT reach: their sums fit in a long long and are merely larger
 	 * than the volume's limit.  These two cannot be represented at all,
