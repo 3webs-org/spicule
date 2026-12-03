@@ -191,6 +191,22 @@ jobs:
           SPICULE_QEMU_X86_64: env
           SPICULE_QEMU_I386: env
         run: nix develop --command tools/linux-build-crt-cross.sh ${{ matrix.arch }}
+      - name: Run x86 Linux signal waiter integration tests
+        if: matrix.arch != 'aarch64'
+        env:
+          SPICULE_ARCH: ${{ matrix.arch }}
+        run: |
+          source_dir="$PWD"
+          build_dir=$(mktemp -d)
+          cd "$build_dir"
+          nix develop "$source_dir" --fallback --command "$source_dir/configure" --srcdir="$source_dir" \
+            --platform=linux --target="$SPICULE_ARCH-linux-gnu" \
+            CC="clang --target=$SPICULE_ARCH-linux-gnu -fuse-ld=lld"
+          nix develop "$source_dir" --fallback --command make -j"$(nproc)" TESTPROG_LIBS="-static -lc" \
+            obj/test/posix-signal-thread-wait.exe
+          nix develop "$source_dir" --fallback --command python3 "$source_dir/tools/run-tests.py" \
+            --runner env --timeout 120 --profile runtime=linux --profile target_arch="$SPICULE_ARCH" \
+            obj/test/posix-signal-thread-wait.exe
       - name: Build and run x86_64 ELF loader
         if: matrix.arch == 'x86_64'
         env:

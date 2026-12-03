@@ -260,10 +260,9 @@ static pid_t fork_impl(int run_handlers)
 		if (r.usage) __plat_process_close(r.usage);
 	}
 	/* Still suspended: repair the WOW64-specific clone damage, if any,
-	 * before the child runs a single instruction. Guarded to x86/x86_64
-	 * (src/internal/{i386,x86_64}/wow64.c) so aarch64, which has neither
-	 * symbol, never references them. */
-#if defined(__i386__) || defined(__x86_64__)
+	 * before the child runs a single instruction. Only the NT x86
+	 * backends provide WoW64 probes and clone repair. */
+#if defined(_WIN32) && (defined(__i386__) || defined(__x86_64__))
 	if (__is_wow64()) __wow64_fixup_clone(r.process, r.thread);
 #endif
 	__plat_thread_resume(r.thread);
