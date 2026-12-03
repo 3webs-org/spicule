@@ -640,6 +640,8 @@ not_native()
 	case $1 in
 	posix-vdso-linux)
 		echo "requires the Linux CRT and its vDSO clock backend, exercised by the native Linux CI job" ;;
+	posix-exec-sigmask-linux)
+		echo "requires Linux exec and the Linux CRT to carry the kernel signal mask, exercised by the native Linux CI job" ;;
 	posix-dl-darwin)
 		echo "loads Mach-O dylib fixtures (test/dl-darwin-fixtures/) that only the PLATFORM=darwin build produces, through src/dlfcn/darwin/plat_dlfcn.c, which this NT-backend build does not compile. Covered by the macOS CI legs" ;;
 	posix-dl-linux|posix-realtime-linux|posix-signal-fault-linux)
