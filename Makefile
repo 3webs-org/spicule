@@ -1174,7 +1174,7 @@ ifneq ($(filter darwin linux,$(PLATFORM)),)
 TEST_EXES += obj/test/posix-sched-state.exe
 
 obj/test/sched-state-backend.o: $(srcdir)/src/misc/sched.c $(GENH) | obj/test
-	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_sched_setscheduler=sched_fixture_native_set -D__plat_sched_getscheduler=sched_fixture_native_get -c -o $@ $<
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_sched_setscheduler=sched_fixture_native_set -D__plat_sched_getscheduler=sched_fixture_native_get -D__child_find=sched_fixture_child_find -c -o $@ $<
 
 obj/test/posix-sched-state.exe: $(srcdir)/test/sched-state-fixture-src/main.c obj/test/sched-state-backend.o $(ALL_LIBS) | obj/test
 	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/sched-state-backend.o -Llib $(TESTPROG_LIBS)

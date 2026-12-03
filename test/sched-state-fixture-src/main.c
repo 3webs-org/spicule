@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 enum interleaving {
 	NO_CHANGE,
@@ -63,6 +65,41 @@ int sched_fixture_native_set(pid_t pid, int policy, const struct sched_param *pa
 	return 0;
 }
 
+/* The scheduler must never borrow a child-table entry. Only its own
+ * production translation unit is redirected here. */
+struct __child;
+struct __child *sched_fixture_child_find(int pid)
+{
+	(void)pid;
+	require(0, "scheduler borrowed a child-table handle");
+	return NULL;
+}
+
+static void test_child_existence(void)
+{
+	int ready[2];
+	int status;
+	char byte;
+	pid_t child;
+	struct sched_param param = { .sched_priority = 1 };
+
+	require(pipe(ready) == 0, "could not create child pipe");
+	child = fork();
+	require(child >= 0, "could not create child");
+	if (!child) {
+		close(ready[1]);
+		_Exit(read(ready[0], &byte, 1) == 0 ? 0 : 1);
+	}
+	close(ready[0]);
+	require(sched_setscheduler(child, SCHED_SPORADIC, &param) == 0,
+	    "could not check a live child by PID");
+	close(ready[1]);
+	require(waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+	    WEXITSTATUS(status) == 0, "could not reap the child");
+	require(sched_setscheduler(child, SCHED_SPORADIC, &param) == -1 &&
+	    errno == ESRCH, "scheduler accepted a reaped child");
+}
+
 int main(void)
 {
 	struct sched_param normal = { .sched_priority = 0 };
@@ -97,6 +134,7 @@ int main(void)
 	    sched_getparam(0, &observed) == 0 && observed.sched_priority == 2,
 	    "failed native transition did not preserve the current synthetic state");
 
-	puts("sched state interleavings passed");
+	test_child_existence();
+	puts("sched state interleavings and child existence passed");
 	return 0;
 }

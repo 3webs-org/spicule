@@ -44,12 +44,28 @@ static int open_process(pid_t pid, ACCESS_MASK want, __plat_handle_t *out) // NO
 	return 0;
 }
 
-int __plat_process_open_checked(pid_t pid, __plat_handle_t *out)
+int __plat_process_exists_checked(pid_t pid)
 {
-	int r = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION, out);
-	if (r == 0) return 0;
-	errno = r == -2 ? EPERM : ESRCH;
-	return -1;
+	OBJECT_ATTRIBUTES oa;
+	CLIENT_ID cid;
+	HANDLE process;
+	NTSTATUS status;
+	int alive;
+	/* Pre-Vista NT only supports the older process query right. */
+	ACCESS_MASK access = __nt_version_at_least(6, 0) ?
+	    PROCESS_QUERY_LIMITED_INFORMATION : PROCESS_QUERY_INFORMATION;
+
+	InitializeObjectAttributes(&oa, 0, 0, 0, 0);
+	cid.UniqueProcess = (HANDLE)(ULONG_PTR)pid;
+	cid.UniqueThread = 0;
+	status = NtOpenProcess(&process, access, &oa, &cid);
+	if (!NT_SUCCESS(status)) {
+		errno = status == (NTSTATUS)STATUS_ACCESS_DENIED ? EPERM : ESRCH;
+		return 0;
+	}
+	alive = __plat_process_alive(process);
+	(void)NtClose(process);
+	return alive;
 }
 
 int __plat_process_open(pid_t pid, __plat_handle_t *out)
