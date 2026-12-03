@@ -49,3 +49,28 @@ int timer_wait_handle_without_lock(void)
 {
 	return timer_snapshot();
 }
+
+/* An interval timer selector returns an alias of a guarded object.
+ * The read helper carries the lock requirement across that alias. */
+struct timer_schedule { int due; };
+static struct timer_schedule interval_timer GUARDED_BY(g_lock);
+
+static struct timer_schedule *select_interval_timer(void) REQUIRES(g_lock);
+static struct timer_schedule *select_interval_timer(void)
+{
+	return &interval_timer;
+}
+
+static int read_interval_deadline(const struct timer_schedule *timer) REQUIRES(g_lock);
+static int read_interval_deadline(const struct timer_schedule *timer)
+{
+	return timer->due;
+}
+
+int read_selected_interval_after_unlock(void)
+{
+	mutex_lock(&g_lock);
+	const struct timer_schedule *timer = select_interval_timer();
+	mutex_unlock(&g_lock);
+	return read_interval_deadline(timer);
+}

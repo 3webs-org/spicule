@@ -491,11 +491,12 @@ struct fd_move {
 
 int __plat_process_spawn(const char *path, char *const argv[], char *const envp[],
                          const __plat_handle_t std[3], __plat_handle_t *out_process,
-                         __plat_handle_t *out_usage)
+                         __plat_handle_t *out_usage, int replace)
 {
 	long pfd_ret;
 	int pipefd[2];
 	long pid;
+	(void)replace;
 
 	/* A self-pipe, close-on-exec on the write end, is the standard way to
 	 * make an otherwise-asynchronous fork()+execve() report a real execve()

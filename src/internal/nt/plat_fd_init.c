@@ -18,6 +18,8 @@
 #include <errno.h>
 #include <signal.h>
 #include "libc.h"
+#include "ownership_stubs.h"
+#include "plat_exit.h"
 
 /* msvcrt's _osfile bits */
 #define FOPEN      0x01
@@ -39,6 +41,96 @@
  * handed data any other way. Self-describing (own magic+length),
  * independent of whether the VFS trailer is present. */
 #define SIG_RUNTIME_MAGIC 0x4D474953u /* "SIGM", little-endian */
+#define ITIMER_RUNTIME_MAGIC 0x31525449u /* "ITR1", little-endian */
+#define ITIMER_CPU_RUNTIME_MAGIC 0x32525449u /* "ITR2", little-endian */
+
+struct itimer_wire {
+	uint32_t magic, flags;
+	long long due, interval;
+};
+NT_LAYOUT_OFFSET(struct itimer_wire, due, 8);
+NT_LAYOUT_OFFSET(struct itimer_wire, interval, 16);
+NT_LAYOUT_SIZE(struct itimer_wire, 24);
+
+struct itimer_cpu_wire {
+	struct itimer_wire real;
+	uint32_t virtual_flags, prof_flags;
+	long long virtual_budget, virtual_interval, prof_budget, prof_interval;
+};
+NT_LAYOUT_OFFSET(struct itimer_cpu_wire, virtual_flags, 24);
+NT_LAYOUT_OFFSET(struct itimer_cpu_wire, virtual_budget, 32);
+NT_LAYOUT_OFFSET(struct itimer_cpu_wire, prof_budget, 48);
+NT_LAYOUT_SIZE(struct itimer_cpu_wire, 64);
+
+static int valid_exec_timer(const struct __itimer_exec_schedule *timer, uint32_t flags)
+{
+	return !(timer->flags & ~flags) && timer->value >= 0 && timer->interval >= 0;
+}
+
+static void stage_exec_timer(const unsigned char *trailer withtok(readable_span(len)),
+                             size_t len)
+{
+	struct __itimer_exec_state timer = {0};
+	struct itimer_wire real;
+	uint32_t magic;
+	if (len < sizeof magic) return;
+	memcpy(&magic, trailer, sizeof magic);
+	if (magic == ITIMER_RUNTIME_MAGIC) {
+		if (len != sizeof real) __plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+		/* Both the loader's enclosing byte span and this fixed-size
+		 * startup slice were checked before reading the record. */
+		unsafe_assume_readable_span(trailer, sizeof real);
+		memcpy(&real, trailer, sizeof real);
+	} else if (magic == ITIMER_CPU_RUNTIME_MAGIC) {
+		struct itimer_cpu_wire wire;
+		if (len != sizeof wire) __plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+		unsafe_assume_readable_span(trailer, sizeof wire);
+		memcpy(&wire, trailer, sizeof wire);
+		real = wire.real;
+		timer.virtual = (struct __itimer_exec_schedule){ .value = wire.virtual_budget,
+		    .interval = wire.virtual_interval, .flags = wire.virtual_flags };
+		timer.prof = (struct __itimer_exec_schedule){ .value = wire.prof_budget,
+		    .interval = wire.prof_interval, .flags = wire.prof_flags };
+	} else {
+		return;
+	}
+	timer.real = (struct __itimer_exec_schedule){ .value = real.due,
+	    .interval = real.interval, .flags = real.flags };
+	if (!valid_exec_timer(&timer.real, __ITIMER_EXEC_FLAGS) ||
+	    !valid_exec_timer(&timer.virtual, __ITIMER_EXEC_FLAGS & ~__ITIMER_EXEC_APC) ||
+	    !valid_exec_timer(&timer.prof, __ITIMER_EXEC_FLAGS & ~__ITIMER_EXEC_APC) ||
+	    ((timer.real.flags & __ITIMER_EXEC_APC) && timer.real.interval))
+		__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+	__itimer_exec_stage(&timer);
+}
+
+static size_t exec_timer_wire_size(const struct __itimer_exec_state *timer)
+{
+	if (!timer) return 0;
+	if (timer->virtual.value || timer->virtual.interval || timer->virtual.flags ||
+	    timer->prof.value || timer->prof.interval || timer->prof.flags)
+		return sizeof(struct itimer_cpu_wire);
+	return sizeof(struct itimer_wire);
+}
+
+static void encode_exec_timer(unsigned char *trailer withtok(writable_span(len)),
+                              size_t len, const struct __itimer_exec_state *timer)
+{
+	struct itimer_wire real = { ITIMER_RUNTIME_MAGIC, timer->real.flags,
+	                            timer->real.value, timer->real.interval };
+	if (len == sizeof real) {
+		memcpy(trailer, &real, sizeof real);
+	} else {
+		const struct itimer_cpu_wire wire = {
+			.real = { ITIMER_CPU_RUNTIME_MAGIC, real.flags, real.due, real.interval },
+			.virtual_flags = timer->virtual.flags, .virtual_budget = timer->virtual.value,
+			.virtual_interval = timer->virtual.interval, .prof_flags = timer->prof.flags,
+			.prof_budget = timer->prof.value, .prof_interval = timer->prof.interval
+		};
+		if (len != sizeof wire) __plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+		memcpy(trailer, &wire, sizeof wire);
+	}
+}
 
 int __handle_type(HANDLE h)
 {
@@ -145,18 +237,26 @@ void __fd_init(void)
 	install_std(2, pp->StandardError);
 
 	if (pp->RuntimeData.Buffer && pp->RuntimeData.Length >= sizeof(int)) {
+		size_t bytes = pp->RuntimeData.Length;
 		const unsigned char *p = (const unsigned char *)pp->RuntimeData.Buffer;
 		const unsigned char *vfs = 0;
 		const unsigned char *vfs_native = 0, *vseen = 0, *vnext = 0;
 		size_t base;
 		int count, i;
+		if (bytes > pp->RuntimeData.MaximumLength)
+			__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+		/* The loader copies the creator's RuntimeData into this native
+		 * block. Length is the readable byte count, independent of WCHAR
+		 * alignment, just as in the existing descriptor and mask data. */
+		unsafe_assume_readable_span(p, bytes);
 		memcpy(&count, p, sizeof count);
+		if (count < 0) return;
 		if (count > FD_MAX) count = FD_MAX;
 		base = sizeof(int) + count * (1 + sizeof(HANDLE));
-		if ((size_t)pp->RuntimeData.Length >= base) {
+		if (bytes >= base) {
 			const unsigned char *osfile = p + sizeof(int);
 			const unsigned char *osfhnd = osfile + count;
-			if ((size_t)pp->RuntimeData.Length >= base + 9 + 4 * (size_t)count) {
+			if (bytes >= base + 9 + 4 * (size_t)count) {
 				unsigned magic, trailer_count;
 				memcpy(&magic, p + base, sizeof magic);
 				memcpy(&trailer_count, p + base + 4, sizeof trailer_count);
@@ -177,14 +277,23 @@ void __fd_init(void)
 			 * file's own comment on SIG_RUNTIME_MAGIC above. */
 			{
 				size_t sig_pos = base + (vfs ? (size_t)(9 + 4 * count) : 0);
-				if ((size_t)pp->RuntimeData.Length >= sig_pos + 4 + sizeof(sigset_t)) {
+				if (bytes >= sig_pos + 4 + sizeof(sigset_t)) {
 					unsigned smagic;
 					memcpy(&smagic, p + sig_pos, sizeof smagic);
 					if (smagic == SIG_RUNTIME_MAGIC) {
 						sigset_t mask;
 						memcpy(&mask, p + sig_pos + 4, sizeof mask);
 						__sig_current_mask_install(&mask);
+						sig_pos += 4 + sizeof mask;
 					}
+				}
+				if (sig_pos < bytes) {
+					const unsigned char *trailer = p + sig_pos;
+					size_t trailer_len = bytes - sig_pos;
+					/* The descriptor and trailer offsets above were
+					 * checked against the loader's readable extent. */
+					unsafe_assume_readable_span(trailer, trailer_len);
+					stage_exec_timer(trailer, trailer_len);
 				}
 			}
 			for (i = 0; i < count; i++) {
@@ -227,10 +336,12 @@ void __fd_init(void)
 /* Build the RuntimeData block describing the descriptors a child should
  * inherit: everything open and not close-on-exec. Handles are made
  * inheritable as a side effect (NtCreateUserProcess copies only those). */
-void *__fd_runtime_data(size_t *len, __plat_handle_t std[3])
+void *__fd_runtime_data(size_t *len, __plat_handle_t std[3],
+                        const struct __itimer_exec_state *timer)
 {
 	int count = 0, i, have_vfs = __vfs_cwd_get() != __VFS_NONE;
 	const sigset_t *sigmask = __spawn_pending_sigmask();
+	size_t timer_len = exec_timer_wire_size(timer);
 	unsigned char *blk, *osfile, *osfhnd;
 
 	for (i = 0; i < FD_MAX; i++) {
@@ -242,10 +353,10 @@ void *__fd_runtime_data(size_t *len, __plat_handle_t std[3])
 	/* A pending sigmask is worth a block of its own even when nothing
 	 * else here is: a caller with no inheritable descriptors and no VFS
 	 * mount can still have asked for POSIX_SPAWN_SETSIGMASK. */
-	if (count <= 3 && !have_vfs && !sigmask) { *len = 0; return 0; }
+	if (count <= 3 && !have_vfs && !sigmask && !timer) { *len = 0; return 0; }
 
 	*len = sizeof(int) + count * (1 + sizeof(HANDLE)) + (have_vfs ? 9 + 4 * count : 0) +
-	       (sigmask ? 4 + sizeof(sigset_t) : 0);
+	       (sigmask ? 4 + sizeof(sigset_t) : 0) + timer_len;
 	blk = __malloc(*len);
 	if (!blk) { *len = 0; return 0; }
 	memcpy(blk, &count, sizeof count);
@@ -297,6 +408,7 @@ void *__fd_runtime_data(size_t *len, __plat_handle_t std[3])
 		memcpy(trailer, &magic, sizeof magic);
 		memcpy(trailer + 4, sigmask, sizeof *sigmask);
 	}
+	if (timer) encode_exec_timer(blk + *len - timer_len, timer_len, timer);
 	return blk;
 }
 

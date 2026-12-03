@@ -27,14 +27,13 @@
 # compile/link evidence (and, where noted, a native aarch64-linux run of
 # the unmodified upstream source), not an observed Wine run.
 #
-# COUNTS PASS=1521 BUG=0 UNIMPL=3 NA=85 FLAKY=1
+# COUNTS PASS=1526 BUG=0 UNIMPL=0 NA=83 FLAKY=1
 aio_read/8-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite reports UNTESTED because prioritized I/O is not supported; asynchronous I/O itself is implemented
 aio_return/4-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite check is self-contradictory: after probing an invalid aiocb it expects aio_error on a different completed request to return EINVAL
 aio_suspend/5-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite's own gate does an exact-equality sysconf(_SC_ASYNCHRONOUS_IO) check against the POSIX.1-2001 value; this project deliberately answers the POSIX.1-2008 value, so it exits UNSUPPORTED regardless of AIO's real implementation status
 aio_write/6-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite reports UNTESTED because prioritized I/O is not supported; asynchronous I/O itself is implemented
 clock_getcpuclockid/1-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNSUPPORTED
 clock_getcpuclockid/5-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNSUPPORTED
-clock_getres/8-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite reports UNSUPPORTED because thread CPU-time option is not advertised
 clock_settime/1-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNTESTED
 clock_settime/17-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNRESOLVED
 clock_settime/17-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNRESOLVED
@@ -49,7 +48,6 @@ clock_settime/7-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suit
 clock_settime/8-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNTESTED
 clock_settime/speculative/4-3.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite reports UNRESOLVED because this runtime cannot set the system clock
 clock_settime/speculative/4-4.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite reports UNRESOLVED because this runtime cannot set the system clock
-fork/13-1.c	runtime=wine,target_arch=x86_64,kernel32=no	UNIMPL	tcc: error: unresolved reference to 'setitimer' and 'getitimer', which are deliberately unimplemented (include/sys/time.h's "undefined-ok" comment: a repeating timer needs queued signal delivery this platform's APC-based SIGALRM cannot provide).
 fork/7-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite prerequisite is unavailable: the test requires an external gencat utility to generate its message catalog
 kill/2-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	Structural UNRESOLVED, not load noise: the case returns PTS_UNRESOLVED from its own setuid(1) privilege-drop guard, unconditionally, because setuid() refuses every id but this platform's single identity.
 kill/3-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	Structural UNRESOLVED, not load noise: the case returns PTS_UNRESOLVED from its own setuid(1) privilege-drop guard as its first statement, because setuid() refuses every id but this platform's single identity.
@@ -68,8 +66,6 @@ mmap/6-3.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome
 munmap/2-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite prerequisite is unavailable: the test hard-codes the Unix /dev/zero device, which does not exist in the Windows target environment
 pthread_attr_setschedpolicy/2-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	Suite fixture pins itself to one CPU via sched_setaffinity()/CPU_SET (a glibc/Linux extension) before exercising scheduling-policy propagation; spicule implements neither cpu_set_t nor sched_setaffinity()/sched_getaffinity() today.
 pthread_barrier_destroy/2-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	fixture publishes ENTERED_THREAD before calling pthread_barrier_wait; destruction during a wait is undefined and measured 20 EBUSY PASS plus 20 pre-entry UNSUPPORTED outcomes
-pthread_create/1-6.c	runtime=wine,target_arch=x86_64,kernel32=no	UNIMPL	tcc: error: unresolved reference to 'setitimer' and 'getitimer', which are deliberately unimplemented (include/sys/time.h's "undefined-ok" comment: a repeating timer needs queued signal delivery this platform's APC-based SIGALRM cannot provide).
-pthread_create/11-1.c	runtime=wine,target_arch=x86_64,kernel32=no	UNIMPL	tcc: error: unresolved reference to 'setitimer', which is deliberately unimplemented (include/sys/time.h's "undefined-ok" comment: a repeating timer needs queued signal delivery this platform's APC-based SIGALRM cannot provide).
 pthread_mutex_getprioceiling/1-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	measured UNSUPPORTED: optional thread priority scheduling is not advertised
 pthread_mutex_getprioceiling/3-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	measured UNSUPPORTED: optional thread priority scheduling is not advertised
 pthread_mutex_getprioceiling/3-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	measured UNSUPPORTED: optional thread priority scheduling is not advertised
@@ -114,7 +110,6 @@ sigqueue/12-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	structurally N/A:
 sigqueue/3-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	structurally N/A: the assertion requires two Unix security identities and a privileged pid 1, while spicule exposes one Windows-token-derived identity; the test ran and failed only its assumed cross-identity EPERM condition
 testfrmw/testfrmw.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite framework source has no test_main entry point and is not an executable conformance case
 testfrmw/threads_scenarii.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite helper source is not a standalone test and requires the optional pthread type surface
-timer_create/11-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite reports UNSUPPORTED because thread CPU-time clocks are not advertised
 timer_create/9-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	test depends on the external POSIX /bin/sleep utility, which is absent from this Windows runtime
 timer_create/speculative/2-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	test assumes 256 timers unless DEBUG is defined but suppresses its EAGAIN allowance whenever TIMER_MAX is defined; spicule correctly reports its documented 32-timer limit
 *	*	PASS	no more specific rule matched; suite defaults to PASS

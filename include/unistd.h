@@ -267,10 +267,7 @@ void swab(const void *__restrict, void *__restrict, ssize_t) __attribute__((nonn
 #if (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE+0 < 700) \
  || defined(_GNU_SOURCE) || defined(_BSD_SOURCE)
 int usleep(unsigned);
-unsigned ualarm(unsigned, unsigned);  /* undefined-ok: its second
-	(repeating-interval) argument can't be honoured -- NT's SIGALRM timer
-	is an APC delivered only during an alertable wait, so a missed expiry
-	is a single delivery, not a series. Real on Linux via setitimer(). */
+unsigned ualarm(unsigned, unsigned);
 #endif
 
 #if defined(_GNU_SOURCE) || defined(_BSD_SOURCE)
