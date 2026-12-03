@@ -506,7 +506,7 @@ int __plat_fstatat(int dirfd, const char *path, int flags, struct stat *st)
 	IO_STATUS_BLOCK io;
 	HANDLE h;
 	NTSTATUS s;
-	int r, vfs;
+	int r, type, vfs;
 
 	vfs = __vfs_resolve_at(dirfd, path);
 	if (vfs < 0) return -1;
@@ -540,7 +540,10 @@ int __plat_fstatat(int dirfd, const char *path, int flags, struct stat *st)
 	}
 	__ntpath_free(&np);
 	if (!NT_SUCCESS(s)) return __set_errno_status(s);
-	r = __plat_fstat(h, __FD_FILE, st);
+	/* Native DOS devices and pipes need the same classification as fstat.
+	 * If the volume-type query is unavailable, still try file metadata. */
+	type = __handle_type(h);
+	r = __plat_fstat(h, type == __FD_UNKNOWN ? __FD_FILE : type, st);
 	NtClose(h);
 	return r;
 }
