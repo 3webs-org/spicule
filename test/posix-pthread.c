@@ -1175,6 +1175,12 @@ static void test_pthread_schedparam_self(void)
 {
 	struct sched_param param;
 	int policy = -1;
+#ifdef _SPICULE_NATIVE_BUILD
+	/* The hosted shim explicitly refuses the NT priority operation. */
+	const int expected = ENOTSUP;
+#else
+	const int expected = 0;
+#endif
 
 	/* pthread_getschedparam.html: "shall get the scheduling policy and
 	 * parameters of individual threads ... For SCHED_FIFO and
@@ -1188,12 +1194,12 @@ static void test_pthread_schedparam_self(void)
 	      || policy == SCHED_SPORADIC);
 	CHECK(param.sched_priority >= sched_get_priority_min(policy));
 	CHECK(param.sched_priority <= sched_get_priority_max(policy));
-	CHECK(pthread_setschedparam(pthread_self(), policy, &param) == 0);
+	CHECK(pthread_setschedparam(pthread_self(), policy, &param) == expected);
 
 	/* pthread_setschedprio.html: "shall set the scheduling priority
 	 * for the thread whose thread ID is given by thread to the value
 	 * given by prio." */
-	CHECK(pthread_setschedprio(pthread_self(), param.sched_priority) == 0);
+	CHECK(pthread_setschedprio(pthread_self(), param.sched_priority) == expected);
 }
 #endif
 

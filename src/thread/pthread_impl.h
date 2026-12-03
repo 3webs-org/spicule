@@ -51,8 +51,8 @@ struct __pthread {
 	volatile int cancel_unsafe_depth;
 	const char *cancel_unsafe_region;
 	volatile int cancel_defer_depth;
-	int sched_policy;
-	int sched_priority;
+	int sched_policy SPICULE_GUARDED_BY(__spicule_peb_lock_token);
+	int sched_priority SPICULE_GUARDED_BY(__spicule_peb_lock_token);
 #ifdef _WIN32
 	clockid_t cpu_clock_id;
 	struct __pthread *cpu_clock_next;
