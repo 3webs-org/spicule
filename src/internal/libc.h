@@ -1015,12 +1015,9 @@ void __sig_dispatch_kernel(int, const void *)
 void __sig_sync_timer_delivery(int sig);
 #endif
 int __sig_queue_process_info(int, const void *);
-/* How many times a signal-catching function has been entered.  Compared
- * across an alertable wait by src/unistd/sleep.c to tell a caught signal
- * (the wait ends, [EINTR]) from an ignored one (it does not) -- see the
- * comment on caught_count in src/signal/signal.c. */
+/* How many times a signal-catching function has been entered process-wide. */
 unsigned long __sig_caught_count(void);
-/* Same count, restricted to handlers entered by the calling thread. */
+/* Handler entries on the calling thread, used by alertable waits to detect EINTR. */
 unsigned long __sig_thread_caught_count(void);
 /* Subset of that count whose installed action requested SA_RESTART. */
 unsigned long __sig_thread_restart_count(void);

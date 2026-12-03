@@ -203,12 +203,9 @@ static int take_pending_from_set(const sigset_t *set, siginfo_t *si)
 	return 0;
 }
 
-/* Entry count for signal-catching functions, read via __sig_caught_count()
- * by sleep()/nanosleep() to distinguish "handler ran" (ends the wait with
- * EINTR) from "signal ignored" (interval keeps running) -- a counter, not
- * a flag, so a caller can diff against a value taken before the wait.
- * Separate process/thread counters keep one thread's handler from
- * spuriously interrupting another thread's wait. */
+/* Handler entry counts let an alertable wait distinguish a caught signal
+ * from a wake with no handler. Use the calling thread's counter for waits
+ * interrupted by a handler on that thread. */
 static unsigned long caught_count;
 static __thread unsigned long thread_caught_count;
 static __thread unsigned long thread_restart_count;
@@ -1023,7 +1020,7 @@ int sigsuspend(const sigset_t *s)
 	 * would leave this wait asleep after its signal already ran. */
 	__sig_lock();
 	old = blocked;
-	caught = caught_count;
+	caught = __sig_thread_caught_count();
 	blocked = *s;
 	sigdelset(&blocked, SIGKILL);
 	sigdelset(&blocked, SIGSTOP);
@@ -1031,12 +1028,12 @@ int sigsuspend(const sigset_t *s)
 	__sig_unlock();
 
 	/* Drain on this application thread so its temporary mask, not the
-	 * listener thread's TLS mask, decides which signals are eligible. The
-	 * delivery event retains a wake that lands after the state check, so no
-	 * bounded polling interval is needed. */
-	while (__sig_caught_count() == caught) {
+	 * listener thread's TLS mask, decides which signals are eligible. A
+	 * handler on another thread can set the shared delivery event, so only
+	 * an entry counted on this thread completes the wait. */
+	while (__sig_thread_caught_count() == caught) {
 		__sig_drain_pending();
-		if (__sig_caught_count() != caught) break;
+		if (__sig_thread_caught_count() != caught) break;
 		__sig_wait_delivery(0);
 	}
 

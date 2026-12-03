@@ -1130,6 +1130,21 @@ endif
 obj/test:
 	mkdir -p $@
 
+# Link a private copy of the native signal backend with its wait entry
+# renamed. The test can then stop at the exact check/wait boundary without
+# exposing a test hook in the shipped library or assuming a scheduling gap.
+ifneq ($(filter nt:% darwin:% linux:aarch64,$(PLATFORM):$(ARCH)),)
+TEST_EXES += obj/test/posix-signal-thread-wait.exe
+
+obj/test/signal-wait-backend.o: $(srcdir)/src/signal/$(PLATFORM)/sigdelivery.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__sig_wait_delivery=__original_sig_wait_delivery -c -o $@ $<
+
+obj/test/posix-signal-thread-wait.exe: $(srcdir)/test/signal-wait-fixture-src/main.c obj/test/signal-wait-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/signal-wait-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/signal-wait-backend.d
+endif
+
 # test-exes: build every test PE, run none of them.  Same prerequisite
 # list `check` has, minus the running -- so it also drags in the plugin
 # DLLs (obj/test/rpath-plugin.dll, and delayall-plugin.dll where
