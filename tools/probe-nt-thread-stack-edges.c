@@ -48,7 +48,15 @@ static DWORD WINAPI observe(void *arg)
 
 int main(void)
 {
-    static const SIZE_T sizes[] = { 1, 4096, 4097, 1024 * 1024 - 2 * 4096, 1024 * 1024 - 4096, 1024 * 1024, 1024 * 1024 + 4096 };
+    static const struct { SIZE_T commit, reserve; } sizes[] = {
+        {1, 1}, {0x1000, 0x1000}, {0x1001, 0x1001},
+        {0xfe000, 0xfe000}, {0xff000, 0xff000}, {0x100000, 0x100000},
+        {0xff000, 0x100000}, {0xfd000, 0x100000}, {0xfc000, 0x100000},
+        {0x10000, 0x101000}, {0x10000, 0x110000}, {0x10000, 0x201000},
+        {0x101000, 0x102000}, {0x101000, 0x110000}, {0x101000, 0x201000},
+        {0x101000, 0}, {0x101000, 0x100000}, {0x101000, 0x101000},
+        {0x111000, 0x101000}, {0x110000, 0x110000},
+    };
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     const IMAGE_DOS_HEADER *dos = (const void *)GetModuleHandleW(NULL);
     const IMAGE_NT_HEADERS *nt = (const void *)((const char *)dos + dos->e_lfanew);
@@ -67,8 +75,9 @@ int main(void)
         DWORD code = 0;
         HANDLE thread;
         LONG st = create_thread(&thread, THREAD_ALL_ACCESS, NULL, GetCurrentProcess(),
-                                observe, &obs, 0, 0, sizes[i], sizes[i], NULL);
-        printf("size=%lu status=%08lx", (unsigned long)sizes[i], (unsigned long)st);
+                                observe, &obs, 0, 0, sizes[i].commit, sizes[i].reserve, NULL);
+        printf("request-commit=%lx request-reserve=%lx status=%08lx",
+               (unsigned long)sizes[i].commit, (unsigned long)sizes[i].reserve, (unsigned long)st);
         if (st < 0) { puts(""); continue; }
         if (WaitForSingleObject(thread, 10000) != WAIT_OBJECT_0 ||
             !GetExitCodeThread(thread, &code)) return 1;
