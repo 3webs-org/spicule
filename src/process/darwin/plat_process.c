@@ -241,7 +241,7 @@ _Noreturn static void spawn_child(int pipe_w, const char *path, char *const argv
 
 int __plat_process_spawn(const char *path, char *const argv[], char *const envp[],
                          const __plat_handle_t std[3], __plat_handle_t *out_process,
-                         __plat_handle_t *out_usage)
+                         __plat_handle_t *out_usage, int replace)
 {
 	__plat_handle_t rp, wp;
 	int pipe_r, pipe_w, pid, e = 0, nice_value = -1;
@@ -249,6 +249,7 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	sigset_t inherited;
 	unsigned signal_mask;
 	ssize_t n;
+	(void)replace;
 	if (!requested) {
 		__sig_current_mask_copy(&inherited);
 		requested = &inherited;

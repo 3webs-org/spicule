@@ -28,7 +28,7 @@ struct itimerval {
 };
 
 /* Linux and Darwin use the kernel interval timers. NT implements the
- * process-wide ITIMER_REAL timer; CPU-time interval timers return ENOTSUP. */
+ * process-wide ITIMER_REAL, ITIMER_VIRTUAL and ITIMER_PROF timers. */
 int getitimer (int, struct itimerval *);
 int setitimer (int, const struct itimerval *__restrict, struct itimerval *__restrict);
 int utimes (const char *, const struct timeval [2]);

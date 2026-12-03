@@ -69,7 +69,10 @@ static __plat_handle_t manager_wake SPICULE_GUARDED_BY(__spicule_sig_lock_token)
  * process queue. setitimer()/ualarm() use the signal manager. */
 static struct posix_timer real_timer SPICULE_GUARDED_BY(__spicule_sig_lock_token) =
     { .clock = CLOCK_MONOTONIC };
+static struct posix_timer virtual_timer SPICULE_GUARDED_BY(__spicule_sig_lock_token);
+static struct posix_timer prof_timer SPICULE_GUARDED_BY(__spicule_sig_lock_token);
 static int real_timer_apc SPICULE_GUARDED_BY(__spicule_sig_lock_token);
+static int itimer_exec_retired SPICULE_GUARDED_BY(__spicule_sig_lock_token);
 static unsigned long real_timer_generation SPICULE_GUARDED_BY(__spicule_sig_lock_token);
 #endif
 
@@ -213,7 +216,7 @@ static void timer_signal(struct posix_timer *timer, long long expirations)
 }
 
 static long long timer_expire(struct posix_timer *timer, long long now)
-    __attribute__((nonnull(1)));
+    SPICULE_REQUIRES(__spicule_sig_lock_token) __attribute__((nonnull(1)));
 static long long timer_expire(struct posix_timer *timer, long long now)
 {
 	long long expirations, elapsed, base;
@@ -234,10 +237,47 @@ static long long timer_expire(struct posix_timer *timer, long long now)
 }
 
 #ifdef _WIN32
+/* Process CPU is measured in 100 ns units. Sleeping advances the
+ * deadlines only by CPU actually consumed by the process. */
+static int cpu_itimer_ticks(long long *user, long long *total)
+{
+	long long kernel;
+	if (__plat_process_cpu_ticks(&kernel, user) < 0) return -1;
+	if (!__clock_combine_cpu_ticks(kernel, *user, total)) {
+		errno = EOVERFLOW;
+		return -1;
+	}
+	return 0;
+}
+
+static void cpu_itimer_expire(struct posix_timer *timer, int which, long long now)
+    SPICULE_REQUIRES(__spicule_sig_lock_token) __attribute__((nonnull(1)));
+static void cpu_itimer_expire(struct posix_timer *timer, int which, long long now)
+{
+	if (timer_expire(timer, now))
+		__sig_queue_itimer_signal(which == ITIMER_VIRTUAL ? SIGVTALRM : SIGPROF);
+}
+
+static long long cpu_itimer_poll(void) SPICULE_REQUIRES(__spicule_sig_lock_token);
+static long long cpu_itimer_poll(void)
+{
+	long long user, total;
+	if (!virtual_timer.due && !prof_timer.due) return 0;
+	if (cpu_itimer_ticks(&user, &total) == 0) {
+		cpu_itimer_expire(&virtual_timer, ITIMER_VIRTUAL, user);
+		cpu_itimer_expire(&prof_timer, ITIMER_PROF, total);
+	}
+	/* Queue through ordinary process signal delivery. A thread executing
+	 * outside an alertable boundary may not dispatch the pending signal.
+	 * Recheck measured CPU on the process timer's polling cadence.
+	 * A transient sample failure leaves the deadlines armed. */
+	return virtual_timer.due || prof_timer.due ? 1000000 : 0;
+}
+
 static void real_timer_expire(long long now) SPICULE_REQUIRES(__spicule_sig_lock_token);
 static void real_timer_expire(long long now)
 {
-	if (timer_expire(&real_timer, now)) __sig_queue_itimer_alarm();
+	if (timer_expire(&real_timer, now)) __sig_queue_itimer_signal(SIGALRM);
 }
 
 void __timer_alarm_apc_fire(unsigned long generation)
@@ -247,7 +287,7 @@ void __timer_alarm_apc_fire(unsigned long generation)
 	/* NtSetTimer can queue an APC that cannot be withdrawn by cancel. */
 	if (real_timer_apc && real_timer.due && generation == real_timer_generation) {
 		real_timer.due = 0;
-		__sig_queue_itimer_alarm();
+		__sig_queue_itimer_signal(SIGALRM);
 		expired = 1;
 	}
 	__sig_unlock();
@@ -347,6 +387,8 @@ static void timer_manager(void)
 			left = real_timer.due ? real_timer.due - now : 0;
 			if (left && (!nearest || left < nearest)) nearest = left;
 		}
+		long long cpu_poll = cpu_itimer_poll();
+		if (cpu_poll && (!nearest || cpu_poll < nearest)) nearest = cpu_poll;
 #endif
 		wake = manager_wake;
 		__sig_unlock();
@@ -462,7 +504,7 @@ int timer_create(clockid_t clock, struct sigevent *event, timer_t *id)
  * caller that never passes NULL, see below) -- always supply a real
  * object. */
 static int timer_value(struct posix_timer *timer, struct itimerspec *value)
-    __attribute__((nonnull(1, 2)));
+    SPICULE_REQUIRES(__spicule_sig_lock_token) __attribute__((nonnull(1, 2)));
 static int timer_value(struct posix_timer *timer, struct itimerspec *value)
 {
 	long long left = 0;
@@ -568,10 +610,23 @@ int timer_delete(timer_t id)
 }
 
 #ifdef _WIN32
-static int real_timer_kind(int which)
+static struct posix_timer *itimer_schedule(int which)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+static struct posix_timer *itimer_schedule(int which)
 {
-	if (which == ITIMER_REAL) return 1;
-	errno = which == ITIMER_VIRTUAL || which == ITIMER_PROF ? ENOTSUP : EINVAL;
+	switch (which) {
+	case ITIMER_REAL: return &real_timer;
+	case ITIMER_VIRTUAL: return &virtual_timer;
+	case ITIMER_PROF: return &prof_timer;
+	default: errno = EINVAL; return NULL;
+	}
+}
+
+static int cpu_itimer_now(int which, long long *now)
+{
+	long long user, total;
+	if (cpu_itimer_ticks(&user, &total) < 0) return -1;
+	*now = which == ITIMER_VIRTUAL ? user : total;
 	return 0;
 }
 
@@ -601,30 +656,40 @@ static long long real_timer_now(void)
 	return real_timer_apc ? __plat_time_now() : timer_clock_ticks(&real_timer);
 }
 
-static long long real_timer_remaining(long long now)
-    SPICULE_REQUIRES(__spicule_sig_lock_token);
-static long long real_timer_remaining(long long now)
+/* Pointers returned by itimer_schedule() alias guarded objects. Pass
+ * the signal lock requirement to the helpers that access those objects. */
+static long long itimer_remaining(const struct posix_timer *timer, long long now)
+    SPICULE_REQUIRES(__spicule_sig_lock_token) __attribute__((nonnull(1)));
+static long long itimer_remaining(const struct posix_timer *timer, long long now)
 {
-	return real_timer.due > now ? real_timer.due - now : 0;
+	return timer->due > now ? timer->due - now : 0;
 }
 
-static void real_timer_value(long long now, struct itimerval *out)
-    SPICULE_REQUIRES(__spicule_sig_lock_token);
-static void real_timer_value(long long now, struct itimerval *out)
+static void itimer_value(const struct posix_timer *timer, long long now,
+                         struct itimerval *out)
+    SPICULE_REQUIRES(__spicule_sig_lock_token) __attribute__((nonnull(1, 3)));
+static void itimer_value(const struct posix_timer *timer, long long now,
+                         struct itimerval *out)
 {
-	ticks_timeval(real_timer_remaining(now), &out->it_value);
-	ticks_timeval(real_timer.interval, &out->it_interval);
+	ticks_timeval(itimer_remaining(timer, now), &out->it_value);
+	ticks_timeval(timer->interval, &out->it_interval);
 }
 
 int getitimer(int which, struct itimerval *value)
 {
-	long long now;
-	if (!real_timer_kind(which)) return -1;
-	if (!value) { errno = EFAULT; return -1; }
+	long long now = 0;
 	__sig_lock();
-	now = real_timer_now();
-	if (!real_timer_apc) real_timer_expire(now);
-	real_timer_value(now, value);
+	struct posix_timer *timer = itimer_schedule(which);
+	if (!timer) { __sig_unlock(); return -1; }
+	if (!value) { __sig_unlock(); errno = EFAULT; return -1; }
+	if (which == ITIMER_REAL) {
+		now = real_timer_now();
+		if (!real_timer_apc) real_timer_expire(now);
+	} else if (timer->due) {
+		if (cpu_itimer_now(which, &now) < 0) { __sig_unlock(); return -1; }
+		cpu_itimer_expire(timer, which, now);
+	}
+	itimer_value(timer, now, value);
 	__sig_unlock();
 	return 0;
 }
@@ -632,8 +697,11 @@ int getitimer(int which, struct itimerval *value)
 int setitimer(int which, const struct itimerval *restrict value,
               struct itimerval *restrict old)
 {
-	long long now, old_now, first, interval;
-	if (!real_timer_kind(which)) return -1;
+	long long now = 0, old_now, first, interval;
+	if (which != ITIMER_REAL && which != ITIMER_VIRTUAL && which != ITIMER_PROF) {
+		errno = EINVAL;
+		return -1;
+	}
 	if (!value) { errno = EFAULT; return -1; }
 	if (!timevals_valid(&value->it_value) || !timevals_valid(&value->it_interval)) {
 		errno = EINVAL;
@@ -646,7 +714,19 @@ int setitimer(int which, const struct itimerval *restrict value,
 	}
 
 	__sig_lock();
-	now = timer_clock_ticks(&real_timer);
+	if (itimer_exec_retired) {
+		__sig_unlock();
+		errno = ESRCH;
+		return -1;
+	}
+	struct posix_timer *timer = itimer_schedule(which);
+	if (!timer) { __sig_unlock(); return -1; }
+	if (which == ITIMER_REAL) {
+		now = timer_clock_ticks(timer);
+	} else if ((first || timer->due) && cpu_itimer_now(which, &now) < 0) {
+		__sig_unlock();
+		return -1;
+	}
 	if (first > INT64_MAX - now) {
 		__sig_unlock();
 		errno = EOVERFLOW;
@@ -656,14 +736,19 @@ int setitimer(int which, const struct itimerval *restrict value,
 
 	/* Once the replacement is viable, account for any expiration that
 	 * occurred before the change and publish the new schedule atomically. */
-	old_now = real_timer_apc ? __plat_time_now() : now;
-	real_timer_expire(old_now);
-	if (old) real_timer_value(old_now, old);
-	if (real_timer_apc) __plat_alarm_cancel();
-	++real_timer_generation;
-	real_timer_apc = 0;
-	real_timer.interval = interval;
-	real_timer.due = first ? now + first : 0;
+	old_now = now;
+	if (which == ITIMER_REAL) {
+		if (real_timer_apc) old_now = __plat_time_now();
+		real_timer_expire(old_now);
+		if (real_timer_apc) __plat_alarm_cancel();
+		++real_timer_generation;
+		real_timer_apc = 0;
+	} else {
+		cpu_itimer_expire(timer, which, now);
+	}
+	if (old) itimer_value(timer, old_now, old);
+	timer->interval = interval;
+	timer->due = first ? now + first : 0;
 	if (manager_wake) __plat_timer_wake(manager_wake);
 	__sig_unlock();
 	return 0;
@@ -675,9 +760,10 @@ unsigned alarm(unsigned seconds)
 	unsigned long generation;
 
 	__sig_lock();
+	if (itimer_exec_retired) { __sig_unlock(); return 0; }
 	old_now = real_timer_now();
 	real_timer_expire(old_now);
-	remaining = real_timer_remaining(old_now);
+	remaining = itimer_remaining(&real_timer, old_now);
 	old_seconds = remaining / __TICKS_PER_SEC + (remaining % __TICKS_PER_SEC != 0);
 	generation = real_timer_generation + 1;
 	if (seconds) {
@@ -698,6 +784,106 @@ unsigned alarm(unsigned seconds)
 	__sig_unlock();
 	return old_seconds > UINT_MAX ? UINT_MAX : (unsigned)old_seconds;
 }
+
+static void cpu_exec_snapshot(const struct posix_timer *timer, long long now,
+                              int sig, struct __itimer_exec_schedule *saved)
+    SPICULE_REQUIRES(__spicule_sig_lock_token) __attribute__((nonnull(1, 4)));
+
+static void cpu_exec_snapshot(const struct posix_timer *timer, long long now,
+                              int sig, struct __itimer_exec_schedule *saved)
+{
+	/* Project expiration onto a copy. A failed exec leaves even an
+	 * overdue source schedule for its ordinary delivery path. */
+	struct posix_timer projected = { .due = timer->due, .interval = timer->interval };
+	saved->flags = __sig_itimer_exec_flags(sig);
+	if (timer_expire(&projected, now)) saved->flags |= __ITIMER_EXEC_PENDING;
+	saved->value = itimer_remaining(&projected, now);
+	saved->interval = projected.interval;
+}
+
+int __itimer_exec_snapshot(struct __itimer_exec_state *state)
+{
+	long long user = 0, total = 0;
+	if ((virtual_timer.due || prof_timer.due) && cpu_itimer_ticks(&user, &total) < 0)
+		return -1;
+	state->real.value = real_timer.due;
+	state->real.interval = real_timer.interval;
+	state->real.flags = __sig_itimer_exec_flags(SIGALRM);
+	if (real_timer_apc) state->real.flags |= __ITIMER_EXEC_APC;
+	cpu_exec_snapshot(&virtual_timer, user, SIGVTALRM, &state->virtual);
+	cpu_exec_snapshot(&prof_timer, total, SIGPROF, &state->prof);
+	return 0;
+}
+
+void __itimer_exec_retire(void)
+{
+	if (real_timer_apc) __plat_alarm_cancel();
+	real_timer = (struct posix_timer){ .clock = CLOCK_MONOTONIC };
+	virtual_timer = (struct posix_timer){0};
+	prof_timer = (struct posix_timer){0};
+	real_timer_apc = 0;
+	itimer_exec_retired = 1;
+	++real_timer_generation;
+	__sig_itimer_exec_retire(SIGALRM);
+	__sig_itimer_exec_retire(SIGVTALRM);
+	__sig_itimer_exec_retire(SIGPROF);
+	if (manager_wake) __plat_timer_wake(manager_wake);
+}
+
+/* Written by the descriptor RuntimeData decoder and consumed by the
+ * same CRT thread before running constructors or application code. */
+static struct __itimer_exec_state startup_timer;
+static int startup_timer_valid;
+
+void __itimer_exec_stage(const struct __itimer_exec_state *state)
+{
+	startup_timer = *state;
+	startup_timer_valid = 1;
+}
+
+int __itimer_exec_startup(void)
+{
+	const struct __itimer_exec_state *state = &startup_timer;
+	long long user = 0, total = 0;
+	if (!startup_timer_valid) return 0;
+	startup_timer_valid = 0;
+
+	__sig_lock();
+	if ((state->virtual.value || state->prof.value) && cpu_itimer_ticks(&user, &total) < 0)
+		goto fail;
+	__sig_itimer_exec_restore(SIGALRM, state->real.flags);
+	__sig_itimer_exec_restore(SIGVTALRM, state->virtual.flags);
+	__sig_itimer_exec_restore(SIGPROF, state->prof.flags);
+	real_timer.due = state->real.value;
+	real_timer.interval = state->real.interval;
+	real_timer_apc = (state->real.flags & __ITIMER_EXEC_APC) != 0;
+	/* The replacement's CPU counters started at zero. Its loader CPU
+	 * counts toward the inherited budgets; CPU the parent stand-in
+	 * consumes after taking its snapshot does not. */
+	virtual_timer.due = state->virtual.value;
+	virtual_timer.interval = state->virtual.interval;
+	prof_timer.due = state->prof.value;
+	prof_timer.interval = state->prof.interval;
+	real_timer_expire(real_timer_now());
+	cpu_itimer_expire(&virtual_timer, ITIMER_VIRTUAL, user);
+	cpu_itimer_expire(&prof_timer, ITIMER_PROF, total);
+
+	if (real_timer_apc && real_timer.due) {
+		unsigned long generation = ++real_timer_generation;
+		if (__plat_alarm_arm(real_timer.due, generation) < 0) goto fail;
+	}
+	if ((!real_timer_apc && real_timer.due) || virtual_timer.due || prof_timer.due) {
+		if (start_manager() < 0) goto fail;
+		__plat_timer_wake(manager_wake);
+	}
+	__sig_unlock();
+	__sig_drain_pending();
+	return 0;
+
+fail:
+	__sig_unlock();
+	return -1;
+}
 #endif
 
 /* Only the calling thread survived the fork, and the child has not
@@ -710,7 +896,10 @@ void __timer_reinit_after_fork(void)
 	manager_wake = __PLAT_HANDLE_NULL;
 #ifdef _WIN32
 	real_timer = (struct posix_timer){ .clock = CLOCK_MONOTONIC };
+	virtual_timer = (struct posix_timer){0};
+	prof_timer = (struct posix_timer){0};
 	real_timer_apc = 0;
+	itimer_exec_retired = 0;
 	++real_timer_generation;
 	__plat_alarm_reset_after_fork();
 #endif

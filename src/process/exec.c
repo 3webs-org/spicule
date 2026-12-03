@@ -31,7 +31,7 @@
 int execve(const char *path, char *const argv[], char *const envp[])
 {
 #if !defined(__linux__) && !defined(__APPLE__)
-	int pid, status;
+	int pid, status, waited;
 #endif
 	struct stat st;
 	if (stat(path, &st) < 0) return -1;
@@ -47,7 +47,7 @@ int execve(const char *path, char *const argv[], char *const envp[])
 	 * either path. */
 	return __plat_process_exec(path, argv, envp);
 #else
-	pid = __spawn(path, argv, envp);
+	pid = __spawn_exec(path, argv, envp);
 	if (pid < 0) return -1;
 	/* Past this point exec has "succeeded": the new program is running
 	 * and this process only stands in for it. Only now may cloexec
@@ -62,7 +62,12 @@ int execve(const char *path, char *const argv[], char *const envp[])
 	 * run would keep a lock or pending delete alive that a real exec
 	 * would have released. */
 	__fd_close_all_cloexec();
-	if (waitpid(pid, &status, 0) < 0) return -1;
+	do {
+		waited = waitpid(pid, &status, 0);
+	} while (waited < 0 && errno == EINTR);
+	/* The child is already running and owns the transferred state. A
+	 * forwarding failure can no longer return to the old image. */
+	if (waited < 0) _exit(127);
 	/* End the way _exit() does, not exit(): exec.html says a successful
 	 * exec unregisters every atexit()/at_quick_exit()/pthread_atfork()
 	 * handler, but this stand-in keeps the address space, so calling
