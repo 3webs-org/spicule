@@ -77,6 +77,12 @@ int __plat_perfcounter_get(long long *count, long long *freq)
 int __plat_process_cpu_ticks(long long *kernel, long long *user)
     __attribute__((nonnull(1, 2)));
 
+#if defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+/* The calling Mach thread's kernel and user CPU time in 100ns ticks. */
+int __darwin_current_thread_cpu_ticks(long long *kernel, long long *user)
+    __attribute__((nonnull(1, 2)));
+#endif
+
 #ifdef _WIN32
 /* Query the current or a registered live pthread's CPU time in 100ns ticks. */
 int __pthread_clock_cpu_ticks(clockid_t id, long long *kernel, long long *user)
