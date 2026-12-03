@@ -48,6 +48,7 @@
 #include "plat_unistd.h"
 #include "unsafe_pointer.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Linux syscall numbers, confirmed against this host's own
  * <sys/syscall.h> (aarch64) / a real x86_64-linux-gnu glibc's asm/
@@ -248,10 +249,6 @@ long syscall(long number, ...)
 	return ret;
 }
 
-static int unbox(__plat_handle_t h)
-{
-	return (int)((long)h - 1);
-}
 
 /* syncfs(): NT has no per-volume sync primitive, so this is a plain POSIX
  * front door, not a __plat_* seam -- just a direct syscall(2) (sync every
@@ -262,7 +259,7 @@ int syncfs(int fd)
 	struct __fd *f = __fd_get(fd);
 	long ret;
 	if (!f) return -1;
-	ret = raw_syscall(SYS_syncfs, (long)unbox(f->h), 0L, 0L, 0L, 0L, 0L);
+	ret = raw_syscall(SYS_syncfs, (long)linux_unbox_fd(f->h), 0L, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -356,7 +353,7 @@ pid_t __plat_getppid(void)
 
 int __plat_ftruncate(__plat_handle_t h, off_t len)
 {
-	long ret = raw_syscall(SYS_ftruncate, (long)unbox(h), (long)len, 0L, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_ftruncate, (long)linux_unbox_fd(h), (long)len, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -367,7 +364,7 @@ int __plat_ftruncate(__plat_handle_t h, off_t len)
 
 int __plat_fsync(__plat_handle_t h)
 {
-	long ret = raw_syscall(SYS_fsync, (long)unbox(h), 0L, 0L, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_fsync, (long)linux_unbox_fd(h), 0L, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -639,7 +636,7 @@ int __plat_chown(int dirfd, const char *path, uid_t uid, gid_t gid, int flags) /
  * boxing. */
 int __plat_fchown(__plat_handle_t h, uid_t uid, gid_t gid)
 {
-	long ret = raw_syscall(SYS_fchown, (long)unbox(h), (long)uid, (long)gid, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_fchown, (long)linux_unbox_fd(h), (long)uid, (long)gid, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }

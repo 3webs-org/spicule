@@ -68,6 +68,7 @@
 #include <sys/ioctl.h>
 #include "plat_ioctl.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
  * <sys/syscall.h>; x86_64/i386 confirmed against this host's own
@@ -162,10 +163,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #error "plat_ioctl.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
 
-static int unbox(__plat_handle_t h)
-{
-	return (int)((long)h - 1);
-}
 
 /* struct statx_timestamp / struct statx, the kernel's own fixed ABI
  * shape (linux/stat.h) -- offsets confirmed against this host's real
@@ -211,7 +208,7 @@ struct __lx_statx { // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl
 int __plat_fionread_pipe(__plat_handle_t h, int *out)
 {
 	int n = 0;
-	long ret = raw_syscall(SYS_ioctl, (long)unbox(h), (long)FIONREAD, (long)&n, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_ioctl, (long)linux_unbox_fd(h), (long)FIONREAD, (long)&n, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	*out = n;
 	return 0;
@@ -219,7 +216,7 @@ int __plat_fionread_pipe(__plat_handle_t h, int *out)
 
 int __plat_file_eof_and_pos(__plat_handle_t h, long long *eof, long long *pos) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; EOF and position outputs have distinct roles
 {
-	int fd = unbox(h);
+	int fd = linux_unbox_fd(h);
 	struct __lx_statx stx;
 	long ret;
 
@@ -238,7 +235,7 @@ int __plat_file_eof_and_pos(__plat_handle_t h, long long *eof, long long *pos) /
 
 int __plat_tiocgwinsz(__plat_handle_t h, struct winsize *ws)
 {
-	long ret = raw_syscall(SYS_ioctl, (long)unbox(h), (long)TIOCGWINSZ, (long)ws, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_ioctl, (long)linux_unbox_fd(h), (long)TIOCGWINSZ, (long)ws, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }

@@ -175,6 +175,7 @@
 #include <errno.h>
 #include "libc.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Linux syscall numbers -- see src/mman/linux/plat_mem.c's banner for
  * why these are hardcoded rather than pulled from a host header.
@@ -267,10 +268,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #error "plat_termios.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
 
-static int unbox(__plat_handle_t h)
-{
-	return (int)((long)h - 1);
-}
 
 /* ioctl(2) request numbers -- confirmed against this host's own
  * <asm-generic/ioctls.h>, not assumed (see this file's own banner). Not
@@ -354,7 +351,7 @@ int tcgetattr(int fd, struct termios *t)
 
 	if (!f) return -1;
 	memset(&kt, 0, sizeof kt);
-	if (lx_ioctl(unbox(f->h), LX_TCGETS2, (long)&kt) < 0) return -1;
+	if (lx_ioctl(linux_unbox_fd(f->h), LX_TCGETS2, (long)&kt) < 0) return -1;
 
 	t->c_iflag = kt.c_iflag;
 	t->c_oflag = kt.c_oflag;
@@ -379,7 +376,7 @@ int tcsetattr(int fd, int act, const struct termios *t) // NOLINT(bugprone-easil
 	 * tcsetattr()") for why the kernel's current state is fetched
 	 * first rather than building kt from *t alone. */
 	memset(&kt, 0, sizeof kt);
-	if (lx_ioctl(unbox(f->h), LX_TCGETS2, (long)&kt) < 0) return -1;
+	if (lx_ioctl(linux_unbox_fd(f->h), LX_TCGETS2, (long)&kt) < 0) return -1;
 
 	kt.c_iflag = (unsigned int)t->c_iflag;
 	kt.c_oflag = (unsigned int)t->c_oflag;
@@ -406,7 +403,7 @@ int tcsetattr(int fd, int act, const struct termios *t) // NOLINT(bugprone-easil
 	case TCSAFLUSH: req = LX_TCSETSF2; break;
 	default:        req = LX_TCSETS2;  break; /* TCSANOW, already validated above */
 	}
-	return lx_ioctl(unbox(f->h), req, (long)&kt);
+	return lx_ioctl(linux_unbox_fd(f->h), req, (long)&kt);
 }
 
 speed_t cfgetispeed(const struct termios *t) { return t->c_ispeed; }
@@ -420,14 +417,14 @@ int tcflush(int fd, int queue) // NOLINT(bugprone-easily-swappable-parameters) -
 	struct __fd *f = __fd_get(fd);
 	if (!f) return -1;
 	if (queue != TCIFLUSH && queue != TCOFLUSH && queue != TCIOFLUSH) { errno = EINVAL; return -1; }
-	return lx_ioctl(unbox(f->h), LX_TCFLSH, (long)queue);
+	return lx_ioctl(linux_unbox_fd(f->h), LX_TCFLSH, (long)queue);
 }
 
 int tcdrain(int fd)
 {
 	struct __fd *f = __fd_get(fd);
 	if (!f) return -1;
-	return lx_ioctl(unbox(f->h), LX_TCSBRK, 1L);
+	return lx_ioctl(linux_unbox_fd(f->h), LX_TCSBRK, 1L);
 }
 
 int tcflow(int fd, int action) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
@@ -435,15 +432,15 @@ int tcflow(int fd, int action) // NOLINT(bugprone-easily-swappable-parameters) -
 	struct __fd *f = __fd_get(fd);
 	if (!f) return -1;
 	if (action != TCOOFF && action != TCOON && action != TCIOFF && action != TCION) { errno = EINVAL; return -1; }
-	return lx_ioctl(unbox(f->h), LX_TCXONC, (long)action);
+	return lx_ioctl(linux_unbox_fd(f->h), LX_TCXONC, (long)action);
 }
 
 int tcsendbreak(int fd, int duration) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	struct __fd *f = __fd_get(fd);
 	if (!f) return -1;
-	if (duration == 0) return lx_ioctl(unbox(f->h), LX_TCSBRK, 0L);
-	return lx_ioctl(unbox(f->h), LX_TCSBRKP, (long)duration);
+	if (duration == 0) return lx_ioctl(linux_unbox_fd(f->h), LX_TCSBRK, 0L);
+	return lx_ioctl(linux_unbox_fd(f->h), LX_TCSBRKP, (long)duration);
 }
 
 pid_t tcgetsid(int fd)
@@ -451,7 +448,7 @@ pid_t tcgetsid(int fd)
 	struct __fd *f = __fd_get(fd);
 	int sid = 0;
 	if (!f) return (pid_t)-1;
-	if (lx_ioctl(unbox(f->h), LX_TIOCGSID, (long)&sid) < 0) return (pid_t)-1;
+	if (lx_ioctl(linux_unbox_fd(f->h), LX_TIOCGSID, (long)&sid) < 0) return (pid_t)-1;
 	return (pid_t)sid;
 }
 

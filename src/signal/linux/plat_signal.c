@@ -45,6 +45,7 @@
 #include "linux/sync.h"
 #include "unsafe_pointer.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Linux syscall numbers -- aarch64 confirmed via a throwaway host
  * program printing the SYS_* macros from <sys/syscall.h>, the same
@@ -193,7 +194,6 @@ static long raw_syscall(long number, long a1, long a2, long a3,
 #define EFD_CLOEXEC_LX   02000000
 #define F_DUPFD_CLOEXEC_LX 1030
 
-static int unbox(__plat_handle_t h) { return (int)((long)h - 1); }
 /* __plat_handle_t is an opaque one-word carrier shared with the NT
  * backend; the real payload here is the plain fd number, boxed +1 so 0
  * stays free for __PLAT_HANDLE_NULL, never dereferenced. */
@@ -237,7 +237,7 @@ __plat_handle_t __plat_sigevent_create(int initially_signalled)
 int __plat_sigevent_set(__plat_handle_t ev)
 {
 	unsigned long long one = 1;
-	long ret = raw_syscall(SYS_write, (long)unbox(ev), (long)&one, 8L, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_write, (long)linux_unbox_fd(ev), (long)&one, 8L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -265,7 +265,7 @@ void __plat_signal_wait(__plat_handle_t wake_event, int has_timeout, long long t
 	magnitude = ticks < 0 ? -ticks : ticks;
 
 	if (wake_event) {
-		int fd = unbox(wake_event);
+		int fd = linux_unbox_fd(wake_event);
 		struct pollfd pfd;
 		unsigned long long val;
 
@@ -296,7 +296,7 @@ void __plat_signal_wait(__plat_handle_t wake_event, int has_timeout, long long t
 /* Both real call sites (signal.c's stop-event handling) hand this a
  * struct spicule_linux_sync* from __plat_stop_event_create()/
  * __plat_stop_event_probe() -- the SAME domain __plat_event_set() uses,
- * NOT this file's own box()/unbox() eventfd domain __plat_signal_wait()
+ * NOT this file's own box()/linux_unbox_fd() eventfd domain __plat_signal_wait()
  * uses for `wake_event`. Decoding it as `fd+1` used to hand ppoll()/read()
  * a garbage descriptor, causing a real confirmed hang (self-stop never
  * observed, waitpid(WUNTRACED) spinning forever).
@@ -329,7 +329,7 @@ int __plat_process_suspend_self(void)
 }
 
 /* `h` is the bare pid (see this file's banner), NOT this file's own
- * box()/unbox() fd+1 domain used for event handles.
+ * box()/linux_unbox_fd() fd+1 domain used for event handles.
  *
  * A pidfd is opened here, used once, and closed: pidfd_send_signal(2)
  * keeps the same pid-reuse-immunity __plat_kill_open()'s existence probe

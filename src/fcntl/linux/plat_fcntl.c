@@ -71,6 +71,7 @@
 #include "plat_fcntl.h"
 #include "unsafe_pointer.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Linux syscall numbers, confirmed against arch/x86/entry/syscalls/
  * syscall_{64,32}.tbl (x86_64/i386) and this host's own headers
@@ -212,10 +213,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 }
 #endif
 
-static int unbox(__plat_handle_t h)
-{
-	return (int)((long)h - 1);
-}
 
 /* The kernel's raw 64-bit struct flock (fcntl(2) F_GETLK/F_SETLK/
  * F_SETLKW): confirmed field-for-field against this host's own
@@ -322,7 +319,7 @@ int __plat_lock_probe(__plat_handle_t h, long long off, long long len, int exclu
 	fl.l_len = (long)len;
 	fl.l_pid = 0;
 
-	ret = raw_syscall(SYS_fcntl, (long)unbox(h), (long)F_GETLK_LX, (long)&fl, 0L, 0L, 0L);
+	ret = raw_syscall(SYS_fcntl, (long)linux_unbox_fd(h), (long)F_GETLK_LX, (long)&fl, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	(void)own_overlap;
 	result->l_type = fl.l_type == F_UNLCK_LX ? F_UNLCK :
@@ -347,7 +344,7 @@ int __plat_lock_set(__plat_handle_t h, long long off, long long len, int exclusi
 	fl.l_len = (long)len;
 	fl.l_pid = 0;
 
-	ret = raw_syscall(SYS_fcntl, (long)unbox(h), (long)(wait ? F_SETLKW_LX : F_SETLK_LX), (long)&fl, 0L, 0L, 0L);
+	ret = raw_syscall(SYS_fcntl, (long)linux_unbox_fd(h), (long)(wait ? F_SETLKW_LX : F_SETLK_LX), (long)&fl, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -363,7 +360,7 @@ int __plat_lock_clear(__plat_handle_t h, long long off, long long len) // NOLINT
 	fl.l_len = (long)len;
 	fl.l_pid = 0;
 
-	ret = raw_syscall(SYS_fcntl, (long)unbox(h), (long)F_SETLK_LX, (long)&fl, 0L, 0L, 0L);
+	ret = raw_syscall(SYS_fcntl, (long)linux_unbox_fd(h), (long)F_SETLK_LX, (long)&fl, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -384,7 +381,7 @@ int __plat_file_extent(__plat_handle_t h, long long *alloc_size, long long *eof)
 	long ret;
 
 	memset(&stx, 0, sizeof stx);
-	ret = raw_syscall(SYS_statx, (long)unbox(h), (long)"", (long)AT_EMPTY_PATH_LX,
+	ret = raw_syscall(SYS_statx, (long)linux_unbox_fd(h), (long)"", (long)AT_EMPTY_PATH_LX,
 	                 (long)STATX_BASIC_STATS_LX, (long)&stx, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	*alloc_size = (long long)stx.stx_blocks * 512; /* stx_blocks is
@@ -397,7 +394,7 @@ int __plat_file_extent(__plat_handle_t h, long long *alloc_size, long long *eof)
 
 int __plat_fallocate(__plat_handle_t h, long long want, long long eof, int grow_alloc) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; requested extent and EOF have distinct roles
 {
-	int fd = unbox(h);
+	int fd = linux_unbox_fd(h);
 	long ret;
 	(void)grow_alloc; (void)eof;
 

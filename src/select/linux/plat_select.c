@@ -35,7 +35,7 @@
  * linux-build-misc.sh's own scope note).
  *
  * __plat_handle_t here is a boxed fd, unboxed the same way
- * src/unistd/linux/plat_fd.c's own unbox() does (fd+1) -- the encoding
+ * src/unistd/linux/plat_fd.c's own linux_unbox_fd() does (fd+1) -- the encoding
  * src/internal/libc.h's struct __fd fixes for every backend, not
  * something this file chooses independently: every __plat_handle_t
  * select.c ever hands this file (a pipe end, a socket, a console-
@@ -49,6 +49,7 @@
 // NOLINTBEGIN(misc-include-cleaner)
 #include <poll.h>
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 #include <errno.h>
 #include <string.h>
 #include <sys/select.h>
@@ -63,7 +64,6 @@
 
 extern long syscall(long number, ...);
 
-static int unbox(__plat_handle_t h) { return (int)((long)h - 1); }
 
 /* struct timespec, as the raw clock_gettime(2)/nanosleep(2)/ppoll(2)
  * kernel ABI on a 64-bit-time_t architecture (aarch64 always is one;
@@ -81,7 +81,7 @@ int __plat_pipe_probe(__plat_handle_t h, unsigned long *read_avail, unsigned lon
 	struct timespec zero;
 	long ret;
 
-	pfd.fd = unbox(h);
+	pfd.fd = linux_unbox_fd(h);
 	pfd.events = POLLIN | POLLOUT;
 	pfd.revents = 0;
 	zero.tv_sec = 0; zero.tv_nsec = 0;
@@ -132,7 +132,7 @@ int __plat_wait_ready(__plat_handle_t h)
 	struct timespec zero;
 	long ret;
 
-	pfd.fd = unbox(h);
+	pfd.fd = linux_unbox_fd(h);
 	pfd.events = POLLIN;
 	pfd.revents = 0;
 	zero.tv_sec = 0; zero.tv_nsec = 0;
@@ -153,7 +153,7 @@ void __plat_socket_probe(__plat_handle_t h, int *canread, int *canwrite, int *hu
 	struct timespec zero;
 	long ret;
 
-	pfd.fd = unbox(h);
+	pfd.fd = linux_unbox_fd(h);
 	pfd.events = POLLIN | POLLOUT;
 	pfd.revents = 0;
 	zero.tv_sec = 0; zero.tv_nsec = 0;
@@ -183,7 +183,7 @@ void __plat_wait_multiple(const __plat_handle_t *handles, int nhandles, long lon
 
 	if (n > FD_SETSIZE + 1) n = FD_SETSIZE + 1;
 	for (i = 0; i < n; i++) {
-		pfds[i].fd = unbox(handles[i]);
+		pfds[i].fd = linux_unbox_fd(handles[i]);
 		/* select.c hands this a mix of console-analog read-wait
 		 * descriptors and the signal-delivery eventfd -- both cases
 		 * only ever care about readability, matching NtWaitForMultiple

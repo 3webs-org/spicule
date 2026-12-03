@@ -27,6 +27,7 @@
 #include <string.h>
 #include "libc.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Same 6-argument raw syscall trampoline every Linux backend defines
  * for itself. File-scoped by convention, not shared, the same as every
@@ -105,13 +106,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #error "handle_path.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
 
-/* HANDLE here is always this backend's own boxed (fd + 1) encoding
- * (src/unistd/linux/plat_fd.c's banner) -- every caller of this function
- * already holds a __plat_handle_t this backend itself produced. */
-static int unbox(HANDLE h)
-{
-	return (int)((long)h - 1);
-}
 
 /* "/proc/self/fd/" plus up to 10 decimal digits (a 32-bit fd never needs
  * more) plus the terminator. Written by hand rather than through
@@ -129,7 +123,7 @@ static void fd_path(int fd, char *out)
 	if (fd == 0) {
 		digits[nd++] = '0';
 	} else {
-		unsigned u = (unsigned)fd; /* fd is never negative here: unbox()'s
+		unsigned u = (unsigned)fd; /* fd is never negative here: linux_unbox_fd()'s
 		                            * caller already rejected that case. */
 		while (u) { digits[nd++] = (char)('0' + u % 10); u /= 10; }
 	}
@@ -140,7 +134,7 @@ static void fd_path(int fd, char *out)
 withtok(internal_heap_allocated)
 char *__handle_path(HANDLE h)
 {
-	int fd = unbox(h);
+	int fd = linux_unbox_fd(h);
 	char path[32];
 	char buf[PATH_MAX] = {0};
 	char *r;

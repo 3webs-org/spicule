@@ -37,6 +37,7 @@
 #include "plat_socket.h"
 #include "unsafe_pointer.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* aarch64/x86_64 Linux syscall numbers, confirmed against each host's own
  * <sys/syscall.h>. Neither arch has a separate SYS_recv/SYS_send: glibc's
@@ -155,11 +156,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 }
 #endif
 
-/* Matches src/unistd/linux/plat_fd.c's unbox() exactly. */
-static int unbox(__plat_handle_t h)
-{
-	return (int)((long)h - 1);
-}
 
 /* The other direction, for the two calls that hand back a brand new fd
  * (socket(2), accept4(2)) rather than operating on an already-boxed one. */
@@ -213,7 +209,7 @@ static int to_linux_flags(int flags)
  * here, so there is no peer address to capture. */
 ssize_t __plat_sock_recv(__plat_handle_t h, void *buf, size_t len, int flags)
 {
-	long ret = raw_syscall(SYS_recvfrom, (long)unbox(h), (long)buf, (long)len,
+	long ret = raw_syscall(SYS_recvfrom, (long)linux_unbox_fd(h), (long)buf, (long)len,
 	                       (long)to_linux_flags(flags), 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return (ssize_t)ret;
@@ -224,7 +220,7 @@ ssize_t __plat_sock_recv(__plat_handle_t h, void *buf, size_t len, int flags)
  * this backend to raise itself (contrast the NT backend). */
 ssize_t __plat_sock_send(__plat_handle_t h, const void *buf, size_t len, int flags)
 {
-	long ret = raw_syscall(SYS_sendto, (long)unbox(h), (long)buf, (long)len,
+	long ret = raw_syscall(SYS_sendto, (long)linux_unbox_fd(h), (long)buf, (long)len,
 	                       (long)to_linux_flags(flags), 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return (ssize_t)ret;
@@ -233,7 +229,7 @@ ssize_t __plat_sock_send(__plat_handle_t h, const void *buf, size_t len, int fla
 ssize_t __plat_sock_recvfrom(__plat_handle_t h, void *buf, size_t len, int flags,
 	struct sockaddr *address, socklen_t *address_len)
 {
-	long ret = raw_syscall(SYS_recvfrom, (long)unbox(h), (long)buf, (long)len,
+	long ret = raw_syscall(SYS_recvfrom, (long)linux_unbox_fd(h), (long)buf, (long)len,
 		(long)to_linux_flags(flags), (long)address, (long)address_len);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return (ssize_t)ret;
@@ -242,7 +238,7 @@ ssize_t __plat_sock_recvfrom(__plat_handle_t h, void *buf, size_t len, int flags
 ssize_t __plat_sock_sendto(__plat_handle_t h, const void *buf, size_t len, int flags,
 	const struct sockaddr *address, socklen_t address_len)
 {
-	long ret = raw_syscall(SYS_sendto, (long)unbox(h), (long)buf, (long)len,
+	long ret = raw_syscall(SYS_sendto, (long)linux_unbox_fd(h), (long)buf, (long)len,
 		(long)to_linux_flags(flags), (long)address, (long)address_len);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return (ssize_t)ret;
@@ -255,7 +251,7 @@ int __plat_socket_set_rcvtimeo(__plat_handle_t h, const struct timeval *value)
 	if (value->tv_sec > LONG_MAX) { errno = EOVERFLOW; return -1; }
 	native[0] = (long)value->tv_sec;
 	native[1] = (long)value->tv_usec;
-	ret = raw_syscall(SYS_setsockopt, unbox(h), LX_SOL_SOCKET, LX_SO_RCVTIMEO,
+	ret = raw_syscall(SYS_setsockopt, linux_unbox_fd(h), LX_SOL_SOCKET, LX_SO_RCVTIMEO,
 		(long)native, sizeof(native), 0);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
@@ -265,7 +261,7 @@ int __plat_socket_get_rcvtimeo(__plat_handle_t h, struct timeval *value)
 {
 	long native[2] = {0};
 	unsigned size = sizeof(native);
-	long ret = raw_syscall(SYS_getsockopt, unbox(h), LX_SOL_SOCKET, LX_SO_RCVTIMEO,
+	long ret = raw_syscall(SYS_getsockopt, linux_unbox_fd(h), LX_SOL_SOCKET, LX_SO_RCVTIMEO,
 		(long)native, (long)&size, 0);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	value->tv_sec = native[0];
@@ -293,7 +289,7 @@ int __plat_socket_open(__plat_handle_t *out, int type)
  * passed straight through, no marshaling needed. */
 int __plat_socket_bind(__plat_handle_t h, int reuseaddr, const struct sockaddr *addr, socklen_t len)
 {
-	int fd = unbox(h);
+	int fd = linux_unbox_fd(h);
 	long ret;
 
 	if (reuseaddr) {
@@ -313,7 +309,7 @@ int __plat_socket_bind(__plat_handle_t h, int reuseaddr, const struct sockaddr *
  * always already bound by the time this function runs. */
 int __plat_socket_connect(__plat_handle_t h, const struct sockaddr *addr, socklen_t len)
 {
-	long ret = raw_syscall(SYS_connect, (long)unbox(h), (long)addr, (long)len, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_connect, (long)linux_unbox_fd(h), (long)addr, (long)len, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -322,7 +318,7 @@ int __plat_socket_connect(__plat_handle_t h, const struct sockaddr *addr, sockle
  * SOMAXCONN by the front door. */
 int __plat_socket_listen(__plat_handle_t h, unsigned long backlog)
 {
-	long ret = raw_syscall(SYS_listen, (long)unbox(h), (long)backlog, 0L, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_listen, (long)linux_unbox_fd(h), (long)backlog, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -333,7 +329,7 @@ int __plat_socket_listen(__plat_handle_t h, unsigned long backlog)
  * addr/len pass straight through: accept4(2) already truncates natively. */
 int __plat_socket_accept(__plat_handle_t h, struct sockaddr *addr, socklen_t *len, __plat_handle_t *out)
 {
-	long fd = raw_syscall(SYS_accept4, (long)unbox(h), (long)addr, (long)len, 0L, 0L, 0L);
+	long fd = raw_syscall(SYS_accept4, (long)linux_unbox_fd(h), (long)addr, (long)len, 0L, 0L, 0L);
 	if (is_sys_error(fd)) { errno = (int)-fd; return -1; }
 	*out = box((int)fd);
 	return 0;
@@ -344,7 +340,7 @@ int __plat_socket_accept(__plat_handle_t h, struct sockaddr *addr, socklen_t *le
  * means this is only ever reached for an already-bound socket. */
 int __plat_socket_getsockname(__plat_handle_t h, struct sockaddr *addr, socklen_t *len)
 {
-	long ret = raw_syscall(SYS_getsockname, (long)unbox(h), (long)addr, (long)len, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_getsockname, (long)linux_unbox_fd(h), (long)addr, (long)len, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -354,7 +350,7 @@ int __plat_socket_getsockname(__plat_handle_t h, struct sockaddr *addr, socklen_
  * own <sys/socket.h> already uses. */
 int __plat_socket_shutdown(__plat_handle_t h, int how)
 {
-	long ret = raw_syscall(SYS_shutdown, (long)unbox(h), (long)how, 0L, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_shutdown, (long)linux_unbox_fd(h), (long)how, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -364,7 +360,7 @@ int __plat_socket_shutdown(__plat_handle_t h, int how)
  * is the kernel's actual buffer size. */
 static int getbuf(__plat_handle_t h, int optname)
 {
-	int fd = unbox(h);
+	int fd = linux_unbox_fd(h);
 	int v = 0;
 	/* unsigned, not long: getsockopt(2)'s optlen out-parameter is a kernel
 	 * socklen_t (4 bytes) -- a pointer to an 8-byte long here would have

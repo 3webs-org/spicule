@@ -67,6 +67,7 @@
 #include "linux/dirfd.h"
 #include "plat_stat.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
  * <sys/syscall.h>; x86_64/i386 confirmed against this host's own
@@ -181,10 +182,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #error "plat_stat.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
 
-static int unbox(__plat_handle_t h)
-{
-	return (int)((long)h - 1);
-}
 
 /* The kernel's fixed, architecture-independent struct statx (linux/
  * stat.h) -- see this file's own banner for the field-by-field
@@ -291,7 +288,7 @@ static dev_t pack_dev(unsigned major, unsigned minor)
 
 int __plat_chmod(__plat_handle_t h, mode_t mode)
 {
-	long ret = raw_syscall(SYS_fchmod, (long)unbox(h), (long)(mode & 07777), 0L, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_fchmod, (long)linux_unbox_fd(h), (long)(mode & 07777), 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
@@ -411,7 +408,7 @@ int __plat_fstat(__plat_handle_t h, int type, struct stat *st)
 	(void)type; /* unused -- see this file's own banner */
 
 	memset(&stx, 0, sizeof stx);
-	ret = raw_syscall(SYS_statx, (long)unbox(h), (long)"", (long)AT_EMPTY_PATH_LX,
+	ret = raw_syscall(SYS_statx, (long)linux_unbox_fd(h), (long)"", (long)AT_EMPTY_PATH_LX,
 	                 (long)STATX_BASIC_STATS_LX, (long)&stx, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	statx_to_stat(&stx, st);
@@ -480,7 +477,7 @@ int __plat_statvfs(__plat_handle_t h, struct statvfs *buf)
 	long ret;
 
 	memset(&sf, 0, sizeof sf);
-	ret = raw_syscall(SYS_fstatfs, (long)unbox(h), (long)&sf, 0L, 0L, 0L, 0L);
+	ret = raw_syscall(SYS_fstatfs, (long)linux_unbox_fd(h), (long)&sf, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	statfs_to_statvfs(&sf, buf);
 	return 0;
@@ -544,7 +541,7 @@ static int set_times_linux(int fd, const char *path, int flags,
 
 int __plat_set_times(__plat_handle_t h, const struct timespec ts[2])
 {
-	return set_times_linux(unbox(h), NULL, 0, ts);
+	return set_times_linux(linux_unbox_fd(h), NULL, 0, ts);
 }
 
 /* `flags` (AT_SYMLINK_NOFOLLOW or 0) needs no translation -- same value
