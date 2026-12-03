@@ -5,4 +5,4 @@
  * /etc databases and the resolver's socket calls, with no system call of
  * its own.
  */
-#include "../linux/addrinfo.c"
+#include "../addrinfo_posix.inc"

@@ -35,7 +35,7 @@ int __files_getpwuid_r(uid_t uid, struct passwd *pwd, char *buffer,
 #define getpwuid __files_getpwuid
 #define getpwnam_r __files_getpwnam_r
 #define getpwuid_r __files_getpwuid_r
-#include "../linux/pwd.c"
+#include "../pwd_posix.inc"
 #undef getpwnam
 #undef getpwuid
 #undef getpwnam_r

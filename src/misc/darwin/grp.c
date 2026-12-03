@@ -4,4 +4,4 @@
  * Darwin uses the Linux backend's grp.c unchanged: it reads /etc/group,
  * which on macOS lists the groups accounts belong to (staff, admin, ...).
  */
-#include "../linux/grp.c"
+#include "../grp_posix.inc"

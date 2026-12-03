@@ -5,4 +5,4 @@
  * /etc databases and the resolver's socket calls, with no system call of
  * its own.
  */
-#include "../linux/hosts.c"
+#include "../hosts_posix.inc"

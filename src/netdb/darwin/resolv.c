@@ -61,6 +61,6 @@ static void resolv_udp_close(long fd)
 	__k_close((int)fd);
 }
 
-#include "../linux/resolv.c"
+#include "../resolv_posix.inc"
 
 // NOLINTEND(misc-include-cleaner)

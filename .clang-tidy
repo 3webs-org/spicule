@@ -205,6 +205,6 @@ Checks: >
 # widened (the canonical example this project's own tools/clang-tidy-
 # checks.txt cites for why this whole stage exists).
 #
-HeaderFilterRegex: '(src|include|arch|crt)/.*\.h$'
+HeaderFilterRegex: '(src|include|arch|crt)/.*\.(h|inc)$'
 WarningsAsErrors: ''
 FormatStyle: none

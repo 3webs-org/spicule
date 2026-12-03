@@ -5,4 +5,4 @@
  * entirely against the platform seam (__plat_semaphore_*,
  * __plat_sigevent_*, __plat_kill_terminate) and makes no system call.
  */
-#include "../linux/sigdelivery.c"
+#include "../sigdelivery_posix.inc"
