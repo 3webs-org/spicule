@@ -3,64 +3,16 @@
  *
  * select()/poll() must not report a FULL pipe as writable.
  *
- * src/select/select.c used to hardcode pipe writability to 1, on the
- * recorded ground that NtQueryInformationFile(FilePipeLocalInformation)'s
- * WriteQuotaAvailable "reads back 0 always" and so carried no signal.
- * That was a true observation of wine-9.0 -- whose server hardcodes the
- * field to a literal 0 (fixed upstream in 4cbb92cfb, first shipped in
- * wine-10.0) -- generalised into a claim about the platform this library
- * actually targets, where the field works.  Measured on Windows Server
- * 2025 build 26100: an end's WriteQuotaAvailable is its write-direction
- * quota minus the bytes currently buffered in that direction, tracking
- * live and restored exactly by a drain.
+ * pipe() makes its read end the NT server and its write end the client.
+ * WriteQuotaAvailable on the client reports the 65536-byte write quota
+ * minus the bytes buffered in that direction. Calibrate select() and
+ * poll() on the fresh pipe, fill the entire quota through write(), and
+ * check that draining half restores writability.
  *
- * WINE CANNOT EXERCISE THIS TEST.  Read that literally before treating a
- * green local run as coverage of anything here:
- *
- *   - under wine-9.0 (what `make check` runs against on the primary
- *     development machine) WriteQuotaAvailable is a hard 0 for every
- *     pipe, so select.c's wqa_works() positive control fails and the
- *     whole consult is disabled -- writability falls back to the old
- *     always-ready answer and the assertions below could not fail; and
- *   - under wine-10.x and current master the field returns the FULL
- *     quota unreduced (server/named_pipe.c's standing FIXME: it still
- *     needs reducing by the buffered count), so a full pipe still reads
- *     as having room and the assertions below still could not fail.
- *
- * Neither Wine can distinguish a fixed select.c from a broken one.  That
- * is why this file carries the -win suffix: it is built everywhere but
- * run only on the real-NT CI legs, which are the sole oracle for it.
- * Note also that those legs are one Windows image wearing three labels
- * (all `runs-on: windows-latest`; the matrix varies only artifact arch),
- * so they are three runs of one platform, not three platforms.
- *
- * WHAT THIS MEASURES THAT THE ORIGINAL RUN COULD NOT.  That run wrote
- * only on the server end, so its client-end column sat at full quota in
- * every cell -- evidence that the client->server direction was never
- * exercised, not that the client end is inert.  spicule's own pipe()
- * makes the READ end the pipe's server and the WRITE end its client
- * (src/unistd/pipe.c), so the end select() actually probes for
- * writability is exactly the end that run left unmeasured.  Everything
- * below writes on that client end, which is why the behavioural
- * assertions here are not a restatement of the existing table but the
- * missing column of it.
- *
- * The byte counts printed are the measurement: filling reports how many
- * bytes the client's write direction accepted before it stopped being
- * writable, which is that end's write quota, and the drain reports that
- * the capacity comes back.  A pipe this library makes always requests
- * 65536 on both directions and there is no public way to ask for
- * another, so there is one stimulus here, not several wearing labels;
- * the `total == REQUESTED_QUOTA` check is what would catch the quota
- * being silently honoured at some other size.
- *
- * That check is also the control that keeps the full-pipe cell from
- * being vacuous.  "select() says not writable" is exactly what a probe
- * that never managed to write anything would also produce, so the fill
- * loop accumulates the actual write() return values and the byte count
- * is asserted, not merely printed: the cell asserts that the pipe was
- * filled AND that it then read as unwritable, which a silent write
- * failure could not fake.
+ * Windows Server 2025 build 26100 and the pinned Wine build report
+ * queued-byte accounting. Wine 9.0 reports zero, and Wine 10.x reports
+ * the full quota even with queued bytes. Wine CI declares
+ * capability.pipe_write_quota=yes to run the full-pipe assertions.
  */
 #include <stdio.h>
 #include <string.h>
@@ -180,8 +132,6 @@ static void assertions(void)
 
 int main(void)
 {
-	printf("posix-pipe-wquota-win: real NT only; see this file's header for\n"
-	       "why no Wine build can exercise it.\n");
 	assertions();
 	if (fails) { printf("FAILURES: %d\n", fails); return 1; }
 	printf("PASS\n");

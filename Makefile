@@ -499,7 +499,8 @@ ifeq ($(ARCH),aarch64)
 TEST_SRCS := $(filter-out $(srcdir)/test/alloca.c $(srcdir)/test/posix-math.c $(srcdir)/test/rtlib.c,$(TEST_SRCS))
 endif
 TEST_EXES = $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
-TEST_RUN = $(filter-out %-win.exe,$(TEST_EXES))
+WINE_TEST_EXCLUDES = %-win.exe
+TEST_RUN = $(filter-out $(WINE_TEST_EXCLUDES),$(TEST_EXES))
 
 # Capability terms for test/test-profiles.tsv's profile selectors.
 #
@@ -548,6 +549,12 @@ TEST_RUN = $(filter-out %-win.exe,$(TEST_EXES))
 # ASan-linked binary; this default says so, and tools/asan-available.sh
 # refuses to act on it unless the kernel agrees.
 TEST_PROFILE ?= capability.symlink=no capability.console=no capability.overcommit=no
+
+# Older Wine builds report zero or the full pipe quota even when the
+# pipe holds data. CI's pinned Wine accounts for queued bytes.
+ifeq ($(filter capability.pipe_write_quota=yes,$(TEST_PROFILE)),)
+WINE_TEST_EXCLUDES += obj/test/posix-pipe-wquota.exe
+endif
 
 # TEST_DEPFLAGS is the same mechanism DEPFLAGS provides for library
 # objects, applied to the test binaries -- which compile and link in one
@@ -1072,13 +1079,12 @@ endif
 # NTSTATUS/DOS error tables), sparse-zerodata (NT FSCTLs),
 # spawn-stdhandle-attr (NT handle attributes), rpath (PE DLL search), and
 # the posix-socket-* group, which are white-box tests of the AFD socket
-# driver protocol (see each file's banner), and posix-pipe-wquota-win,
-# which measures spicule's own NT pipe quota and so, as its banner says
-# of Wine, cannot be exercised by a kernel pipe, and posix-kill-perm-win,
-# whose target is NT's System process (pid 4). Each Unix test set
+# driver protocol (see each file's banner). posix-pipe-wquota checks
+# the exact NT pipe quota, and posix-kill-perm-win targets NT's System
+# process (pid 4). Each Unix test set
 # includes its own dynamic-loader and hardware-fault tests.
 ifneq ($(filter $(PLATFORM),darwin linux),)
-NT_ONLY_TESTS = entry-arg posix-errno sparse-zerodata spawn-stdhandle-attr rpath posix-dl posix-pipe-wquota-win posix-kill-perm-win \
+NT_ONLY_TESTS = entry-arg posix-errno sparse-zerodata spawn-stdhandle-attr rpath posix-dl posix-pipe-wquota posix-kill-perm-win \
 	posix-socket-accept posix-socket-bind posix-socket-connect posix-socket-ea \
 	posix-socket-getname posix-socket-poll posix-socket-pollmulti posix-socket-shape
 TEST_SRCS := $(filter-out $(NT_ONLY_TESTS:%=$(srcdir)/test/%.c),$(TEST_SRCS))
@@ -1145,6 +1151,9 @@ print-policy-test-sources:
 	@printf '%s\n' $(TEST_SRCS)
 
 check: $(TEST_EXES)
+ifeq ($(filter capability.pipe_write_quota=yes,$(TEST_PROFILE)),)
+	@echo "NA posix-pipe-wquota.exe (requires capability.pipe_write_quota=yes)"
+endif
 ifneq ($(DELAY_ALL),yes)
 	@echo "NA delayall.exe (this \$$(CC) has no -Wl,--delay-all support -- see configure's probe)"
 endif

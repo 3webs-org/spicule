@@ -338,11 +338,13 @@ jobs:
       - name: Set up Wine
         uses: ./.github/actions/setup-wine
       - name: Configure
-        run: ./configure --host=${{ matrix.host }} CC=${{ matrix.cc }} --${{ matrix.kernel32 }}-kernel32
+        run: >-
+          ./configure --host=${{ matrix.host }} CC=${{ matrix.cc }} --${{ matrix.kernel32 }}-kernel32
+          WINE="$PWD/result-wine/bin/wine"
       - name: Build and check
         run: >-
           make -j"$(nproc)" ${{ matrix.name == 'x86_64' && 'check-pedantic' || 'check' }}
-          TEST_PROFILE="capability.symlink=yes capability.console=no"
+          TEST_PROFILE="capability.symlink=yes capability.console=no capability.pipe_write_quota=yes"
       - name: Check generated files after the configured build
         if: matrix.name == 'x86_64'
         run: tools/check-generated.sh
