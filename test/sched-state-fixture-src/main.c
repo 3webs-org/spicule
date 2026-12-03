@@ -88,6 +88,8 @@ struct __child *sched_fixture_child_find(int pid)
 
 #ifdef _WIN32
 #define CHILD_ROLE "--sched-state-child"
+#define PENDING_STATUS_CHILD_ROLE "--sched-state-pending-status"
+
 
 static ULONG child_handle_count(HANDLE observer)
 {
@@ -137,9 +139,10 @@ static void child_pipe(posix_spawn_file_actions_t *actions, int read_end,
 	}
 }
 
-static void test_child_existence(char *self)
+static void test_child_existence(char *self, int exit_code)
 {
-	char *child_args[] = {self, CHILD_ROLE, NULL};
+	char *child_args[] = {self, exit_code == STATUS_PENDING ? PENDING_STATUS_CHILD_ROLE : CHILD_ROLE, NULL};
+	PROCESS_BASIC_INFORMATION process_info = {0};
 	struct sched_param param = { .sched_priority = 1 };
 	struct sched_param observed;
 	posix_spawn_file_actions_t actions;
@@ -179,9 +182,12 @@ static void test_child_existence(char *self)
 	require(write(gate[1], "x", 1) == 1 && close(gate[1]) == 0, "could not release the child");
 	require(NtWaitForSingleObject(observer, 0, &timeout) == STATUS_SUCCESS,
 	    "child did not exit while retained by the observer");
+	require(NT_SUCCESS(NtQueryInformationProcess(observer, ProcessBasicInformation,
+	    &process_info, sizeof process_info, NULL)) && process_info.ExitStatus == exit_code,
+	    "retained child did not report the expected native exit code");
 	test_dead_child(child, observer);
 	require(waitpid(child, &status, 0) == child && WIFEXITED(status) &&
-	    WEXITSTATUS(status) == 0, "could not reap the child");
+	    WEXITSTATUS(status) == (exit_code & 255), "could not reap the child");
 	test_dead_child(child, observer);
 	require(NT_SUCCESS(NtClose(observer)), "could not close the independent child observer");
 }
@@ -216,12 +222,16 @@ static void test_child_existence(void)
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
-	if (argc == 2 && strcmp(argv[1], CHILD_ROLE) == 0) {
+	if (argc == 2 && (strcmp(argv[1], CHILD_ROLE) == 0 ||
+	                  strcmp(argv[1], PENDING_STATUS_CHILD_ROLE) == 0)) {
 		char byte;
-		return write(STDOUT_FILENO, "r", 1) == 1 &&
-		       read(STDIN_FILENO, &byte, 1) == 1 && byte == 'x' ? 0 : 1;
+		if (write(STDOUT_FILENO, "r", 1) != 1 ||
+		    read(STDIN_FILENO, &byte, 1) != 1 || byte != 'x')
+			return 1;
+		return strcmp(argv[1], PENDING_STATUS_CHILD_ROLE) == 0 ? STATUS_PENDING : 0;
 	}
-	test_child_existence(argv[0]);
+	test_child_existence(argv[0], 0);
+	test_child_existence(argv[0], STATUS_PENDING);
 	puts("sched state: NT live, exited and reaped queries balanced native handles");
 #else
 	(void)argc;

@@ -16,6 +16,7 @@
 #include <sys/resource.h>
 #include "libc.h"
 #include "plat_misc.h"
+#include "plat_process.h"
 #include "plat_fd.h"
 
 void __plat_yield(void)
@@ -50,22 +51,23 @@ int __plat_process_exists_checked(pid_t pid)
 	CLIENT_ID cid;
 	HANDLE process;
 	NTSTATUS status;
-	int alive;
-	/* Pre-Vista NT only supports the older process query right. */
-	ACCESS_MASK access = __nt_version_at_least(6, 0) ?
-	    PROCESS_QUERY_LIMITED_INFORMATION : PROCESS_QUERY_INFORMATION;
+	int exited;
 
 	InitializeObjectAttributes(&oa, 0, 0, 0, 0);
 	cid.UniqueProcess = (HANDLE)(ULONG_PTR)pid;
 	cid.UniqueThread = 0;
-	status = NtOpenProcess(&process, access, &oa, &cid);
+	status = NtOpenProcess(&process, SYNCHRONIZE, &oa, &cid);
 	if (!NT_SUCCESS(status)) {
 		errno = status == (NTSTATUS)STATUS_ACCESS_DENIED ? EPERM : ESRCH;
 		return 0;
 	}
-	alive = __plat_process_alive(process);
+	/* A process can exit with code STATUS_PENDING. The object's
+	 * signaled state distinguishes that exit from a live process. */
+	exited = __plat_process_wait(process, __PLAT_WAIT_NOHANG);
 	(void)NtClose(process);
-	return alive;
+	if (exited == 0) return 1;
+	errno = ESRCH;
+	return 0;
 }
 
 int __plat_process_open(pid_t pid, __plat_handle_t *out)
