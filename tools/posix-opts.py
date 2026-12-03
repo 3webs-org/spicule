@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import platform
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -424,6 +425,32 @@ def main() -> int:
                     result.output.strip() == "root-timed-out",
                     time.monotonic() - started < 8,
                 ]
+                # Wine may start a descendant outside the test's process
+                # group. Its inherited output must not delay the root verdict.
+                child_pid_file = Path(name) / "detached-child.pid"
+                started = time.monotonic()
+                try:
+                    result = run_captured(
+                        [sys.executable, "-c",
+                         "import pathlib,subprocess,sys; "
+                         "child=subprocess.Popen([sys.executable, '-c', "
+                         "'import time; time.sleep(30)'], start_new_session=True); "
+                         "pathlib.Path('detached-child.pid').write_text(str(child.pid)); "
+                         "print('detached-output', flush=True); raise SystemExit(9)"],
+                        cwd=Path(name), env=os.environ.copy(), timeout=10,
+                    )
+                    checks += [
+                        not result.timed_out,
+                        result.returncode == 9,
+                        result.output.strip() == "detached-output",
+                        time.monotonic() - started < 5,
+                    ]
+                finally:
+                    if child_pid_file.is_file():
+                        try:
+                            os.kill(int(child_pid_file.read_text()), signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
         print("posix-opts selftest: PASS" if all(checks) else "posix-opts selftest: FAIL")
         return 0 if all(checks) else 1
     if min(args.jobs, args.attempts, args.timeout) < 1:

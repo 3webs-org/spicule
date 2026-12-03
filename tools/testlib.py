@@ -7,9 +7,10 @@ from __future__ import annotations
 import dataclasses
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
-import threading
+import tempfile
 
 
 DISPOSITIONS = ("PASS", "BUG", "UNIMPL", "NA", "FLAKY")
@@ -53,59 +54,39 @@ def _terminate_tree(process: subprocess.Popen[bytes]) -> None:
 
 def run_captured(command: list[str], *, cwd: Path,
                  env: dict[str, str], timeout: int) -> CapturedProcess:
-    """Run a test, bounding both its lifetime and inherited output pipes."""
-    process = subprocess.Popen(
-        command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        start_new_session=os.name != "nt",
-    )
-    assert process.stdout is not None
-    chunks: list[bytes] = []
-
-    # communicate() waits for BOTH the process and pipe EOF. That conflates a
-    # test parent which exited successfully with an orphan child which merely
-    # inherited stdout: mq_timedsend/5-1 does exactly that, so its four-second
-    # PASS became a 120-second TIMEOUT. Drain on a separate thread and wait for
-    # the test process independently, then dispose of descendants as soon as
-    # the root verdict is known.
-    def drain() -> None:
-        try:
-            while True:
-                chunk = process.stdout.read1(65536)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-        except (OSError, ValueError):
-            pass
-
-    reader = threading.Thread(target=drain, daemon=True)
-    reader.start()
-    timed_out = False
+    """Capture output without waiting for every descendant to close it."""
+    # An escaped descendant can keep an inherited pipe open after the
+    # root exits. A file lets us take a snapshot of the output without
+    # waiting on that descendant or blocking a reader thread in close().
+    # Windows may hold the file open until an escaped descendant exits.
+    temp = tempfile.mkdtemp(prefix="spicule-test-output.")
     try:
-        process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _terminate_tree(process)
+        capture_path = Path(temp) / "output"
+        with capture_path.open("wb") as capture:
+            process = subprocess.Popen(
+                command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                stdout=capture, stderr=subprocess.STDOUT,
+                start_new_session=os.name != "nt",
+            )
+        timed_out = False
         try:
-            process.wait(timeout=5)
+            process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
+            timed_out = True
+            _terminate_tree(process)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
 
-    # The root return code is the test verdict. Dispose of every descendant
-    # immediately after it is known, even if the pipe happens to reach EOF on
-    # its own: mq_timedsend/5-1's un-waited child can send one last SIGABRT at
-    # a PID Wine has already reused for the next case. A one-second pipe grace
-    # made that race reproducible as an intermittent rc=6 in the next run.
-    _terminate_tree(process)
-    reader.join(timeout=5)
-    if reader.is_alive():
-        # A Wine child may have been forked by the persistent wineserver and
-        # therefore escaped the wrapper's Unix process group. Do not wait on
-        # its inherited pipe once the root verdict is known.
-        process.stdout.close()
-        reader.join(timeout=1)
-    output = b"".join(chunks).decode("utf-8", "replace")
+        # Dispose of ordinary descendants even when the root exits cleanly.
+        _terminate_tree(process)
+        with capture_path.open("rb") as capture:
+            size = os.fstat(capture.fileno()).st_size
+            output = capture.read(size).decode("utf-8", "replace")
+    finally:
+        shutil.rmtree(temp, ignore_errors=os.name == "nt")
     return CapturedProcess(None if timed_out else process.returncode,
                            output, timed_out)
 
