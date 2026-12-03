@@ -145,8 +145,6 @@ wint_t __fgetwc_n(FILE *f, int *nbytes) __attribute__((nonnull(1)));
  * itself remains cancellable.  Use this at a call boundary, with the
  * FILE argument already evaluated and any aliases routed to that boundary. */
 void __stdio_unlock(void *stream);
-void __pthread_cleanup_push_current(struct __pthread_cleanup *);
-void __pthread_cleanup_pop_current(struct __pthread_cleanup *);
 #define STDIO_CLEANUP_PUSH(routine, argument) do { \
 	struct __pthread_cleanup cleanup = { (routine), (argument), NULL }; \
 	__pthread_cleanup_push_current(&cleanup)

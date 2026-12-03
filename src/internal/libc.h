@@ -1130,6 +1130,9 @@ void __alarm_reset_after_fork(void);
 void __pthread_testcancel(void);
 void __pthread_cancel_unsafe_enter(const char *);
 void __pthread_cancel_unsafe_leave(void);
+struct __pthread_cleanup;
+void __pthread_cleanup_push_current(struct __pthread_cleanup *);
+void __pthread_cleanup_pop_current(struct __pthread_cleanup *);
 void __pthread_cancel_defer_enter(void);
 void __pthread_cancel_defer_leave(void);
 
