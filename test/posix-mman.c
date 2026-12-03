@@ -630,6 +630,7 @@ static void test_posix_mman_shm_open_unlink(void)
 	struct stat st;
 	CHECK(_POSIX_SHARED_MEMORY_OBJECTS > 0);
 	CHECK(sysconf(_SC_SHARED_MEMORY_OBJECTS) > 0);
+	CHECK(shm_open("/invalid/name", O_RDWR, 0) == -1 && errno == EINVAL);
 
 	/* shm_open.html: "shall establish a connection between a shared
 	 * memory object and a file descriptor ... The name argument
@@ -637,7 +638,7 @@ static void test_posix_mman_shm_open_unlink(void)
 	 * the interpretation of <slash> characters other than the leading
 	 * <slash> character is implementation-defined."  A leading slash
 	 * is the portable form. */
-	fd = shm_open("/spicule_mman_shm", O_CREAT | O_EXCL | O_RDWR, 0600);
+	fd = shm_open("/spicule-mman.shm", O_CREAT | O_EXCL | O_RDWR, 0600);
 	CHECK(fd >= 0);
 	if (fd < 0)
 		return;
@@ -664,7 +665,7 @@ static void test_posix_mman_shm_open_unlink(void)
 	/* ERRORS: "[EEXIST] O_CREAT and O_EXCL are set and the named
 	 * shared memory object already exists." */
 	errno = 0;
-	again = shm_open("/spicule_mman_shm", O_CREAT | O_EXCL | O_RDWR, 0600);
+	again = shm_open("/spicule-mman.shm", O_CREAT | O_EXCL | O_RDWR, 0600);
 	CHECK(again == -1);
 	CHECK(errno == EEXIST);
 
@@ -675,15 +676,15 @@ static void test_posix_mman_shm_open_unlink(void)
 	 * name shall subsequently cause shm_open() to behave as if no
 	 * shared memory object of this name exists (that is, shm_open()
 	 * will fail if O_CREAT is not set)." */
-	CHECK(shm_unlink("/spicule_mman_shm") == 0);
+	CHECK(shm_unlink("/spicule-mman.shm") == 0);
 	errno = 0;
-	CHECK(shm_open("/spicule_mman_shm", O_RDWR, 0) == -1);
+	CHECK(shm_open("/spicule-mman.shm", O_RDWR, 0) == -1);
 	CHECK(errno == ENOENT);
 
 	/* ERRORS: "[ENOENT] The named shared memory object does not
 	 * exist." */
 	errno = 0;
-	CHECK(shm_unlink("/spicule_mman_shm") == -1);
+	CHECK(shm_unlink("/spicule-mman.shm") == -1);
 	CHECK(errno == ENOENT);
 
 	/* Creation mode is persistent metadata and must retain independent
