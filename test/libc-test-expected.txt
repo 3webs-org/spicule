@@ -43,7 +43,7 @@
 # compile/link evidence (and, where noted, a native aarch64-linux run of
 # the unmodified upstream source), not an observed Wine run.
 #
-# COUNTS PASS=118 BUG=0 UNIMPL=1 NA=22 FLAKY=1
+# COUNTS PASS=119 BUG=0 UNIMPL=1 NA=22 FLAKY=0
 clocale_mbfuncs	runtime=wine,target_arch=x86_64,kernel32=no	NA	Design difference: this library's only encoding is UTF-8 (MB_CUR_MAX=4), but the test opens setlocale(LC_CTYPE, "C") and requires the single-byte-C-locale invariant MB_CUR_MAX==1.
 crypt	runtime=wine,target_arch=x86_64,kernel32=no	NA	Design difference: this library implements only POSIX-mandatory DES crypt(3); every test case uses a glibc/BSD extension hash format ($1$/$2a$/$2x$/$2y$/$5$/$6$), which correctly fails with EINVAL.
 daemon-failure	runtime=wine,target_arch=x86_64,kernel32=no	NA	The test needs the shim's t_fdfill() to exhaust the fd table so daemon()'s open("/dev/null") fails with EMFILE, but t_fdfill() is stubbed (no enforced RLIMIT_NOFILE), so daemon() succeeds instead.
@@ -55,7 +55,6 @@ mbc	runtime=wine,target_arch=x86_64,kernel32=no	NA	Design difference: wchar_t is
 popen	runtime=wine,target_arch=x86_64,kernel32=no	NA	no /bin/sh on the target -- the shell script reaches cmd.exe, which rejects it (external-suites.md, build assumption 3)
 pthread_atfork-errno-clobber	runtime=wine,target_arch=x86_64,kernel32=no	NA	t_setrlim exits 77 because setrlimit() is not enforced on this target, so the errno-preservation premise cannot be exercised
 pthread_create-oom	runtime=wine,target_arch=x86_64,kernel32=no	NA	t_setrlim(RLIMIT_DATA, 0) is not enforced, so the NT process heap's existing reserve is never exhausted and the pthread_create-OOM premise is never established.
-pthread_exit-dtor	runtime=wine,target_arch=x86_64,kernel32=no	FLAKY	Patched Wine's concurrent RtlCloneUserProcess path can stall under load: 40/40 serial passes but 2 timeouts in 160 runs at 20-way concurrency, with no destructor assertion failure observed.
 pthread_robust	runtime=wine,target_arch=x86_64,kernel32=no	NA	Design difference: pthread_mutex_destroy() returns EBUSY for any locked mutex, which POSIX's ERRORS section sanctions, but this test (a musl-specific choice, not a POSIX requirement) expects destroying a self-held robust mutex mid-EOWNERDEAD-recovery to succeed.
 setenv-oom	runtime=wine,target_arch=x86_64,kernel32=no	NA	t_setrlim(RLIMIT_DATA, 0) is not enforced, so the NT process heap's existing reserve is never exhausted and setenv() succeeding is not an OOM defect.
 sigprocmask-internal	runtime=wine,target_arch=x86_64,kernel32=no	NA	Design difference: __libc_current_sigrtmin() is 35 here, so signals 32-34 are not reserved and are blockable.
