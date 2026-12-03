@@ -73,3 +73,13 @@ int fail_with_field_allocation(struct owned_box *b)
 	b->text = m;
 	return 2; /* allocation-lifetime-expect: out_on_success function returns failure with an allocation in an out parameter */
 }
+
+/* Updating sibling metadata does not take the allocation out of the box. */
+int fail_after_metadata_update(struct owned_box *b out_only) out_on_success;
+int fail_after_metadata_update(struct owned_box *b out_only)
+{
+	b->text = malloc(8);
+	if (!b->text) return -1;
+	b->n = 8;
+	return -1; /* allocation-lifetime-expect: out_on_success function returns failure with an allocation in an out parameter */
+}

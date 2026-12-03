@@ -76,7 +76,8 @@ REGISTER_MAP_WITH_PROGRAMSTATE(EntrySlotValue, SymbolRef, const MemRegion *)
 REGISTER_SET_WITH_PROGRAMSTATE(NotOwnedEntry, SymbolRef)
 /* Allocations this frame stored into storage it does not own (an owning
  * out parameter): no longer its obligation, but out_on_success still asks
- * whether one is left there on a failure return. */
+ * whether one is left there on a failure return. Keep the exact slot so a
+ * write to a different field does not erase the transfer. */
 REGISTER_MAP_WITH_PROGRAMSTATE(HandedOutTo, SymbolRef, const MemRegion *)
 /* Owning fields of a struct that a call receives a pointer into, but
  * outside the object that pointer names, with their values before the
@@ -571,7 +572,7 @@ class AllocationLifetimeChecker
     const StackFrameContext *Frame = localStorageFrame(Destination);
     if (!Frame)
       return forget(State, Symbol)
-          ->set<HandedOutTo>(Symbol, Destination->getBaseRegion());
+          ->set<HandedOutTo>(Symbol, Destination);
     return State->set<AllocationFrame>(Symbol, Frame)
         ->set<AllocationSlot>(Symbol, Destination->getBaseRegion());
   }
@@ -607,6 +608,15 @@ class AllocationLifetimeChecker
       Inner = Sub->getSuperRegion();
     }
     return false;
+  }
+
+  static ProgramStateRef clearHandedOutSlot(ProgramStateRef State,
+                                            const MemRegion *Slot) {
+    ProgramStateRef Cleared = State;
+    for (const auto &Handed : State->get<HandedOutTo>())
+      if (isWithin(Handed.second, Slot))
+        Cleared = Cleared->remove<HandedOutTo>(Handed.first);
+    return Cleared;
   }
 
   /* Whether A and B may be the same storage on this path. Array elements
@@ -1198,6 +1208,7 @@ public:
       State = State->bindLoc(loc::MemRegionVal(Slot.Region),
                              C.getSValBuilder().makeNullWithType(Slot.Type),
                              C.getLocationContext());
+      State = clearHandedOutSlot(State, Slot.Region);
       if (!Held)
         continue;
       if (!hasLifecycleFact(State, Held)) {
@@ -1769,9 +1780,7 @@ public:
     for (const MemRegion *Owner : State->get<MovedOwner>())
       if (isWithin(Owner, Target))
         Cleared = Cleared->remove<MovedOwner>(Owner);
-    for (const auto &Handed : State->get<HandedOutTo>())
-      if (Handed.second == Target->getBaseRegion())
-        Cleared = Cleared->remove<HandedOutTo>(Handed.first);
+    Cleared = clearHandedOutSlot(Cleared, Target);
     if (Cleared != State)
       C.addTransition(Cleared);
   }
@@ -1834,7 +1843,7 @@ public:
       if (!Slot)
         continue;
       for (const auto &Handed : Failure->get<HandedOutTo>())
-        if (Handed.second == Slot->getBaseRegion() &&
+        if (isWithin(Handed.second, Slot) &&
             canBeNonNull(Failure, Handed.first, C)) {
           report("out_on_success function returns failure with an "
                  "allocation in an out parameter",
