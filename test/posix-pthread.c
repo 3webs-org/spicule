@@ -1372,9 +1372,45 @@ static void test_pthread_kill_signal_zero(void)
 }
 #endif
 
+#if !SPICULE_TEST_POLICY_PROBE
+#include <errno.h>
+#include <pthread.h>
+#include <time.h>
+
+static void test_mutex_realtime_deadline(void)
+{
+	pthread_mutex_t mutex;
+	pthread_mutexattr_t attr;
+	struct timespec deadline, now;
+
+	CHECK(pthread_mutexattr_init(&attr) == 0);
+	CHECK(pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_NORMAL) == 0);
+	CHECK(pthread_mutex_init(&mutex, &attr) == 0);
+	CHECK(pthread_mutexattr_destroy(&attr) == 0);
+	CHECK(pthread_mutex_lock(&mutex) == 0);
+	if (clock_gettime(CLOCK_REALTIME, &deadline) == 0) {
+		deadline.tv_nsec += 50000000L;
+		if (deadline.tv_nsec >= 1000000000L) {
+			deadline.tv_nsec -= 1000000000L;
+			deadline.tv_sec++;
+		}
+		CHECK(pthread_mutex_timedlock(&mutex, &deadline) == ETIMEDOUT);
+		if (clock_gettime(CLOCK_REALTIME, &now) == 0)
+			CHECK(now.tv_sec > deadline.tv_sec ||
+			      (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec));
+		else CHECK(0);
+	} else CHECK(0);
+	CHECK(pthread_mutex_unlock(&mutex) == 0);
+	CHECK(pthread_mutex_destroy(&mutex) == 0);
+}
+#endif
+
 int main(void)
 {
 	/* tools/test-policy.py runs each fenced case separately. */
+#if !SPICULE_TEST_POLICY_PROBE
+	test_mutex_realtime_deadline();
+#endif
 #ifdef _WIN32
 	if (!SPICULE_TEST_POLICY_PROBE) test_other_thread_cpu_clock();
 #endif
