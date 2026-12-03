@@ -793,9 +793,27 @@ stage_analyze() {
 	return $any
 }
 
+# cppcheck does not negotiate compiler builtins or target feature macros.
+# Import only the predefines the source tests, keeping its normal
+# configuration exploration for the others.
+cppcheck_predefines_for() {
+	target=$(pick_target "$1")
+	if ! compiler_predefines=$(clang-18 "$target" -dM -E -x c - <<-'EOF'
+		#if __has_builtin(__builtin_alloca)
+		#define SPICULE_CPPCHECK_BUILTIN___builtin_alloca 1
+		#endif
+		EOF
+	); then
+		return 1
+	fi
+	printf '%s\n' "$compiler_predefines" |
+		sed -n -E 's/^#define (__GCC_ATOMIC_INT_LOCK_FREE|SPICULE_CPPCHECK_BUILTIN___builtin_alloca) ([0-9]+)$/-D\1=\2/p'
+}
+
 stage_cppcheck() {
 	hdr "cppcheck"
 	require_tool cppcheck || return $missing
+	require_tool clang-18 || return $missing
 	any=0
 	# cppcheck 2.13 (what Ubuntu 24.04 ships, and so what CI runs) rejects
 	# the comment and blank lines that document why each suppression exists
@@ -809,6 +827,11 @@ stage_cppcheck() {
 	for arch in $LINT_ARCHS; do
 		gen_alltypes "$arch" || { any=1; continue; }
 		out=$builddir/$arch.cppcheck.log
+		if ! compiler_defines=$(cppcheck_predefines_for "$arch"); then
+			note "cppcheck [$arch]: failed to query compiler predefines"
+			any=1
+			continue
+		fi
 		asm_define=
 		plat_define=
 		case "$arch" in
@@ -830,7 +853,8 @@ stage_cppcheck() {
 			--inline-suppr --suppressions-list="$suppr" \
 			--error-exitcode=0 -j "$LINT_JOBS" \
 			-DSPICULE_LINT=1 -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL \
-			"$arch_define" $plat_define $asm_define \
+			"$arch_define" $plat_define $asm_define $compiler_defines \
+			'-D__has_builtin(name)=SPICULE_CPPCHECK_BUILTIN_##name' \
 			-Iarch/"$(arch_of "$arch")" -Iarch/generic -I"$builddir/$arch/include" \
 			-Iinclude -Isrc/internal \
 			$(sources_for "$arch") > "$out" 2>&1 || {
