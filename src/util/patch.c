@@ -279,7 +279,11 @@ static int linebuf_insert_block(struct linebuf *lb, size_t at, const struct line
 	}
 	if (at < lb->n)
 		memmove(lines + at + need, lines + at, (lb->n - at) * sizeof *lines);
-	memcpy(lines + at, copied.v, need * sizeof *lines);
+	{
+		/* copied.v was allocated independently above. */
+		const struct pline *restrict inserted = copied.v;
+		memcpy(lines + at, inserted, need * sizeof *lines);
+	}
 	lb->n += need;
 	free(copied.v);
 	return 1;
