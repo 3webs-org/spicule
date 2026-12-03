@@ -35,6 +35,7 @@
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
 #include <errno.h>
+#include <stdint.h>
 #include <signal.h>
 #include <poll.h>
 #include <time.h>
@@ -448,6 +449,8 @@ int __plat_segv_code(void *addr)
  * RT_SIGSETSIZE (8) on every arch below, never sizeof(unsigned long), so
  * it stays correct regardless of native word width. */
 #define RT_SIGSETSIZE 8
+_Static_assert(sizeof(uint64_t) == RT_SIGSETSIZE && _NSIG - 1 == RT_SIGSETSIZE * 8,
+               "Linux signal numbers fit the complete kernel mask");
 #if defined(__i386__)
 struct kernel_sigaction {
 	void (*k_handler)(int);
@@ -463,6 +466,32 @@ struct kernel_sigaction {
 	unsigned long k_mask;
 };
 #endif
+
+int __linux_sigmask(int how, const sigset_t *set, sigset_t *old)
+{
+	uint64_t native_set = 0;
+	uint64_t native_old = 0;
+	long rc;
+
+	/* A kernel mask starts with signal 1 in bit 0. The public set
+	 * has a separate slot for signal 0, so the layouts differ. */
+	if (set)
+		for (int sig = 1; sig < _NSIG; sig++)
+			if (sigismember(set, sig))
+				native_set |= UINT64_C(1) << (sig - 1);
+	rc = raw_syscall(SYS_rt_sigprocmask, (long)how,
+	                 set ? (long)&native_set : 0L,
+	                 old ? (long)&native_old : 0L,
+	                 RT_SIGSETSIZE, 0L, 0L);
+	if (is_sys_error(rc)) { errno = (int)-rc; return -1; }
+	if (old) {
+		sigemptyset(old);
+		for (int sig = 1; sig < _NSIG; sig++)
+			if (native_old & (UINT64_C(1) << (sig - 1)))
+				sigaddset(old, sig);
+	}
+	return 0;
+}
 
 /* Zeroes k_mask regardless of its per-arch shape above (a single word on
  * aarch64/x86_64, a two-word array on i386) -- one small helper instead
@@ -607,6 +636,28 @@ void __plat_sig_install_fault_handlers(void)
 	int i, n = (int)(sizeof fault_sigs / sizeof fault_sigs[0]);
 
 	for (i = 0; i < n; i++) __plat_sig_install_real_handler(fault_sigs[i]);
+}
+
+/* Adopt the native mask before unblocking signals. The kernel
+ * trampoline queues a pending delivery against that logical mask. */
+void __linux_sigmask_init(void)
+{
+	sigset_t inherited;
+
+	if (__linux_sigmask(SIG_SETMASK, 0, &inherited) < 0 ||
+	    sigisemptyset(&inherited))
+		return;
+	__sig_current_mask_install(&inherited);
+	for (int sig = 1; sig < _NSIG; sig++) {
+		struct kernel_sigaction act;
+
+		if (sigismember(&inherited, sig) &&
+		    !is_sys_error(raw_syscall(SYS_rt_sigaction, (long)sig, 0L,
+		                             (long)&act, RT_SIGSETSIZE, 0L, 0L)) &&
+		    act.k_handler != SIG_IGN)
+			__plat_sig_install_real_handler(sig);
+	}
+	__linux_sigmask(SIG_UNBLOCK, &inherited, 0);
 }
 
 /* Linux has a real per-signal kernel default action and a real

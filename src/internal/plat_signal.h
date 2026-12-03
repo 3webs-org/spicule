@@ -335,6 +335,13 @@ void __plat_sig_default_terminate(int sig);
  * like every other function here, matching this header's own convention. */
 void __plat_sig_install_fault_handlers(void);
 
+#ifdef __linux__
+/* Transfer the native mask at the direct exec boundary. The public
+ * signal set uses a different bit layout from the kernel's. */
+int __linux_sigmask(int how, const sigset_t *set, sigset_t *old);
+void __linux_sigmask_init(void);
+#endif
+
 /* Install the SAME real rt_sigaction(2) dispatch __plat_sig_install_
  * fault_handlers() above installs for its fixed five, but for exactly
  * one caller-chosen `sig` -- signal()/sigaction()'s own Linux widening
