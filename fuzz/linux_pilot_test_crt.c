@@ -52,6 +52,35 @@ static void report(int ok, const char *msg)
 
 static __thread int tls_marker = -1;
 
+#if defined(__x86_64__) || defined(__i386__)
+#include <pthread.h>
+
+static __thread int tls_zero;
+
+static void *verify_pthread_tls(void *cookie)
+{
+	if (tls_marker != -1 || tls_zero != 0) return 0;
+	tls_marker = 73;
+	tls_zero = 29;
+	return cookie;
+}
+
+static void test_pthread_tls(void)
+{
+	pthread_t worker;
+	void *result = 0;
+	int cookie;
+	int rc;
+
+	tls_marker = 53;
+	tls_zero = 17;
+	rc = pthread_create(&worker, 0, verify_pthread_tls, &cookie);
+	if (!rc) rc = pthread_join(worker, &result);
+	report(!rc && result == &cookie, "a fresh pthread sees the TLS template");
+	report(tls_marker == 53 && tls_zero == 17, "worker mutations leave parent TLS unchanged");
+}
+#endif
+
 /* SA_ONSTACK proof: this backs both the altstack sigaltstack() installs
  * and the range __sig_call_on_altstack() (src/signal/$arch/altstack.S)
  * is expected to move the stack pointer into for the duration of the
@@ -136,6 +165,9 @@ int main(int argc, char **argv, char **envp)
 		report(handler_on_altstack, "the handler's own stack frame landed inside the alternate stack");
 	}
 
+#if defined(__x86_64__) || defined(__i386__)
+	test_pthread_tls();
+#endif
 	report(1, "reached the end of main() -- __plat_terminate() next");
 
 	return failures ? 1 : 0;

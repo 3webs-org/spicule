@@ -295,51 +295,42 @@ static void linux_setup_tls(long *auxv)
  * (src/dlfcn/linux/plat_dlfcn.c) is aarch64-only, and variant II's own
  * psABI doesn't reserve a dtv word the way variant I's TCB header
  * does. */
-static void linux_setup_tls(long *auxv)
-    __attribute__((nonnull(1)));
+struct spicule_linux_tls_layout __spicule_linux_tls_layout;
+
+void *__spicule_linux_tls_block_create(void)
+{
+	const struct spicule_linux_tls_layout *layout = &__spicule_linux_tls_layout;
+	unsigned long data_align = layout->align ? layout->align : 1;
+	unsigned long tls_size = (layout->memsz + data_align - 1) & ~(data_align - 1);
+	unsigned long alloc_size = tls_size + sizeof(void *) + data_align;
+	long mm = raw_syscall(SYS_mmap, 0, (long)alloc_size, PROT_READ | PROT_WRITE,
+	                      MAP_PRIVATE | MAP_ANONYMOUS, -1L, 0L);
+	unsigned char *data, *tp;
+
+	if ((unsigned long)mm >= (unsigned long)-4095L) return 0;
+	data = (unsigned char *)(((unsigned long)mm + data_align - 1) & ~(data_align - 1));
+	tp = data + tls_size;
+	if (layout->filesz)
+		memcpy(data, (void *)layout->vaddr, layout->filesz);
+	/* mmap has already zeroed the uninitialized part of the template. */
+	memcpy(tp, &tp, sizeof tp);
+	return tp;
+}
+
+static void linux_setup_tls(long *auxv) __attribute__((nonnull(1)));
 static void linux_setup_tls(long *auxv)
 {
 	unsigned long load_bias;
 	struct elf_phdr *tls = find_tls_phdr(auxv, &load_bias);
-	unsigned long tls_size, data_align, tcb_size, alloc_size;
-	long mm;
-	unsigned char *base, *data, *tp;
+	void *tp;
 
-	/* No PT_TLS segment: unlike aarch64, this is fine to leave as an
-	 * early return, since per-object TLS is aarch64-only and nothing
-	 * here needs FS_BASE/%gs set up for "no TLS at all". */
 	if (!tls) return;
-
-	/* data_align MUST be the segment's true p_align, not inflated the
-	 * way aarch64's identical-looking data_align above safely is:
-	 * variant II's tpoff is NEGATIVE, computed by the linker as exactly
-	 * `offset - round_up(p_memsz, p_align)` using the segment's own
-	 * declared p_align. Inflating it here would move tp away from
-	 * where the data copy actually landed, silently reading the wrong
-	 * memory for a fresh `__thread` variable. */
-	data_align = tls->p_align ? tls->p_align : 1;
-	tcb_size = sizeof(void *); /* just the self-pointer, unlike
-	                            * aarch64's 2-pointer header -- no dtv
-	                            * is ever read here */
-	tls_size = (tls->p_memsz + data_align - 1) & ~(data_align - 1);
-	alloc_size = tls_size + tcb_size + data_align; /* slack for alignment */
-
-	mm = raw_syscall(SYS_mmap, 0, (long)alloc_size, PROT_READ | PROT_WRITE,
-	                 MAP_PRIVATE | MAP_ANONYMOUS, -1L, 0L);
-	if ((unsigned long)mm >= (unsigned long)-4095L) return; /* bootstrap alloc failed -- leave tp unset */
-	base = (unsigned char *)mm;
-
-	data = (unsigned char *)(((unsigned long)base + data_align - 1) & ~(data_align - 1));
-	tp = data + tls_size; /* TCB starts immediately AFTER the TLS data
-	                       * block -- the defining difference from
-	                       * aarch64's layout above. */
-
-	memcpy(data, (void *)(unsigned long)(tls->p_vaddr + load_bias), tls->p_filesz);
-	memset(data + tls->p_filesz, 0, tls->p_memsz - tls->p_filesz);
-
-	*(unsigned char **)tp = tp; /* TCB self-pointer: every variant II
-	                             * ABI guarantees `mov %fs:0, %reg` can
-	                             * read this back. */
+	__spicule_linux_tls_layout.vaddr = tls->p_vaddr + load_bias;
+	__spicule_linux_tls_layout.filesz = tls->p_filesz;
+	__spicule_linux_tls_layout.memsz = tls->p_memsz;
+	__spicule_linux_tls_layout.align = tls->p_align;
+	tp = __spicule_linux_tls_block_create();
+	if (!tp) return;
 
 #if defined(__x86_64__)
 #define ARCH_SET_FS 0x1002
@@ -354,29 +345,10 @@ static void linux_setup_tls(long *auxv)
 	 * base_addr is where %gs:0 should point (tp itself), and the rest
 	 * gives it a full 4 GiB flat span. Field layout matches the kernel
 	 * UAPI's struct user_desc exactly. */
-	struct user_desc {
-		unsigned int entry_number;
-		unsigned int base_addr;
-		unsigned int limit;
-		unsigned int seg_32bit : 1;
-		unsigned int contents : 2;
-		unsigned int read_exec_only : 1;
-		unsigned int limit_in_pages : 1;
-		unsigned int seg_not_present : 1;
-		unsigned int useable : 1;
-	} u;
+	struct spicule_linux_tls_descriptor u =
+		__spicule_linux_tls_descriptor(tp, (unsigned int)-1);
 	unsigned short gs_selector;
 #define SYS_set_thread_area 243
-
-	u.entry_number = (unsigned int)-1;
-	u.base_addr = (unsigned int)(unsigned long)tp;
-	u.limit = 0xfffff;
-	u.seg_32bit = 1;
-	u.contents = 0;         /* MODIFY_LDT_CONTENTS_DATA */
-	u.read_exec_only = 0;
-	u.limit_in_pages = 1;   /* limit is in 4 KiB pages -> a 4 GiB span */
-	u.seg_not_present = 0;
-	u.useable = 1;
 
 	if ((unsigned long)raw_syscall(SYS_set_thread_area, (long)&u, 0, 0, 0, 0, 0) >= (unsigned long)-4095L)
 		return; /* could not install the descriptor -- leave %gs unset */

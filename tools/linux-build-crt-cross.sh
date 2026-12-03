@@ -87,6 +87,7 @@ FILES="
 	src/thread/pthread_cancel.c
 	src/thread/pthread_tsd.c
 	src/thread/linux/plat_thread.c
+	src/thread/linux/$arch/clone.S
 	src/misc/resource.c
 	src/unistd/getpid.c
 	src/unistd/ids.c
