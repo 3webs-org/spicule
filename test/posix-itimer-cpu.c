@@ -121,8 +121,21 @@ static int test_fork(void)
 
 int main(void)
 {
+#ifdef _SPICULE_NATIVE_BUILD
+	const struct itimerval periodic = {{0, 20000}, {0, 20000}};
+	const int kinds[] = {ITIMER_VIRTUAL, ITIMER_PROF};
+	struct itimerval value;
+
+	for (unsigned int i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
+		CHECK(setitimer(kinds[i], &periodic, NULL) == -1 && errno == EAGAIN);
+		CHECK(getitimer(kinds[i], &value) == 0);
+		CHECK(micros(value.it_value) == 0 && micros(value.it_interval) == 0);
+	}
+	puts("CPU interval timers remain disarmed when the sanitizer shim refuses them");
+#else
 	CHECK(test_notifications() == 0);
 	CHECK(test_fork() == 0);
 	puts("CPU interval timer accounting, coalescing, and fork passed");
+#endif
 	return 0;
 }

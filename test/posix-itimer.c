@@ -284,6 +284,22 @@ static int test_exec_handoff(char *self)
 
 int main(int argc, char **argv)
 {
+#ifdef _SPICULE_NATIVE_BUILD
+	/* The sanitizer host can arm the native alarm shim, but cannot
+	 * start a background timer manager. A failed replacement must
+	 * leave the existing alarm armed. */
+	const struct itimerval periodic = {{0, 20000}, {0, 20000}};
+	struct itimerval value;
+	(void)argc;
+	(void)argv;
+	CHECK(alarm(30) == 0);
+	CHECK(setitimer(ITIMER_REAL, &periodic, NULL) == -1 && errno == EAGAIN);
+	CHECK(getitimer(ITIMER_REAL, &value) == 0);
+	CHECK(timeval_zero(value.it_interval) && !timeval_zero(value.it_value));
+	CHECK(alarm(0) > 0);
+	CHECK(getitimer(ITIMER_REAL, &value) == 0 && timeval_zero(value.it_value));
+	puts("posix-itimer: sanitizer shim preserved alarm after a rejected replacement");
+#else
 	sigset_t set, previous;
 
 #ifdef _WIN32
@@ -310,5 +326,6 @@ int main(int argc, char **argv)
 	CHECK(sigprocmask(SIG_SETMASK, &previous, NULL) == 0);
 	CHECK(test_alarm_alertable_wait() == 0);
 	puts("posix-itimer: all tests passed");
+#endif
 	return 0;
 }
