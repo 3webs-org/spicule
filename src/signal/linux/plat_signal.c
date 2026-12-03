@@ -649,7 +649,7 @@ void __linux_sigmask_init(void)
 		return;
 	__sig_current_mask_install(&inherited);
 	for (int sig = 1; sig < _NSIG; sig++) {
-		struct kernel_sigaction act;
+		struct kernel_sigaction act = { .k_handler = SIG_IGN };
 
 		if (sigismember(&inherited, sig) &&
 		    !is_sys_error(raw_syscall(SYS_rt_sigaction, (long)sig, 0L,
