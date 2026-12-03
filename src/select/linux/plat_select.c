@@ -55,30 +55,43 @@
 #include <sys/select.h>
 #include "plat_select.h"
 
-/* aarch64 Linux syscall numbers (confirmed via a throwaway host program
- * printing the SYS_* macros from <sys/syscall.h>, the same oracle
- * technique src/mman/linux/plat_mem.c's banner describes). */
-#define SYS_ppoll         73
-#define SYS_clock_gettime 113
-#define SYS_nanosleep     101
+/* Use the time64 syscall variants on i386. Their native timespec has
+ * two 64-bit fields on every supported architecture. */
+#if defined(__aarch64__)
+#define SYS_ioctl            29
+#define SYS_ppoll            73
+#define SYS_clock_gettime   113
+#define SYS_clock_nanosleep 115
+#elif defined(__x86_64__)
+#define SYS_ioctl            16
+#define SYS_ppoll           271
+#define SYS_clock_gettime   228
+#define SYS_clock_nanosleep 230
+#elif defined(__i386__)
+#define SYS_ioctl            54
+#define SYS_ppoll           414
+#define SYS_clock_gettime   403
+#define SYS_clock_nanosleep 407
+#else
+#error "unsupported Linux architecture"
+#endif
 
 extern long syscall(long number, ...);
 
+struct linux_wait_timespec { long long tv_sec, tv_nsec; };
 
-/* struct timespec, as the raw clock_gettime(2)/nanosleep(2)/ppoll(2)
- * kernel ABI on a 64-bit-time_t architecture (aarch64 always is one;
- * see src/internal/libc.h's discipline elsewhere) actually lays it
- * out: two 8-byte fields, matching spicule's own <time.h> struct
- * timespec exactly, so no local restatement of the struct is needed --
- * <poll.h> already pulls in <time.h> for struct timespec (ppoll(2)'s
- * timeout argument). */
-
-static long long ticks_to_ns(long long ticks) { return ticks * 100LL; }
+static struct linux_wait_timespec wait_timespec(long long ticks)
+{
+	struct linux_wait_timespec result;
+	result.tv_sec = ticks / 10000000LL;
+	result.tv_nsec = ticks % 10000000LL * 100;
+	return result;
+}
 
 int __plat_pipe_probe(__plat_handle_t h, unsigned long *read_avail, unsigned long *write_quota) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; read and write outputs have distinct roles
 {
 	struct pollfd pfd;
-	struct timespec zero;
+	struct linux_wait_timespec zero;
 	long ret;
 
 	pfd.fd = linux_unbox_fd(h);
@@ -105,7 +118,7 @@ int __plat_pipe_probe(__plat_handle_t h, unsigned long *read_avail, unsigned lon
 	 * or compared for magnitude beyond that boolean. */
 	{
 		int avail = 0;
-		long fionread_ret = syscall(29 /* SYS_ioctl */, (long)pfd.fd, 0x541BL /* FIONREAD */, &avail);
+		long fionread_ret = syscall(SYS_ioctl, (long)pfd.fd, 0x541BL /* FIONREAD */, &avail);
 		*read_avail = (is_sys_error(fionread_ret) || avail < 0) ? 0 : (unsigned long)avail;
 	}
 	*write_quota = (pfd.revents & POLLOUT) ? 1UL : 0UL;
@@ -129,7 +142,7 @@ int __plat_pipe_wqa_trustworthy(void)
 int __plat_wait_ready(__plat_handle_t h)
 {
 	struct pollfd pfd;
-	struct timespec zero;
+	struct linux_wait_timespec zero;
 	long ret;
 
 	pfd.fd = linux_unbox_fd(h);
@@ -150,7 +163,7 @@ __plat_handle_t __plat_console_wait(__plat_handle_t h) { return h; }
 void __plat_socket_probe(__plat_handle_t h, int *canread, int *canwrite, int *hup) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; readiness outputs have distinct roles
 {
 	struct pollfd pfd;
-	struct timespec zero;
+	struct linux_wait_timespec zero;
 	long ret;
 
 	pfd.fd = linux_unbox_fd(h);
@@ -177,9 +190,8 @@ void __plat_wait_multiple(const __plat_handle_t *handles, int nhandles, long lon
 	 * up to FD_SETSIZE console-analog handles plus one signal-delivery
 	 * eventfd. */
 	struct pollfd pfds[FD_SETSIZE + 1];
-	struct timespec ts, *tsp;
+	struct linux_wait_timespec ts, *tsp;
 	int i, n = nhandles;
-	long long ns;
 
 	if (n > FD_SETSIZE + 1) n = FD_SETSIZE + 1;
 	for (i = 0; i < n; i++) {
@@ -195,9 +207,7 @@ void __plat_wait_multiple(const __plat_handle_t *handles, int nhandles, long lon
 	if (infinite) {
 		tsp = 0;
 	} else {
-		ns = ticks_to_ns(wait_ticks);
-		ts.tv_sec = (long)(ns / 1000000000LL);
-		ts.tv_nsec = (long)(ns % 1000000000LL);
+		ts = wait_timespec(wait_ticks);
 		tsp = &ts;
 	}
 	syscall(SYS_ppoll, pfds, (long)n, tsp, 0L, 0L);
@@ -208,7 +218,7 @@ void __plat_wait_multiple(const __plat_handle_t *handles, int nhandles, long lon
 
 void __plat_delay(long long wait_ticks, int infinite) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; duration and infinite flag have distinct roles
 {
-	struct timespec ts;
+	struct linux_wait_timespec ts;
 
 	if (infinite) {
 		/* nanosleep(2) has no NULL-means-forever convention either;
@@ -221,28 +231,14 @@ void __plat_delay(long long wait_ticks, int infinite) // NOLINT(bugprone-easily-
 		ts.tv_sec = 0x7fffffffL;
 		ts.tv_nsec = 0;
 	} else {
-		long long ns = ticks_to_ns(wait_ticks);
-		ts.tv_sec = (long)(ns / 1000000000LL);
-		ts.tv_nsec = (long)(ns % 1000000000LL);
+		ts = wait_timespec(wait_ticks);
 	}
-	syscall(SYS_nanosleep, &ts, 0L);
+	syscall(SYS_clock_nanosleep, 1L /* CLOCK_MONOTONIC */, 0L, &ts, 0L);
 }
 
 long long __plat_now_100ns(void)
 {
-	struct timespec ts;
-	/* CLOCK_MONOTONIC (1), not CLOCK_REALTIME (0): every caller of this
-	 * (select_core()'s elapsed-time accounting across a wait,
-	 * src/select/select.c) uses it purely for a same-process interval
-	 * measurement, never for a wall-clock value -- a strictly better
-	 * choice than the NT backend's NtQuerySystemTime (wall-clock,
-	 * plat_select.h's own comment says only that it matches
-	 * clock_gettime(CLOCK_REALTIME)'s clock, not that CLOCK_REALTIME is
-	 * required), immune to a concurrent wall-clock step or NTP
-	 * adjustment corrupting a *remaining budget mid-wait. Documented
-	 * here as a deliberate, safe improvement, not a silent behavior
-	 * change: the 100ns-tick UNIT this returns is unchanged, only which
-	 * clock backs it. */
+	struct linux_wait_timespec ts = {0, 0};
 	syscall(SYS_clock_gettime, 1L /* CLOCK_MONOTONIC */, &ts);
 	return (long long)ts.tv_sec * 10000000LL + (long long)ts.tv_nsec / 100LL;
 }

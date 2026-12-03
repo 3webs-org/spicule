@@ -160,6 +160,7 @@ int __alertable_delay(long long ticks, long long *left, const char *operation)
 	 * exactly what pthread_cancel/2-1,3-1,4-1 exercise. */
 	(void)operation;
 	start = __plat_time_now();
+	__sig_prepare_wait();
 	__pthread_testcancel();
 	__sig_drain_pending();
 	if (__sig_thread_caught_count() != caught) {
@@ -239,6 +240,7 @@ int pause(void)
 	 * then EINTR. Alertable, so an alarm() APC ends it; an ignored
 	 * signal changes no counter and leaves pause() waiting, as POSIX
 	 * requires. No unsafe/defer region: see __alertable_delay() above. */
+	__sig_prepare_wait();
 	while (__sig_thread_caught_count() == caught) {
 		__pthread_testcancel();
 		__sig_drain_pending();

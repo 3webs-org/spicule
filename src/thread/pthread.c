@@ -142,6 +142,7 @@ static void finish(struct __pthread *self, void *result)
 		cleanup->__routine(cleanup->__argument);
 	}
 	__pthread_run_specific_destructors(self);
+	__sig_wait_thread_exit();
 #ifdef _WIN32
 	__pthread_clock_finish(self);
 #endif

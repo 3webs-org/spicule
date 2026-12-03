@@ -101,12 +101,17 @@ __plat_handle_t __sig_delivery_event(void) { return wake_event; }
  * caller inspects the returned status. */
 NTSTATUS __sig_wait_delivery(LARGE_INTEGER *timeout)
 {
-	__plat_signal_wait(wake_event, timeout != 0, timeout ? (long long)*timeout : 0);
+	__plat_handle_t event = __sig_current_wait_event();
+	LARGE_INTEGER slice = -1000000;
+	if (!event && (!timeout || *timeout < slice)) timeout = &slice;
+	__plat_signal_wait(event, timeout != 0, timeout ? (long long)*timeout : 0);
 	return STATUS_SUCCESS;
 }
 
 void __sig_notify_delivery(void)
 {
+	__plat_handle_t local = __sig_current_wait_event();
+	if (local) __plat_event_set(local);
 	if (wake_event) __plat_event_set(wake_event);
 }
 
@@ -362,6 +367,7 @@ void __sig_delivery_reinit_after_fork(void)
 	wake_event = 0;
 	lock_event = 0;
 	send_mutant = 0;
+	__sig_wait_reset_after_fork();
 	__sig_pending_reset_after_fork();
 	__timer_reinit_after_fork();
 	__conin_reinit_after_fork();

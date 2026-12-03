@@ -166,10 +166,13 @@ static pid_t fork_impl(int run_handlers)
 	mark_fds_inheritable();
 	mark_children_inheritable(1);
 
+	/* Linux forks with private signal eventfds open. Lock their registry
+	 * before the stdio list so default SIGABRT keeps signal-to-stdio order. */
+#if defined(__linux__)
+	__sig_lock();
+#endif
 	if (run_handlers) __stdio_fork_prepare();
 	rc = __plat_process_fork(&r);
-	if (run_handlers && rc != __PLAT_FORK_CHILD) __stdio_fork_parent();
-
 	if (rc == __PLAT_FORK_CHILD) {
 		/* The child: this call is returning a second time, in a thread
 		 * the kernel built by copying the one that called it. Almost
@@ -220,8 +223,21 @@ static pid_t fork_impl(int run_handlers)
 		 * permanently deaf to cross-process signals: nothing would
 		 * ever retry this. */
 		__sig_delivery_reinit_after_fork();
+#if defined(__linux__)
+		/* The lock itself belonged to the parent and was replaced above. */
+		__pthread_cancel_defer_leave();
+#endif
 		if (run_handlers) __pthread_atfork_child();
 		return 0;
+	}
+
+	{
+		int saved_errno = errno;
+		if (run_handlers) __stdio_fork_parent();
+#if defined(__linux__)
+		__sig_unlock();
+#endif
+		errno = saved_errno;
 	}
 
 	mark_children_inheritable(0);
@@ -244,10 +260,9 @@ static pid_t fork_impl(int run_handlers)
 		if (r.usage) __plat_process_close(r.usage);
 	}
 	/* Still suspended: repair the WOW64-specific clone damage, if any,
-	 * before the child runs a single instruction. Guarded to x86/x86_64
-	 * (src/internal/{i386,x86_64}/wow64.c) so aarch64, which has neither
-	 * symbol, never references them. */
-#if defined(__i386__) || defined(__x86_64__)
+	 * before the child runs a single instruction. Only the NT x86
+	 * backends provide WoW64 probes and clone repair. */
+#if defined(_WIN32) && (defined(__i386__) || defined(__x86_64__))
 	if (__is_wow64()) __wow64_fixup_clone(r.process, r.thread);
 #endif
 	__plat_thread_resume(r.thread);

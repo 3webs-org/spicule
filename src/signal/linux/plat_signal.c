@@ -64,7 +64,7 @@
 #define SYS_kill              129
 #define SYS_rt_sigaction      134
 #define SYS_rt_sigprocmask    135
-#define SYS_nanosleep         101
+#define SYS_clock_nanosleep   115
 #define SYS_msync             227
 #define SYS_getpid            172
 #define SYS_pidfd_open        434
@@ -80,7 +80,7 @@
 #define SYS_kill              62
 #define SYS_rt_sigaction      13
 #define SYS_rt_sigprocmask    14
-#define SYS_nanosleep         35
+#define SYS_clock_nanosleep   230
 #define SYS_msync             26
 #define SYS_getpid            39
 #define SYS_pidfd_open        434 /* shares this number with aarch64/i386:
@@ -91,14 +91,14 @@
 #elif defined(__i386__)
 #define SYS_eventfd2          328
 #define SYS_fcntl               55
-#define SYS_ppoll             309
+#define SYS_ppoll             414 /* ppoll_time64 */
 #define SYS_read                3
 #define SYS_write               4
 #define SYS_close               6
 #define SYS_kill               37
 #define SYS_rt_sigaction      174
 #define SYS_rt_sigprocmask    175
-#define SYS_nanosleep         162
+#define SYS_clock_nanosleep   407 /* clock_nanosleep_time64 */
 #define SYS_msync             144
 #define SYS_getpid              20
 #define SYS_pidfd_open        434
@@ -229,6 +229,26 @@ __plat_handle_t __plat_sigevent_create(int initially_signalled)
 	return h;
 }
 
+/* Unlike the process eventfd, this fd has only one consumer.
+ * A normal eventfd read coalesces all outstanding notifications. */
+__plat_handle_t __plat_sigwait_event_create(void)
+{
+	long fd = raw_syscall(SYS_eventfd2, 0L, (long)EFD_CLOEXEC_LX, 0L, 0L, 0L, 0L);
+	if (is_sys_error(fd)) return __PLAT_HANDLE_NULL;
+	if (fd < 3) {
+		long high = raw_syscall(SYS_fcntl, fd, (long)F_DUPFD_CLOEXEC_LX, 3L, 0L, 0L, 0L);
+		raw_syscall(SYS_close, fd, 0L, 0L, 0L, 0L, 0L);
+		if (is_sys_error(high)) return __PLAT_HANDLE_NULL;
+		fd = high;
+	}
+	return box((int)fd);
+}
+
+void __plat_sigwait_event_close(__plat_handle_t event)
+{
+	raw_syscall(SYS_close, linux_unbox_fd(event), 0L, 0L, 0L, 0L, 0L);
+}
+
 /* wake_event's "post" operation -- __plat_event_set() (a different
  * __plat_handle_t domain on this platform) is NOT it. Writing an 8-byte
  * counter value to an EFD_SEMAPHORE eventfd increments its counter and
@@ -247,50 +267,34 @@ int __plat_sigevent_set(__plat_handle_t ev)
 
 void __plat_signal_wait(__plat_handle_t wake_event, int has_timeout, long long ticks) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; timeout flag and duration have distinct roles
 {
-	struct timespec ts, *tsp;
-	long long magnitude, ns;
+	/* These raw syscalls use 64-bit seconds and nanoseconds, including
+	 * the i386 time64 variants. The public timespec has a 32-bit
+	 * tv_nsec on i386 and cannot be passed directly. */
+	struct { long long sec, nsec; } timeout;
+	unsigned long long magnitude = (unsigned long long)ticks;
 
-	/* `ticks` carries NT's relative/absolute LARGE_INTEGER encoding:
-	 * negative means "relative, this many 100ns units from now", positive
-	 * means absolute NT time. Every real caller here only ever constructs a
-	 * relative (negative) value; a genuinely absolute `ticks` has no
-	 * Linux-native handling built here yet. The magnitude computation below
-	 * guards a real, confirmed bug: passing `ticks` straight through to
-	 * `ns = ticks * 100L` with no sign handling produces a negative
-	 * ts.tv_sec/tv_nsec that nanosleep(2)/ppoll(2) reject with EINVAL
-	 * (unchecked below), turning every timed wait into a zero-duration
-	 * busy-spin -- the root cause of a cluster of conformance-suite TIMEOUT
-	 * failures across fork, pthread_atfork, sem_*, mqueue, sigsuspend and
-	 * sigwait. */
-	magnitude = ticks < 0 ? -ticks : ticks;
+	/* Callers pass an NT relative duration in 100ns ticks. */
+	if (ticks < 0) magnitude = 0ULL - magnitude;
+	timeout.sec = magnitude / 10000000ULL;
+	timeout.nsec = magnitude % 10000000ULL * 100;
 
 	if (wake_event) {
 		int fd = linux_unbox_fd(wake_event);
-		struct pollfd pfd;
+		struct pollfd pfd = {fd, POLLIN, 0};
 		unsigned long long val;
+		if (raw_syscall(SYS_ppoll, (long)&pfd, 1L,
+		                has_timeout ? (long)&timeout : 0L, 0L, 0L, 0L) > 0 &&
+		    (pfd.revents & POLLIN))
+			raw_syscall(SYS_read, (long)fd, (long)&val, 8L, 0L, 0L, 0L);
+		return;
+	}
 
-		pfd.fd = fd; pfd.events = POLLIN; pfd.revents = 0;
-		if (has_timeout) {
-			ns = magnitude * 100LL;
-			ts.tv_sec = (time_t)(ns / 1000000000LL); ts.tv_nsec = (long)(ns % 1000000000LL);
-			tsp = &ts;
-		} else {
-			tsp = 0;
-		}
-		if (raw_syscall(SYS_ppoll, (long)&pfd, 1L, (long)tsp, 0L, 0L, 0L) > 0 && (pfd.revents & POLLIN))
-			raw_syscall(SYS_read, (long)fd, (long)&val, 8L, 0L, 0L, 0L); /* consume one unit -- auto-reset */
-		return;
+	/* Recheck pending signals periodically when event allocation fails. */
+	if (!has_timeout) {
+		timeout.sec = 0;
+		timeout.nsec = 100000000;
 	}
-	if (has_timeout) {
-		ns = magnitude * 100LL;
-		ts.tv_sec = (time_t)(ns / 1000000000LL); ts.tv_nsec = (long)(ns % 1000000000LL);
-		raw_syscall(SYS_nanosleep, (long)&ts, 0L, 0L, 0L, 0L, 0L);
-		return;
-	}
-	/* Neither a timeout nor an event: the same fixed 100ms fallback the
-	 * NT backend uses (src/signal/nt/plat_signal.c). */
-	ts.tv_sec = 0; ts.tv_nsec = 100000000L;
-	raw_syscall(SYS_nanosleep, (long)&ts, 0L, 0L, 0L, 0L, 0L);
+	raw_syscall(SYS_clock_nanosleep, CLOCK_MONOTONIC, 0L, (long)&timeout, 0L, 0L, 0L);
 }
 
 /* Both real call sites (signal.c's stop-event handling) hand this a
