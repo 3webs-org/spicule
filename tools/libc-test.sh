@@ -564,20 +564,33 @@ chmod +x "$runner"
 export W WINE
 
 exes=""
+serial_exe=""
 for f in $corpus; do
 	n=$(basename "$f" .c)
 	# A binary from an earlier run may still exist after this profile marks
 	# the case NA/BUG/UNIMPL. Only execute cases this invocation actually
 	# built; filesystem existence alone makes stale artifacts bypass policy.
 	[ "$(cat "$W/out/$n.state" 2>/dev/null)" = built ] &&
-		[ -x "obj/libc-test/$n.exe" ] &&
-		exes="$exes $srcdir/obj/libc-test/$n.exe"
+		[ -x "obj/libc-test/$n.exe" ] || continue
+	exe="$srcdir/obj/libc-test/$n.exe"
+	if [ "$SPICULE_TEST_RUNTIME" = wine ] && [ "$n" = pthread_exit-dtor ]; then
+		# The case tests fork and thread-exit ordering inside one process
+		# tree. Concurrent Wine launches can stall RtlCloneUserProcess
+		# before the destructor assertions run.
+		serial_exe=$exe
+	else
+		exes="$exes $exe"
+	fi
 done
 run_start=$(date +%s)
 echo "libc-test: running $(echo "$exes" | wc -w) built test(s) with $LIBC_TEST_JOBS worker(s) ..." >&2
 if [ -n "$exes" ]; then
 	# shellcheck disable=SC2086
 	printf '%s\n' $exes | xargs -P "$LIBC_TEST_JOBS" -I{} sh "$runner" {}
+fi
+if [ -n "$serial_exe" ]; then
+	echo "libc-test: running pthread_exit-dtor after the parallel workers ..." >&2
+	sh "$runner" "$serial_exe"
 fi
 run_end=$(date +%s)
 
