@@ -890,13 +890,11 @@ static int mbuf_append(struct man_buf *restrict b,
 static int mbuf_append(struct man_buf *restrict b,
 	const char *restrict data withtok(readable_span(n)), size_t n)
 {
-	size_t newcap;
+	size_t extra, newcap;
 	char *g;
-	/* __util_array_capacity() folds the overflow-checked "is b->cap
-	 * already big enough?" test into its own return -- unlike a raw
-	 * `b->len + n + 1 > b->cap` comparison, which could wrap around for
-	 * an adversarial n and wrongly skip growing b->data. */
-	if (!__util_array_capacity(b->cap, b->len, n + 1, 256, 1, &newcap)) return 0;
+
+	if (!__util_size_add(n, 1, &extra)) { errno = ENOMEM; return 0; }
+	if (!__util_array_capacity(b->cap, b->len, extra, 256, 1, &newcap)) return 0;
 	g = b->data;
 	if (!g || newcap != b->cap) {
 		g = __util_reallocarray(b->data, newcap, 1);
@@ -905,7 +903,7 @@ static int mbuf_append(struct man_buf *restrict b,
 	}
 	/* __util_array_capacity() left room for n more bytes plus the
 	 * terminator. */
-	unsafe_assume_writable_span(g + b->len, n + 1);
+	unsafe_assume_writable_span(g + b->len, extra);
 	memcpy(g + b->len, data, n);
 	b->len += n;
 	g[b->len] = 0;

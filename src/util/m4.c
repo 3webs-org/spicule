@@ -180,9 +180,9 @@ static const char *const m4_builtin_names[BI_COUNT] = {
 
 struct m4_strbuf { char *data withtok(heap_allocated); size_t len, cap; };
 
-static int strbuf_append(struct m4_strbuf *b, const char *data, size_t n)
+static int strbuf_append(struct m4_strbuf *b, const char *restrict data, size_t n)
     __attribute__((nonnull(1, 2)));
-static int strbuf_append(struct m4_strbuf *b, const char *data, size_t n)
+static int strbuf_append(struct m4_strbuf *b, const char *restrict data, size_t n)
 {
 	if (!n) {
 		if (!b->data) {
@@ -193,13 +193,10 @@ static int strbuf_append(struct m4_strbuf *b, const char *data, size_t n)
 		}
 		return 1;
 	}
-	/* b->len + n + 1, computed raw, wraps for an adversarial n and would
-	 * then wrongly compare as "already fits", skipping the realloc
-	 * below -- let __util_array_capacity's own overflow-checked test
-	 * decide instead (src/util/man.c's mbuf_append() fix, same shape). */
 	{
-		size_t newcap;
-		if (!__util_array_capacity(b->cap, b->len, n + 1, 64, 1, &newcap)) return 0;
+		size_t extra, newcap;
+		if (!__util_size_add(n, 1, &extra)) { errno = ENOMEM; return 0; }
+		if (!__util_array_capacity(b->cap, b->len, extra, 64, 1, &newcap)) return 0;
 		if (newcap != b->cap) {
 			char *g = __util_reallocarray(b->data, newcap, 1);
 			if (!g) return 0;
@@ -1138,7 +1135,8 @@ static void undivert_one(struct m4_state *st, int n)
     __attribute__((nonnull(1)));
 static void undivert_one(struct m4_state *st, int n)
 {
-	if (n < 1 || n > 9 || !st->div[n].len) return;
+	/* The active diversion must stay in place while the others drain. */
+	if (n < 1 || n > 9 || n == st->cur_divert || !st->div[n].len) return;
 	emit_str(st, st->div[n].data, st->div[n].len);
 	st->div[n].len = 0;
 	if (st->div[n].data) st->div[n].data[0] = 0;
