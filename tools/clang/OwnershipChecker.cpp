@@ -1693,6 +1693,18 @@ class OwnershipContractChecker : public Checker<check::ASTDecl<FunctionDecl>> {
            Path.ends_with(".hpp");
   }
 
+  static std::string contractIdentity(const FunctionDecl *Function) {
+    std::string Name = Function->getQualifiedNameAsString();
+    if (!Function->isExternallyVisible()) {
+      const SourceManager &SM = Function->getASTContext().getSourceManager();
+      SourceLocation Location =
+          SM.getExpansionLoc(Function->getCanonicalDecl()->getLocation());
+      Name += (llvm::Twine("@") + SM.getFilename(Location) + ":" +
+               llvm::Twine(SM.getFileOffset(Location))).str();
+    }
+    return Name;
+  }
+
   static void emitContract(const FunctionDecl *Function, const Attr *Attribute,
                            StringRef Contract, StringRef Path, unsigned Line) {
     StringRef Kind;
@@ -1702,7 +1714,7 @@ class OwnershipContractChecker : public Checker<check::ASTDecl<FunctionDecl>> {
       Kind = Attribute->isInherited() ? "definition-inherited"
                                       : "definition-explicit";
     llvm::errs() << "ownership-contract: " << Kind << '\t' << Contract << '\t'
-                 << Function->getQualifiedNameAsString() << '\t' << Path << '\t'
+                 << contractIdentity(Function) << '\t' << Path << '\t'
                  << Line << '\n';
   }
 
@@ -1734,7 +1746,7 @@ public:
     unsigned Line = SM.getSpellingLineNumber(Location);
     if (Function->doesThisDeclarationHaveABody())
       llvm::errs() << "ownership-contract: definition\t-\t"
-                   << Function->getQualifiedNameAsString() << '\t' << Path
+                   << contractIdentity(Function) << '\t' << Path
                    << '\t' << Line << '\n';
     for (const AnnotateAttr *Attribute :
          Function->specific_attrs<AnnotateAttr>()) {
