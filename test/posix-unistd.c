@@ -2400,7 +2400,13 @@ int main(void)
 	test_kill_neg1_reaches_self();
 	test_kill_zero_is_own_group_of_one();
 	test_access_real_effective_uid_identical();
+	/* Keep this strict in the ordinary suite and give it a dedicated
+	 * policy result so timestamp failures cannot mask other probes. */
+#if SPICULE_TEST(PASS, posix_unistd_utimes_timestamps)
 	test_utimes();
+#elif !SPICULE_TEST_POLICY_PROBE
+	test_utimes();
+#endif
 	test_fpathconf();
 	test_readlink();
 	test_unlinkat();

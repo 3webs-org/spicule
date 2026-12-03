@@ -1172,10 +1172,13 @@ endif
 ifneq ($(DELAY_ALL),yes)
 	@echo "NA delayall.exe (this \$$(CC) has no -Wl,--delay-all support -- see configure's probe)"
 endif
-	@$(srcdir)/tools/test-policy.py check --profile runtime=wine $(foreach profile,$(TEST_PROFILE),--profile $(profile))
-	@$(srcdir)/tools/run-tests.py --runner "$(WINE)" \
-		--profile runtime=wine --profile target_arch=$(ARCH) \
-		--profile kernel32=$(KERNEL32) $(TEST_RUN)
+	@status=0; \
+		$(srcdir)/tools/test-policy.py check --profile runtime=wine \
+			$(foreach profile,$(TEST_PROFILE),--profile $(profile)) || status=1; \
+		$(srcdir)/tools/run-tests.py --runner "$(WINE)" \
+			--profile runtime=wine --profile target_arch=$(ARCH) \
+			--profile kernel32=$(KERNEL32) $(TEST_RUN) || status=1; \
+		exit $$status
 
 # Probe every source-level disposition independently.  Pedantic validates
 # that BUG still compiles and fails and that UNIMPL still fails to link;

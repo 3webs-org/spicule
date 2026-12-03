@@ -345,6 +345,7 @@ def run_one(result: CaseResult, runner: list[str], work: Path,
         observation = seen[-1]
     else:
         observation = "FLAKY"
+    logs.append(f"Attempt outcomes: {', '.join(seen)}")
     return dataclasses.replace(result, observation=observation,
                                detail="\n".join(logs))
 
