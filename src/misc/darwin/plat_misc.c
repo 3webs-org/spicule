@@ -47,32 +47,21 @@ void __plat_yield(void)
 	__k_swtch_pri(0);
 }
 
-static int open_process(pid_t pid, int checked, __plat_handle_t *out) __attribute__((nonnull(3)));
-static int open_process(pid_t pid, int checked, __plat_handle_t *out)
+int __plat_process_exists_checked(pid_t pid)
 {
-	if (__k_kill((int)pid, 0) < 0) {
-		int e = __darwin_errno();
-		if (checked && e == EPERM) {
-			errno = EPERM;
-			return -1;
-		}
-		if (e != EPERM) {
-			errno = ESRCH;
-			return -1;
-		}
-	}
-	*out = unsafe_assume_valid_pointer((__plat_handle_t)(intptr_t)pid);
+	if (__k_kill((int)pid, 0) == 0) return 1;
+	errno = __darwin_errno() == EPERM ? EPERM : ESRCH;
 	return 0;
-}
-
-int __plat_process_open_checked(pid_t pid, __plat_handle_t *out)
-{
-	return open_process(pid, 1, out);
 }
 
 int __plat_process_open(pid_t pid, __plat_handle_t *out)
 {
-	return open_process(pid, 0, out);
+	if (__k_kill((int)pid, 0) < 0 && __darwin_errno() != EPERM) {
+		errno = ESRCH;
+		return -1;
+	}
+	*out = unsafe_assume_valid_pointer((__plat_handle_t)(intptr_t)pid);
+	return 0;
 }
 
 /* The handle is the pid itself: nothing to release. */

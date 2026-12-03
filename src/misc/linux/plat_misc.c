@@ -241,46 +241,26 @@ static pid_t pid_for_pidfd(int pidfd)
 	return (pid_t)-1;
 }
 
-/* kill(pid, 0): existence/permission checked, no signal sent -- the
- * [EPERM]-vs-[ESRCH] distinction sched.c's process_exists() wants.
- * pidfd_open(2) does NOT perform this same up-front permission check (a
- * real check happens later, at signal-send time), so this probe is still
- * needed even once the caller goes on to open a pidfd. */
-static int probe_pid(pid_t pid)
-{
-	long ret = syscall(SYS_kill, (long)pid, 0L);
-	if (is_sys_error(ret)) return ((int)-ret == EPERM) ? EPERM : ESRCH;
-	return 0;
-}
-
 void __plat_yield(void)
 {
 	syscall(SYS_sched_yield);
 }
 
-/* Common to both open functions: probe (when `checked`), then
- * pidfd_open(2) for a real, closeable handle, boxed fd+1 like any other
- * Linux fd and recorded in the pid side table for the priority functions
- * below. */
-static int open_process(pid_t pid, int checked, __plat_handle_t *out)
-    __attribute__((nonnull(3)));
-static int open_process(pid_t pid, int checked, __plat_handle_t *out) // NOLINT(bugprone-easily-swappable-parameters) -- process ID and validation flag have distinct roles
+int __plat_process_exists_checked(pid_t pid)
 {
-	long fd;
-	if (checked) {
-		int e = probe_pid(pid);
-		if (e) { errno = e; return -1; }
-	}
-	fd = syscall(SYS_pidfd_open, (long)pid, 0L);
-	if (is_sys_error(fd)) { errno = checked ? (int)-fd : ESRCH; return -1; }
-	record_pidfd_pid((int)fd, pid);
-	*out = box_fd((int)fd);
-	return 0;
-}
+	long fd = syscall(SYS_pidfd_open, (long)pid, 0L);
+	long result;
 
-int __plat_process_open_checked(pid_t pid, __plat_handle_t *out)
-{
-	return open_process(pid, 1, out);
+	if (is_sys_error(fd)) { errno = (int)-fd; return 0; }
+	/* The descriptor binds the permission and liveness check to the same
+	 * process. This short-lived query never enters the priority side table. */
+	result = syscall(SYS_pidfd_send_signal, fd, 0L, 0L, 0L);
+	syscall(SYS_close, fd);
+	if (is_sys_error(result)) {
+		errno = result == -EPERM ? EPERM : ESRCH;
+		return 0;
+	}
+	return 1;
 }
 
 void __plat_process_open_release(__plat_handle_t h)
@@ -294,10 +274,10 @@ void __plat_process_open_release(__plat_handle_t h)
 
 int __plat_process_open(pid_t pid, __plat_handle_t *out)
 {
-	/* Not checked with a separate kill(pid, 0) probe first: this contract
-	 * reports [ESRCH] uniformly for every failure anyway, and
-	 * pidfd_open(2)'s own failure already gives exactly that answer. */
-	if (open_process(pid, 0, out) < 0) { errno = ESRCH; return -1; }
+	long fd = syscall(SYS_pidfd_open, (long)pid, 0L);
+	if (is_sys_error(fd)) { errno = ESRCH; return -1; }
+	record_pidfd_pid((int)fd, pid);
+	*out = box_fd((int)fd);
 	return 0;
 }
 
