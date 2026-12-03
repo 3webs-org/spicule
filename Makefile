@@ -1098,13 +1098,13 @@ TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 # on). The Linux fixtures' dep, needs and ctor sources are reused as is.
 DLFIX_CC = $(CC) $(CFLAGS_C99FSE) $(TEST_STD) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include \
 	-dynamiclib -nostdlib -Llib -lSystem
-DLFIX_DARWIN = dlfix_dep dlfix_needs dlfix_ctor dlfix_tls dlfix_host dlfix_host_chained dlfix_dep_rpath dlfix_rpath dlfix_weak
+DLFIX_DARWIN = dlfix_dep dlfix_needs dlfix_ctor dlfix_tls dlfix_host dlfix_host_chained dlfix_dep_rpath dlfix_rpath dlfix_weak dlfix_reentry
 
 obj/test/dlfix_dep.dylib obj/test/dlfix_ctor.dylib: obj/test/%.dylib: $(srcdir)/test/dl-linux-fixtures/%.c $(ALL_LIBS) | obj/test
 	$(DLFIX_CC) -install_name @loader_path/$(@F) -o $@.tmp $< && mv -f $@.tmp $@
 obj/test/dlfix_tls.dylib: $(srcdir)/test/dl-darwin-fixtures/dlfix_tls.c $(ALL_LIBS) | obj/test
 	$(DLFIX_CC) -install_name @loader_path/$(@F) -o $@.tmp $< && mv -f $@.tmp $@
-obj/test/dlfix_weak.dylib: $(srcdir)/test/dl-darwin-fixtures/dlfix_weak.c $(ALL_LIBS) | obj/test
+obj/test/dlfix_weak.dylib obj/test/dlfix_reentry.dylib: obj/test/%.dylib: $(srcdir)/test/dl-darwin-fixtures/%.c $(ALL_LIBS) | obj/test
 	$(DLFIX_CC) -undefined dynamic_lookup -install_name @loader_path/$(@F) -o $@.tmp $< && mv -f $@.tmp $@
 obj/test/dlfix_needs.dylib: $(srcdir)/test/dl-linux-fixtures/dlfix_needs.c obj/test/dlfix_dep.dylib | obj/test
 	$(DLFIX_CC) -install_name @loader_path/$(@F) -o $@.tmp $< obj/test/dlfix_dep.dylib && mv -f $@.tmp $@

@@ -7,9 +7,9 @@
  * the Linux fixtures' plain C sources, built next to this program by the
  * Makefile's PLATFORM=darwin rules and found through argv[0].
  *
- * This program exports host_value() and host_note_unload() for
- * dlfix_host's flat-namespace imports: an executable's export trie lists
- * every global it defines.
+ * This program exports host_value(), host_note_unload() and
+ * host_reentry_path() for the fixtures' flat-namespace imports. The
+ * executable's export trie lists every global it defines.
  */
 #include <dlfcn.h>
 #include <pthread.h>
@@ -27,10 +27,12 @@ typedef long (*lfnptr0)(void);
 typedef void **(*fnptr_voidpp0)(void);
 
 static char dir[4096];
+static char reentry_path[4096 + 64];
 static int unloads;
 
 int host_value(void) { return 2; }
 void host_note_unload(void) { unloads++; }
+const char *host_reentry_path(void) { return reentry_path; }
 
 static void *open_fixture(const char *name)
 {
@@ -142,6 +144,24 @@ static void test_constructor(void)
 	CHECK(dlclose(h2) == 0);
 }
 
+/* The fixture's initializer loads, looks up and closes another image
+ * before the original dlopen returns. A non-recursive lock deadlocks. */
+static void test_reentrant_constructor(void)
+{
+	void *h;
+	fnptr0 answer;
+
+	snprintf(reentry_path, sizeof reentry_path, "%s/dlfix_dep.dylib", dir);
+	alarm(10);
+	h = open_fixture("dlfix_reentry.dylib");
+	alarm(0);
+	CHECK(h != NULL);
+	if (!h) return;
+	answer = (fnptr0)dlsym(h, "reentry_answer");
+	CHECK(answer && answer() == 55);
+	CHECK(dlclose(h) == 0);
+}
+
 /* relro_fp is a fixed-up const pointer in __DATA_CONST, which the loader
  * must leave read-only: a forked child's write to it has to fault. */
 static void test_data_const_read_only(void)
@@ -218,6 +238,29 @@ static void test_thread_locals(void)
 	CHECK(dlclose(t1) == 0);
 }
 
+/* More than sixteen live registrations force the module registry and
+ * the main thread's block vector to grow. The old blocks must survive. */
+static void test_thread_local_registry_growth(void)
+{
+	enum { instances = 24 };
+	void *handles[instances] = {0};
+	fnptr0 counters[instances];
+	size_t i, opened;
+
+	for (i = 0; i < instances; i++) {
+		handles[i] = open_fixture("dlfix_tls.dylib");
+		if (!handles[i]) break;
+		counters[i] = (fnptr0)dlsym(handles[i], "bump_tls_counter");
+		if (!counters[i]) break;
+		CHECK(counters[i]() == 1);
+	}
+	opened = i;
+	CHECK(opened == instances);
+	for (i = 0; i < opened; i++) CHECK(counters[i]() == 2);
+	for (i = 0; i < instances; i++)
+		if (handles[i]) CHECK(dlclose(handles[i]) == 0);
+}
+
 int main(int argc, char **argv)
 {
 	const char *slash = argc > 0 ? strrchr(argv[0], '/') : NULL;
@@ -233,7 +276,9 @@ int main(int argc, char **argv)
 	test_failures();
 	test_main_handle();
 	test_constructor();
+	test_reentrant_constructor();
 	test_thread_locals();
+	test_thread_local_registry_growth();
 	test_data_const_read_only();
 	printf("%s\n", fails ? "posix-dl-darwin: FAIL" : "posix-dl-darwin: PASS");
 	return fails != 0;
