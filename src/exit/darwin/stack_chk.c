@@ -19,15 +19,17 @@
 #include "darwin/kern.h"
 #include "darwin/abi.h"
 
-unsigned long __stack_chk_guard = 0x5350494355ul;
+/* Clang-generated code names these Mach-O symbols directly. */
+unsigned long stack_guard __asm__("___stack_chk_guard") = 0x5350494355ul;
+_Noreturn void stack_check_failure(void) __asm__("___stack_chk_fail");
 
 void __darwin_stack_chk_init(void)
 {
 	unsigned long g = 0;
-	if (__k_getentropy(&g, sizeof g) == 0 && g) __stack_chk_guard = g;
+	if (__k_getentropy(&g, sizeof g) == 0 && g) stack_guard = g;
 }
 
-_Noreturn void __stack_chk_fail(void)
+_Noreturn void stack_check_failure(void)
 {
 	static const char msg[] = "spicule: stack smashing detected\n";
 	__k_write(2, msg, sizeof msg - 1);
