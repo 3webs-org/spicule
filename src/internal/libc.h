@@ -1180,7 +1180,7 @@ int __sig_disposition_is_default(int sig)
 int __sig_consume_child_stop(int pid);
 void __sigchld_job_control(struct __child *, int sig);
 void __sig_pending_reset_after_fork(void);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 /* RuntimeData inherits the REAL absolute deadline and the remaining
  * budgets of the two CPU timers; a replacement has fresh CPU counters. */
 struct __itimer_exec_schedule {

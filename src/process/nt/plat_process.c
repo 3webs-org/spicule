@@ -614,6 +614,11 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	image.directory.Length = (USHORT)curlen;
 	image.directory.MaximumLength = sizeof curbuf;
 
+#ifdef _SPICULE_NATIVE_BUILD
+	/* The sanitizer shim starts a host executable without RuntimeData. */
+	(void)replace;
+	pid = launch_image(&image, wenv, std, out_process, out_usage, 0);
+#else
 	if (replace) {
 		struct __itimer_exec_state timer;
 		/* No observer can change or consume the schedule between its
@@ -628,6 +633,7 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	} else {
 		pid = launch_image(&image, wenv, std, out_process, out_usage, 0);
 	}
+#endif
 
 out:
 	__ntpath_free(&np);

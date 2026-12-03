@@ -1154,7 +1154,7 @@ static int pending_timer_index(int timerid)
 	return -1;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 uint32_t __sig_itimer_exec_flags(int sig)
 {
 	uint32_t flags = 0;

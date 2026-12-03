@@ -17,7 +17,7 @@
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
 #include <time.h>
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 #include <sys/time.h>
 #include <unistd.h>
 #include "plat_unistd.h"
@@ -63,7 +63,7 @@ static struct posix_timer timers[TIMER_MAX] SPICULE_GUARDED_BY(__spicule_sig_loc
 static int manager_started SPICULE_GUARDED_BY(__spicule_sig_lock_token);
 static __plat_handle_t manager_wake SPICULE_GUARDED_BY(__spicule_sig_lock_token);
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 /* alarm() and ITIMER_REAL share one schedule. Preserve alarm()'s APC
  * wake of alertable waits, including waits not registered for the
  * process queue. setitimer()/ualarm() use the signal manager. */
@@ -236,7 +236,7 @@ static long long timer_expire(struct posix_timer *timer, long long now)
 	return expirations;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 /* Process CPU is measured in 100 ns units. Sleeping advances the
  * deadlines only by CPU actually consumed by the process. */
 static int cpu_itimer_ticks(long long *user, long long *total)
@@ -379,7 +379,7 @@ static void timer_manager(void)
 #endif
 			if (!nearest || left < nearest) nearest = left;
 		}
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 		if (!real_timer_apc && real_timer.due) {
 			long long now = timer_clock_ticks(&real_timer);
 			long long left;
@@ -609,7 +609,7 @@ int timer_delete(timer_t id)
 	return 0;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 static struct posix_timer *itimer_schedule(int which)
     SPICULE_REQUIRES(__spicule_sig_lock_token);
 static struct posix_timer *itimer_schedule(int which)
@@ -894,7 +894,7 @@ void __timer_reinit_after_fork(void)
 	memset(timers, 0, sizeof timers);
 	manager_started = 0;
 	manager_wake = __PLAT_HANDLE_NULL;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 	real_timer = (struct posix_timer){ .clock = CLOCK_MONOTONIC };
 	virtual_timer = (struct posix_timer){0};
 	prof_timer = (struct posix_timer){0};

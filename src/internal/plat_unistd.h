@@ -39,7 +39,7 @@ long long __plat_time_now(void);
 /* Arm or withdraw the process-wide native alarm. On NT the callback
  * enters timer.c's shared ITIMER_REAL state with the supplied generation,
  * and programming the non-inheritable timer requires the signal lock. */
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 #include "thread_annotations.h"
 #ifdef SPICULE_LOCKSET_ANALYSIS
 extern __spicule_lock_capability __spicule_sig_lock_token;
