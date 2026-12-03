@@ -1168,6 +1168,17 @@ obj/test/posix-aio-signal.exe: $(srcdir)/test/aio-signal-fixture-src/main.c obj/
 -include obj/test/signal-wait-backend.d obj/test/select-signal-backend.d obj/test/aio-wait-backend.d
 endif
 
+# The test-only PE entry configures an isolated startup input, then calls
+# the regular NT CRT entry compiled under a different symbol.
+ifeq ($(PLATFORM),nt)
+TEST_EXES += obj/test/crt-environment.exe
+obj/test/crt-environment-crt1.o: $(srcdir)/crt/crt1.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D_start=__crt_environment_real_start -c -o $@ $<
+obj/test/crt-environment.exe: $(srcdir)/test/crt-environment-fixture-src/main.c obj/test/crt-environment-crt1.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ obj/test/crt-environment-crt1.o $< -Llib $(TESTPROG_LIBS)
+-include obj/test/crt-environment-crt1.d
+endif
+
 # Use the production scheduler with the native scheduling entries renamed
 # to drive the exact boundary between a successful syscall and state update.
 ifneq ($(filter darwin linux,$(PLATFORM)),)
