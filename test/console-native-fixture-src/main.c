@@ -133,8 +133,8 @@ int main(int argc, char **argv)
 	struct sender sender = {0};
 	DWORD processes[2], count, mode;
 	pthread_t thread;
-	int result, wait_result, error, handled_before_drain, status = 1;
-	unsigned long caught_before, caught_after;
+	int result, wait_result, error, handled_before_drain, drain_error;
+	int status = 1;
 	char buffer[32] = {0};
 	FILE *log;
 
@@ -167,9 +167,6 @@ int main(int argc, char **argv)
 
 	action.sa_handler = record_interrupt;
 	if (sigemptyset(&action.sa_mask) || sigaction(SIGINT, &action, NULL)) goto out;
-	__sig_lock();
-	caught_before = __sig_caught_count();
-	__sig_unlock();
 	if (clock_gettime(CLOCK_MONOTONIC, &start) || pthread_create(&thread, NULL, send_control_event, &sender))
 		goto out;
 	fprintf(log, "waiting mode=%s isatty=%d\n", argv[1], isatty(STDIN_FILENO));
@@ -181,25 +178,30 @@ int main(int argc, char **argv)
 	error = errno;
 	handled_before_drain = interrupts;
 	if (clock_gettime(CLOCK_MONOTONIC, &end)) goto out;
-	__sig_lock();
-	caught_after = __sig_caught_count();
-	__sig_unlock();
-	fprintf(log, "wait_result=%d errno=%d elapsed_ms=%lld caller_handlers=%d process_handlers=%lu first_byte=%u\n",
+	fprintf(log, "wait_result=%d errno=%d elapsed_ms=%lld caller_handlers=%d first_byte=%u\n",
 	        result, error, elapsed_ms(&start, &end), handled_before_drain,
-	        caught_after - caught_before, (unsigned char)buffer[0]);
+	        (unsigned char)buffer[0]);
 
 	/* Reveal a queued interrupt after a canonical read returns. */
 	errno = 0;
 	result = select(0, NULL, NULL, NULL, &poll);
-	fprintf(log, "drain_result=%d errno=%d caller_handlers=%d\n", result, errno, interrupts);
+	drain_error = errno;
+	fprintf(log, "drain_result=%d errno=%d caller_handlers=%d\n", result, drain_error, interrupts);
 	if (pthread_join(thread, NULL)) goto out;
 	fprintf(log, "generate_error=%lu key_error=%lu\n",
 	        (unsigned long)sender.generate_error, (unsigned long)sender.key_error);
 	if (sender.generate_error || sender.key_error) goto out;
 
-	/* A canonical read still using direct NtReadFile is a diagnostic
-	 * outcome. Only the newly supported multiplexed wait is a pass gate. */
-	status = sender.canonical || (wait_result == -1 && error == EINTR && handled_before_drain == 1) ? 0 : 1;
+	/* Canonical input is still read by the native line editor. The
+	 * wait after the line arrives must consume the pending interrupt. */
+	if (sender.canonical) {
+		if (wait_result > 0 && buffer[0] == 'x' && !handled_before_drain &&
+		    result == -1 && drain_error == EINTR && interrupts == 1)
+			status = 0;
+	} else if (wait_result == -1 && error == EINTR && handled_before_drain == 1 &&
+		   result == 0 && interrupts == 1) {
+		status = 0;
+	}
 out:
 	fclose(log);
 	return status;

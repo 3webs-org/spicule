@@ -455,7 +455,7 @@ jobs:
         with:
           name: native-console-diagnostic
           path: console-diagnostic
-      - name: Run isolated native console diagnostic
+      - name: Assert isolated native console behavior
         if: matrix.kernel32 == 'yes'
         shell: pwsh
         run: ./tools/run-console-native.ps1 -Executable console-diagnostic/console-native.exe -RequireConsole
