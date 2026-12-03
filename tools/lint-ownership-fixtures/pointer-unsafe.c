@@ -303,3 +303,40 @@ int union_member_at_unproved_index(struct union_record *record, int index)
 	if (!record) return 0;
 	return record[index].payload.second; /* ownership-expect: pointer-extent */
 }
+
+tokdef fixture_counted_bytes l_unlimited implicit_drop extent_at_least zero_vacuous;
+
+int vacuous_span_read(const char *s withtok(fixture_counted_bytes(limit)),
+                      size_t limit)
+{
+	if (limit) return 0;
+	return s[0]; /* ownership-expect: pointer-null */
+}
+
+int overwritten_span_count(const char *s withtok(fixture_counted_bytes(limit)),
+                           size_t limit)
+{
+	limit = 1;
+	return limit ? s[0] : 0; /* ownership-expect: pointer-null */
+}
+
+int different_span_carrier(const char *s withtok(fixture_counted_bytes(limit)),
+                           size_t limit, const char *other)
+{
+	(void)s;
+	return limit ? other[0] : 0; /* ownership-expect: pointer-null */
+}
+
+int overwritten_span_carrier(const char *s withtok(fixture_counted_bytes(limit)),
+                             size_t limit)
+{
+	s = 0;
+	return limit ? s[0] : 0; /* ownership-expect: pointer-null */
+}
+
+int overwritten_asm_span_carrier(
+    const char *s withtok(fixture_counted_bytes(limit)), size_t limit)
+{
+	__asm__ volatile ("" : "=r"(s) : "0"((const char *)0));
+	return limit ? s[0] : 0; /* ownership-expect: pointer-null */
+}

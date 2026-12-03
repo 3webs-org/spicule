@@ -4813,10 +4813,64 @@ public:
     return State->isNonNull(Value).isConstrainedTrue();
   }
 
+  /* In the top analysis frame Clang gives each unmodified parameter
+   * a SymbolRegionValue tied to its own entry slot. A local store or
+   * unknown write changes that identity, even when the new value is
+   * constrained on this path. */
+  static std::optional<SVal> entryParameterValue(const ParmVarDecl *Param,
+                                                 const StackFrameContext *Frame,
+                                                 ProgramStateRef State) {
+    Loc Slot = State->getLValue(Param, Frame);
+    SVal Value = State->getSVal(Slot);
+    const auto *Entry = dyn_cast_or_null<SymbolRegionValue>(Value.getAsSymbol());
+    if (!Entry || Entry->getRegion() != Slot.getAsRegion())
+      return std::nullopt;
+    return Value;
+  }
+
+  static bool parameterSpanProvesNonNull(const Expr *Pointer,
+                                         CheckerContext &C) {
+    const auto *Frame =
+        dyn_cast<StackFrameContext>(C.getLocationContext());
+    const auto *Function =
+        Frame ? dyn_cast<FunctionDecl>(Frame->getDecl()) : nullptr;
+    const auto *Named = dyn_cast<DeclRefExpr>(Pointer->IgnoreParenImpCasts());
+    const auto *Carrier = Named ? dyn_cast<ParmVarDecl>(Named->getDecl())
+                                : nullptr;
+    if (!Function || !Frame->inTopFrame() || !Carrier ||
+        Carrier->getDeclContext() != Function)
+      return false;
+    unsigned Index = Carrier->getFunctionScopeIndex();
+    ProgramStateRef State = C.getState();
+    if (!entryParameterValue(Carrier, Frame, State))
+      return false;
+    for (const FunctionDecl *Redecl : Function->redecls()) {
+      if (Index >= Redecl->getNumParams())
+        continue;
+      for (const AnnotateAttr *Attr :
+           Redecl->getParamDecl(Index)->specific_attrs<AnnotateAttr>()) {
+        auto Span = spicule::algebra::requiredSpanCountParameter(
+            *Redecl, Attr->getAnnotation());
+        if (!Span)
+          continue;
+        const auto *Count =
+            Function->getParamDecl(Span->Count->getFunctionScopeIndex());
+        auto Value = entryParameterValue(Count, Frame, State);
+        auto Positive = Value && State->isNull(*Value).isConstrainedFalse()
+                            ? spicule::algebra::ProofStatus::Proved
+                            : spicule::algebra::ProofStatus::Unproved;
+        if (spicule::algebra::requiredSpanProvesNonNull(Span->Sort, Positive))
+          return true;
+      }
+    }
+    return false;
+  }
+
   static bool pointerProvenNonNull(const Expr *Pointer, CheckerContext &C) {
     return isAlwaysNonNullGlobal(Pointer) ||
            valueProvenNonNull(C.getSVal(nonNullEvalExpr(Pointer)),
-                              C.getState());
+                              C.getState()) ||
+           parameterSpanProvesNonNull(Pointer, C);
   }
 
   void checkPointerExpression(const Expr *Pointer, const Stmt *Dereference,
