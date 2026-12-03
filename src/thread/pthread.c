@@ -165,6 +165,8 @@ static void finish(struct __pthread *self, void *result)
 	}
 }
 
+#if defined(_WIN32) || defined(__APPLE__)
+/* The Linux backend does not queue APCs. */
 static void replay_early_signals(struct __pthread *self) __attribute__((nonnull(1)));
 static void replay_early_signals(struct __pthread *self)
 {
@@ -179,6 +181,7 @@ static void replay_early_signals(struct __pthread *self)
 		}
 	}
 }
+#endif
 
 static unsigned __PLAT_APC_CALL thread_entry(void *argument)
     __attribute__((nonnull(1)));
@@ -194,7 +197,9 @@ static unsigned __PLAT_APC_CALL thread_entry(void *argument)
 	__pthread_self_control = self;
 	__sig_current_mask_install(&self->sigmask);
 	__pthread_apc_set_ready(self, 1);
+#if defined(_WIN32) || defined(__APPLE__)
 	replay_early_signals(self);
+#endif
 	result = self->start(self->argument);
 	finish(self, result);
 	__plat_thread_tls_release();
