@@ -251,6 +251,9 @@ jobs:
       - name: Verify FILE lock and cancellation safety
         timeout-minutes: 2
         run: make check-stdio-lock-safety
+      - name: Verify Darwin thread clock Mach send-right lifetime
+        timeout-minutes: 2
+        run: make check-darwin-clock-rights
       - name: Build tests
         run: make -j"$(sysctl -n hw.ncpu)" test-exes
       - name: Run tests
