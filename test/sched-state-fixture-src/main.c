@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: (C) 2026 Gavin John
  * SPDX-License-Identifier: GPL-3.0-or-later */
 
+#define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <sched.h>
 #include <stdio.h>
@@ -9,6 +10,22 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifdef _WIN32
+#include <spawn.h>
+#include <string.h>
+#include "nt.h"
+extern char **environ;
+#endif
+
+static void require(int condition, const char *reason)
+{
+	if (!condition) {
+		fprintf(stderr, "sched state: %s\n", reason);
+		exit(1);
+	}
+}
+
+#ifndef _WIN32
 enum interleaving {
 	NO_CHANGE,
 	UPDATE_PRIORITY,
@@ -18,14 +35,6 @@ enum interleaving {
 
 static enum interleaving interleaving;
 static int native_policy = SCHED_OTHER;
-
-static void require(int condition, const char *reason)
-{
-	if (!condition) {
-		fprintf(stderr, "sched state: %s\n", reason);
-		exit(1);
-	}
-}
 
 int sched_fixture_native_get(pid_t pid)
 {
@@ -65,6 +74,8 @@ int sched_fixture_native_set(pid_t pid, int policy, const struct sched_param *pa
 	return 0;
 }
 
+#endif
+
 /* The scheduler must never borrow a child-table entry. Only its own
  * production translation unit is redirected here. */
 struct __child;
@@ -75,6 +86,106 @@ struct __child *sched_fixture_child_find(int pid)
 	return NULL;
 }
 
+#ifdef _WIN32
+#define CHILD_ROLE "--sched-state-child"
+
+static ULONG child_handle_count(HANDLE observer)
+{
+	OBJECT_BASIC_INFORMATION info = {0};
+	require(NT_SUCCESS(NtQueryObject(observer, ObjectBasicInformation,
+	    &info, sizeof info, NULL)), "could not read the child's native handle count");
+	return info.HandleCount;
+}
+
+static HANDLE open_child_observer(pid_t child)
+{
+	OBJECT_ATTRIBUTES attributes;
+	CLIENT_ID id;
+	HANDLE handle = NULL;
+
+	InitializeObjectAttributes(&attributes, NULL, 0, NULL, NULL);
+	id.UniqueProcess = (HANDLE)(ULONG_PTR)child;
+	id.UniqueThread = NULL;
+	require(NT_SUCCESS(NtOpenProcess(&handle, PROCESS_QUERY_INFORMATION | SYNCHRONIZE,
+	    &attributes, &id)), "could not open the independent child observer");
+	return handle;
+}
+
+static void test_dead_child(pid_t child, HANDLE observer)
+{
+	ULONG before = child_handle_count(observer);
+
+	for (int n = 0; n < 16; n++)
+		require(sched_getscheduler(child) == -1 && errno == ESRCH,
+		    "scheduler accepted an exited child");
+	require(child_handle_count(observer) == before, "exited process query leaked a handle");
+}
+
+static void child_pipe(posix_spawn_file_actions_t *actions, int read_end,
+                       int write_end, int target)
+{
+	int source = target == STDIN_FILENO ? read_end : write_end;
+	int unused = target == STDIN_FILENO ? write_end : read_end;
+
+	require(posix_spawn_file_actions_addclose(actions, unused) == 0,
+	    "could not close unused child pipe end");
+	if (source != target) {
+		require(posix_spawn_file_actions_adddup2(actions, source, target) == 0,
+		    "could not set a child pipe descriptor");
+		require(posix_spawn_file_actions_addclose(actions, source) == 0,
+		    "could not close extra child pipe descriptor");
+	}
+}
+
+static void test_child_existence(char *self)
+{
+	char *child_args[] = {self, CHILD_ROLE, NULL};
+	struct sched_param param = { .sched_priority = 1 };
+	struct sched_param observed;
+	posix_spawn_file_actions_t actions;
+	LARGE_INTEGER timeout = -150000000LL;
+	ULONG before;
+	HANDLE observer, duplicate = NULL;
+	int gate[2], ready[2], status;
+	char byte;
+	pid_t child;
+
+	require(pipe(gate) == 0 && pipe(ready) == 0, "could not create child handshake");
+	require(posix_spawn_file_actions_init(&actions) == 0, "could not initialize spawn actions");
+	child_pipe(&actions, gate[0], gate[1], STDIN_FILENO);
+	child_pipe(&actions, ready[0], ready[1], STDOUT_FILENO);
+	require(posix_spawn(&child, self, &actions, NULL, child_args, environ) == 0,
+	    "could not spawn the child");
+	require(posix_spawn_file_actions_destroy(&actions) == 0, "could not destroy spawn actions");
+	require(close(gate[0]) == 0 && close(ready[1]) == 0, "could not close unused parent pipe ends");
+	require(read(ready[0], &byte, 1) == 1 && byte == 'r' && close(ready[0]) == 0,
+	    "child did not reach its gate");
+
+	observer = open_child_observer(child);
+	before = child_handle_count(observer);
+	require(NT_SUCCESS(NtDuplicateObject(NtCurrentProcess(), observer, NtCurrentProcess(),
+	    &duplicate, 0, 0, DUPLICATE_SAME_ACCESS)), "could not duplicate the observer handle");
+	require(child_handle_count(observer) == before + 1, "observer did not detect an extra native handle");
+	require(NT_SUCCESS(NtClose(duplicate)) && child_handle_count(observer) == before,
+	    "observer handle count did not balance");
+	require(sched_setscheduler(child, SCHED_SPORADIC, &param) == 0, "scheduler rejected a live child");
+	for (int n = 0; n < 16; n++) {
+		require(sched_getscheduler(child) == SCHED_SPORADIC, "could not read live child's policy");
+		require(sched_getparam(child, &observed) == 0 && observed.sched_priority == 1,
+		    "could not read live child's priority");
+	}
+	require(child_handle_count(observer) == before, "live process query leaked a handle");
+
+	require(write(gate[1], "x", 1) == 1 && close(gate[1]) == 0, "could not release the child");
+	require(NtWaitForSingleObject(observer, 0, &timeout) == STATUS_SUCCESS,
+	    "child did not exit while retained by the observer");
+	test_dead_child(child, observer);
+	require(waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+	    WEXITSTATUS(status) == 0, "could not reap the child");
+	test_dead_child(child, observer);
+	require(NT_SUCCESS(NtClose(observer)), "could not close the independent child observer");
+}
+#else
 static void test_child_existence(void)
 {
 	int ready[2];
@@ -100,8 +211,21 @@ static void test_child_existence(void)
 	    errno == ESRCH, "scheduler accepted a reaped child");
 }
 
-int main(void)
+#endif
+
+int main(int argc, char **argv)
 {
+#ifdef _WIN32
+	if (argc == 2 && strcmp(argv[1], CHILD_ROLE) == 0) {
+		char byte;
+		return write(STDOUT_FILENO, "r", 1) == 1 &&
+		       read(STDIN_FILENO, &byte, 1) == 1 && byte == 'x' ? 0 : 1;
+	}
+	test_child_existence(argv[0]);
+	puts("sched state: NT live, exited and reaped queries balanced native handles");
+#else
+	(void)argc;
+	(void)argv;
 	struct sched_param normal = { .sched_priority = 0 };
 	struct sched_param synthetic = { .sched_priority = 1 };
 	struct sched_param observed;
@@ -136,5 +260,6 @@ int main(void)
 
 	test_child_existence();
 	puts("sched state interleavings and child existence passed");
+#endif
 	return 0;
 }
