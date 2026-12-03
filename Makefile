@@ -1184,6 +1184,20 @@ obj/test/posix-pthread-apc-startup.exe: $(srcdir)/test/pthread-apc-startup-fixtu
 -include obj/test/pthread-apc-startup-pthread.d obj/test/pthread-apc-startup-backend.d
 endif
 
+# Use the production scheduler with the native scheduling entries renamed
+# to drive the exact boundary between a successful syscall and state update.
+ifneq ($(filter darwin linux,$(PLATFORM)),)
+TEST_EXES += obj/test/posix-sched-state.exe
+
+obj/test/sched-state-backend.o: $(srcdir)/src/misc/sched.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_sched_setscheduler=sched_fixture_native_set -D__plat_sched_getscheduler=sched_fixture_native_get -c -o $@ $<
+
+obj/test/posix-sched-state.exe: $(srcdir)/test/sched-state-fixture-src/main.c obj/test/sched-state-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/sched-state-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/sched-state-backend.d
+endif
+
 # test-exes: build every test PE, run none of them.  Same prerequisite
 # list `check` has, minus the running -- so it also drags in the plugin
 # DLLs (obj/test/rpath-plugin.dll, and delayall-plugin.dll where
