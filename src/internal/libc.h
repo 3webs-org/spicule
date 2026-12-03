@@ -1179,7 +1179,8 @@ void __sig_queue_timer_signal(const void *info) __attribute__((nonnull(1)))
     SPICULE_REQUIRES(__spicule_sig_lock_token);
 void __sig_discard_timer_signal(int timerid)
     SPICULE_REQUIRES(__spicule_sig_lock_token);
-int __timer_accept_signal(int timerid, int signo, int overrun);
+int __timer_accept_signal(int timerid, int signo, int overrun)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
 void __timer_reinit_after_fork(void);
 void __mman_reset_after_fork(void);
 int __mman_fault_is_object_error(const void *);
