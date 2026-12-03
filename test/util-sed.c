@@ -277,6 +277,13 @@ static void test_hold_space_roundtrip(void)
 	check_sed(argv, "first\n");
 }
 
+static void test_exchange_empty_hold_space(void)
+{
+	char *argv[] = { (char *)"sed", (char *)"-n", (char *)"x;/^$/p;x;p", (char *)"scratch/h2", 0 };
+	make_file("scratch/h2", "original\n");
+	check_sed(argv, "\noriginal\n");
+}
+
 /* ==== y/// transliteration =================================================== */
 
 static void test_y_translit(void)
@@ -416,6 +423,7 @@ int main(int argc, char **argv)
 	test_delete();
 	test_multi_dash_e();
 	test_hold_space_roundtrip();
+	test_exchange_empty_hold_space();
 	test_y_translit();
 	test_a_i_c_text();
 	test_c_text();
