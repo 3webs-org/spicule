@@ -53,7 +53,8 @@
 #include <stdio.h>
 #include <time.h>
 
-static int send_all(int fd, const char *buf, size_t len)
+static int send_all(int fd, const char *buf withtok(readable_span(len)),
+                    size_t len)
 {
 	size_t off = 0;
 	ssize_t n;
