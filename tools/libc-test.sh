@@ -262,31 +262,35 @@ else
 	MATH_SRC=""
 fi
 
-# Execute Wine's fork/destructor test alone after all other runners finish.
+# Wine can stall during fork while parallel test processes are starting.
+# Keep affected cases out of the parallel batch and run them one at a time.
 # The NUL-delimited work list keeps each executable path as one argument.
 dispatch_cases() {
 	dispatch_runner=$1
 	shift
-	dispatch_serial=
 	dispatch_count=0
 	: > "$W/parallel-cases"
 	for dispatch_exe do
-		if [ "$SPICULE_TEST_RUNTIME" = wine ] &&
-		   [ "${dispatch_exe##*/}" = pthread_exit-dtor.exe ]; then
-			dispatch_serial=$dispatch_exe
-		else
-			printf '%s\0' "$dispatch_exe" >> "$W/parallel-cases"
-			dispatch_count=$((dispatch_count + 1))
+		shift
+		if [ "$SPICULE_TEST_RUNTIME" = wine ]; then
+			case "${dispatch_exe##*/}" in
+				fflush-exit.exe|pthread_exit-dtor.exe)
+					set -- "$@" "$dispatch_exe"
+					continue ;;
+			esac
 		fi
+		printf '%s\0' "$dispatch_exe" >> "$W/parallel-cases"
+		dispatch_count=$((dispatch_count + 1))
 	done
 	echo "libc-test: running $dispatch_count built test(s) with $LIBC_TEST_JOBS worker(s) ..." >&2
 	if [ "$dispatch_count" -ne 0 ]; then
-		xargs -0 -P "$LIBC_TEST_JOBS" -I{} sh "$dispatch_runner" {} < "$W/parallel-cases"
+		xargs -0 -P "$LIBC_TEST_JOBS" -I{} sh "$dispatch_runner" {} < "$W/parallel-cases" || return
 	fi
-	if [ -n "$dispatch_serial" ]; then
-		echo "libc-test: running pthread_exit-dtor after the parallel workers ..." >&2
-		sh "$dispatch_runner" "$dispatch_serial"
-	fi
+	for dispatch_exe do
+		dispatch_name=${dispatch_exe##*/}
+		echo "libc-test: running ${dispatch_name%.exe} after the parallel workers ..." >&2
+		sh "$dispatch_runner" "$dispatch_exe" || return
+	done
 }
 
 # -------------------------------------------------------------- selftest
@@ -333,9 +337,12 @@ if [ "${1:-}" = "--selftest" ]; then
 	cat > "$W/schedule-probe" <<'PROBE'
 #!/bin/sh
 case "$1" in
-	"case dir/pthread_exit-dtor.exe")
+	"case dir/fflush-exit.exe")
 		[ -f "$W/first.done" ] && [ -f "$W/second.done" ] || exit 1
-		echo isolated >> "$W/isolated.log" ;;
+		echo fflush-exit >> "$W/isolated.log" ;;
+	"case dir/pthread_exit-dtor.exe")
+		[ "$(cat "$W/isolated.log" 2>/dev/null)" = fflush-exit ] || exit 1
+		echo pthread_exit-dtor >> "$W/isolated.log" ;;
 	"case dir/first.exe") : > "$W/first.done" ;;
 	"case dir/second.exe") : > "$W/second.done" ;;
 	*) exit 1 ;;
@@ -344,12 +351,14 @@ PROBE
 	export W
 	SPICULE_TEST_RUNTIME=wine
 	LIBC_TEST_JOBS=2
-	if dispatch_cases "$W/schedule-probe" 'case dir/pthread_exit-dtor.exe' \
-	    'case dir/first.exe' 'case dir/second.exe' &&
-	   [ "$(cat "$W/isolated.log" 2>/dev/null)" = isolated ]; then
-		echo "selftest: OK -- Wine destructor case ran once after the parallel cases"
+	printf '%s\0' 'case dir/first.exe' 'case dir/second.exe' > "$W/expected-parallel-cases"
+	if dispatch_cases "$W/schedule-probe" 'case dir/fflush-exit.exe' \
+	    'case dir/first.exe' 'case dir/pthread_exit-dtor.exe' 'case dir/second.exe' &&
+	   cmp -s "$W/parallel-cases" "$W/expected-parallel-cases" &&
+	   [ "$(cat "$W/isolated.log" 2>/dev/null)" = "$(printf '%s\n' fflush-exit pthread_exit-dtor)" ]; then
+		echo "selftest: OK -- Wine fork cases ran once each in order after the parallel cases"
 	else
-		echo "selftest: FAIL -- Wine destructor case did not run alone after the parallel cases" >&2
+		echo "selftest: FAIL -- Wine fork cases did not run one at a time after the parallel cases" >&2
 		rc=1
 	fi
 	exit $rc
