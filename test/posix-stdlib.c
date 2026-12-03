@@ -560,6 +560,47 @@ static void test_mktemp(void)
 	}
 }
 
+#if defined(__APPLE__)
+static void test_mkdtemp_retries_collision(void)
+{
+	char root[] = "mkdtemp-retry-XXXXXX";
+	char name[sizeof root + sizeof "/XXXXXX"];
+	int ready[2], status;
+	int created = 0;
+	pid_t pid;
+
+	/* Seed the generator before fork. The child gets the same state,
+	 * so its first candidate will be the directory the parent creates. */
+	if (!mkdtemp(root)) { CHECK(0); return; }
+	(void)snprintf(name, sizeof name, "%s/XXXXXX", root);
+	if (pipe(ready) != 0) { CHECK(0); rmdir(root); return; }
+	pid = fork();
+	CHECK(pid >= 0);
+	if (pid == 0) {
+		char go;
+		close(ready[1]);
+		if (read(ready[0], &go, 1) != 1) _exit(2);
+		close(ready[0]);
+		if (!mkdtemp(name)) _exit(3);
+		_exit(rmdir(name) == 0 ? 0 : 4);
+	}
+	close(ready[0]);
+	if (pid > 0) {
+		created = mkdtemp(name) == name;
+		CHECK(created);
+		if (created) CHECK(write(ready[1], "x", 1) == 1);
+	}
+	close(ready[1]);
+	if (pid > 0) {
+		pid_t waited = waitpid(pid, &status, 0);
+		CHECK(waited == pid);
+		if (waited == pid) CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	}
+	if (created) CHECK(rmdir(name) == 0);
+	CHECK(rmdir(root) == 0);
+}
+#endif
+
 static void test_mkstemp_permission_bits(void)
 {
 #if SPICULE_TEST(PASS, posix_stdlib_mkstemp_owner_only_permissions)
@@ -1011,6 +1052,9 @@ int main(int argc, char **argv)
 	test_env();
 	test_mkostemp();
 	test_mktemp();
+#if defined(__APPLE__)
+	if (!SPICULE_TEST_POLICY_PROBE) test_mkdtemp_retries_collision();
+#endif
 	test_mkstemp_permission_bits();
 	test_realpath_buf();
 	test_system();
