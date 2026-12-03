@@ -218,3 +218,17 @@ int free_only_on_success(void)
 	free(s);
 	return 0;
 }
+
+/* The scanner can retain scratch storage without emitting a field. */
+struct split_scratch {
+	char *bytes withtok(heap_allocated);
+};
+int scan_field(struct split_scratch *scratch);
+void clear_scratch(struct split_scratch *scratch consume(heap_allocated));
+int release_inactive_scratch(void)
+{
+	struct split_scratch scratch = {0};
+	int active = scan_field(&scratch);
+	clear_scratch(&scratch);
+	return active;
+}

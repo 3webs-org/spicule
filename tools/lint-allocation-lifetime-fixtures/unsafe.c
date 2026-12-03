@@ -187,3 +187,17 @@ void mutable_singleton_leak(const char *path)
 	if (f != mutable_stream)
 		fclose_stub(f);
 } /* allocation-lifetime-expect: mutable global is not a singleton */
+
+/* Both allocations remain live on the success path. Reporting only the
+ * first map entry would hide the other leak and make the output unstable. */
+void two_live_allocations_leak(void)
+{
+	void *first = malloc(8);
+	void *second;
+
+	if (!first)
+		return;
+	second = malloc(16);
+	if (!second)
+		free(first);
+} /* allocation-lifetime-expect-count: 2 */

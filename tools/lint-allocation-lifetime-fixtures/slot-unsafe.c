@@ -164,3 +164,17 @@ int keep_on_success(void)
 	if (produce_on_success(&s)) return 1;
 	return 0; /* allocation-lifetime-expect: dynamic allocation is not freed before function exit */
 }
+
+/* The scanner can retain scratch storage without emitting a field. */
+struct split_scratch {
+	char *bytes withtok(heap_allocated);
+};
+int scan_field(struct split_scratch *scratch);
+void clear_scratch(struct split_scratch *scratch consume(heap_allocated));
+int leak_inactive_scratch(void)
+{
+	struct split_scratch scratch = {0};
+	int active = scan_field(&scratch);
+	if (active) clear_scratch(&scratch);
+	return active; /* allocation-lifetime-expect: inactive scan may still own scratch storage */
+}

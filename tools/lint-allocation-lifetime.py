@@ -160,16 +160,31 @@ def fixture_test(path: pathlib.Path) -> None:
                 for number, line in enumerate(source.read_text().splitlines(), 1)
                 if "allocation-lifetime-expect" in line}
     actual = {(finding.path, finding.line) for finding in findings}
+    expected_counts = {
+        (source.relative_to(ROOT).as_posix(), number): int(match[1])
+        for source in FIXTURES.glob("*.c")
+        for number, line in enumerate(source.read_text().splitlines(), 1)
+        if (match := re.search(r"allocation-lifetime-expect-count: (\d+)", line))
+    }
+    actual_counts = {
+        location: len({finding for finding in findings
+                       if (finding.path, finding.line) == location})
+        for location in expected_counts
+    }
     errors = validate_contracts(contracts, True)
     expected_contract_errors = sum(
         "allocation-contract-expect" in line
         for source in FIXTURES.glob("*.c")
         for line in source.read_text().splitlines()
     )
-    if actual != expected or len(errors) != expected_contract_errors:
+    if (actual != expected or actual_counts != expected_counts or
+            len(errors) != expected_contract_errors):
         print("lint-allocation-lifetime: fixture self-test failed", file=sys.stderr)
         print(f"  expected: {sorted(expected)}", file=sys.stderr)
         print(f"  actual:   {sorted(actual)}", file=sys.stderr)
+        if actual_counts != expected_counts:
+            print(f"  expected counts: {expected_counts}", file=sys.stderr)
+            print(f"  actual counts:   {actual_counts}", file=sys.stderr)
         print(f"  expected contract errors: {expected_contract_errors}", file=sys.stderr)
         for error in errors:
             print(f"  contract: {error}", file=sys.stderr)

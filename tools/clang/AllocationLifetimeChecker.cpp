@@ -817,9 +817,8 @@ class AllocationLifetimeChecker
     return State;
   }
 
-  void report(StringRef Reason, const Stmt *Statement, ProgramStateRef State,
-              CheckerContext &C, StringRef Allocation = StringRef()) const {
-    ExplodedNode *Node = C.generateNonFatalErrorNode(State);
+  void reportAtNode(StringRef Reason, const Stmt *Statement, ExplodedNode *Node,
+                    CheckerContext &C, StringRef Allocation) const {
     if (!Node)
       return;
     if (!BT)
@@ -834,6 +833,12 @@ class AllocationLifetimeChecker
     if (Statement)
       Report->addRange(Statement->getSourceRange());
     C.emitReport(std::move(Report));
+  }
+
+  void report(StringRef Reason, const Stmt *Statement, ProgramStateRef State,
+              CheckerContext &C, StringRef Allocation = StringRef()) const {
+    reportAtNode(Reason, Statement, C.generateNonFatalErrorNode(State), C,
+                 Allocation);
   }
 
   void reportLifecycleEvents(LifecycleEvent Events, const Stmt *Statement,
@@ -2024,6 +2029,7 @@ public:
     };
     llvm::sort(Tracked,
                [&](SymbolRef A, SymbolRef B) { return Key(A) < Key(B); });
+    ExplodedNode *LeakExit = nullptr;
     for (SymbolRef Symbol : Tracked) {
       if (!belongsToFrame(State, Symbol, C.getStackFrame()) ||
           replacedOnThisPath(State, Symbol, C) ||
@@ -2060,13 +2066,21 @@ public:
           (*Entry)->dumpToStream(Out);
           Out << " held";
         }
+      /* Reports on the same exit share the diagnostic node. Generating it
+       * again with the same state would return null after the first leak. */
+      if (!LeakExit) {
+        LeakExit = C.generateNonFatalErrorNode(State);
+        if (!LeakExit)
+          return;
+      }
       if (contains(Observation.Events, LifecycleEvent::StateUnproven))
-        report("allocation lifecycle state is not proven", Site, State, C, Slot);
+        reportAtNode("allocation lifecycle state is not proven", Site,
+                     LeakExit, C, Slot);
       else
-        report(Freer && *Freer
-                   ? "consume function exits without releasing its argument"
-                   : "dynamic allocation is not freed before function exit",
-               Site, State, C, Slot);
+        reportAtNode(Freer && *Freer
+                         ? "consume function exits without releasing its argument"
+                         : "dynamic allocation is not freed before function exit",
+                     Site, LeakExit, C, Slot);
     }
   }
 };
