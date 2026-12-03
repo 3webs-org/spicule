@@ -42,3 +42,24 @@ void macro_free_nullable(struct macro *m consume(heap_allocated))
 	free(m->body.v);
 	m->body.v = 0;
 }
+
+/* A heap object can own fields independently of its own allocation. */
+tokdef owned_record_allocated
+	dynamic_storage
+	implemented_by(heap_allocated);
+struct owned_record { void *field withtok(heap_allocated); };
+withtok(owned_record_allocated)
+struct owned_record *owned_record_create(void);
+void owned_record_free(struct owned_record *record
+	consume(owned_record_allocated) consume_allocation)
+{
+	if (!record) return;
+	free(record->field);
+	record->field = 0;
+	free(record);
+}
+
+void release_owned_record(void)
+{
+	owned_record_free(owned_record_create());
+}

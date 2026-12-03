@@ -913,10 +913,9 @@ public:
       for (const AnnotateAttr *Attribute :
            Parameter->specific_attrs<AnnotateAttr>()) {
         StringRef Family = Attribute->getAnnotation();
-        /* A struct consumer releases a container's owning fields; it is
-         * not the family's freer (the one function taking the pointer). */
+        /* Releasing only a struct's fields does not free its allocation. */
         if (!Family.consume_front("consume:") || Family.empty() ||
-            Family.contains(':') || consumesStruct(Parameter) ||
+            Family.contains(':') || !consumesAllocation(Parameter) ||
             !isDynamicStorageToken(Function->getASTContext(), Family))
           continue;
         StringRef Kind =
@@ -941,7 +940,7 @@ public:
     for (const ParmVarDecl *Parameter : Function->parameters())
       if (const IdentifierInfo *Family =
               annotationFamily(Parameter, "consume:"))
-        if (!consumesStruct(Parameter))
+        if (consumesAllocation(Parameter))
           Inputs.push_back({Family, Parameter});
     llvm::SmallVector<ProgramStateRef, 4> States{C.getState()};
     bool Changed = false;
@@ -1128,6 +1127,15 @@ public:
     return Type->isPointerType() &&
            hasOwningFields(Type->getPointeeType()) &&
            annotationFamily(Parameter, "consume:");
+  }
+
+  static bool consumesAllocation(const ParmVarDecl *Parameter) {
+    if (!consumesStruct(Parameter))
+      return true;
+    for (const AnnotateAttr *Attribute : Parameter->specific_attrs<AnnotateAttr>())
+      if (Attribute->getAnnotation() == "consume_allocation")
+        return true;
+    return false;
   }
 
   static void consumedSlots(const CallEvent &Call, const FunctionDecl *Function,
@@ -1398,10 +1406,9 @@ public:
         continue;
       const IdentifierInfo *Expected =
           annotationFamily(Function->getParamDecl(Argument), "consume:");
-      /* A struct consumer's argument points into the struct (often inside
-       * another allocation); its fields are released by
-       * applyConsumedFields, not the pointer's base allocation. */
-      if (!Expected || consumesStruct(Function->getParamDecl(Argument)))
+      /* Field-only consumers may receive objects inside another allocation.
+       * Their fields are handled separately by applyConsumedFields. */
+      if (!Expected || !consumesAllocation(Function->getParamDecl(Argument)))
         continue;
       SymbolRef Symbol = Call.getArgSVal(Argument).getAsLocSymbol(true);
       if (Symbol && State->contains<NotOwnedEntry>(Symbol)) {

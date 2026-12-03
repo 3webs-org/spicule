@@ -137,6 +137,10 @@
 	__ownership_attr("withhandle:" #handle_name)
 #define withouttok(token_name) \
 	__ownership_attr("withouttok:" #token_name)
+/* With consume(F) on a struct pointer, also release the allocation that
+ * contains the struct itself. Without this qualifier, only the owned
+ * fields are released and the struct may be caller-owned storage. */
+#define consume_allocation __ownership_attr("consume_allocation")
 #define consume(token_name) \
 	__ownership_attr("consume:" #token_name)
 /* On an owning out-parameter (`T **p withtok(F)`, or a struct pointer

@@ -1711,6 +1711,7 @@ class OwnershipContractChecker : public Checker<check::ASTDecl<FunctionDecl>> {
            Annotation.starts_with("elements_withtok:") ||
            Annotation.starts_with("withouttok:") ||
            Annotation.starts_with("consume:") ||
+           Annotation == "consume_allocation" ||
            Annotation.starts_with("consume_any:") ||
            Annotation.starts_with("drop:") ||
            Annotation.starts_with("grant:") ||
