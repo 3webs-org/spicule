@@ -150,6 +150,21 @@ static void test_pthread_detach_join_esrch(void)
 #include <limits.h>
 #include <errno.h>
 
+#ifdef __APPLE__
+static void *read_worker_stack_size(void *argument)
+{
+	pthread_attr_t attr;
+	int ret = pthread_getattr_np(pthread_self(), &attr);
+
+	CHECK(ret == 0);
+	if (!ret) {
+		CHECK(pthread_attr_getstacksize(&attr, argument) == 0);
+		CHECK(pthread_attr_destroy(&attr) == 0);
+	}
+	return NULL;
+}
+#endif
+
 static void test_pthread_attr_roundtrip(void)
 {
 	static unsigned char stack_area[PTHREAD_STACK_MIN];
@@ -235,6 +250,22 @@ static void test_pthread_attr_roundtrip(void)
 	 * pthread_attr_init()." */
 	CHECK(pthread_attr_destroy(&attr) == 0);
 	CHECK(pthread_attr_init(&attr) == 0);
+#ifdef __APPLE__
+	{
+		const size_t requested = (size_t)PTHREAD_STACK_MIN * 4 + 1;
+		size_t observed = 0;
+		pthread_t thread;
+		int ret;
+
+		CHECK(pthread_attr_setstacksize(&attr, requested) == 0);
+		ret = pthread_create(&thread, &attr, read_worker_stack_size, &observed);
+		CHECK(ret == 0);
+		if (!ret) {
+			CHECK(pthread_join(thread, NULL) == 0);
+			CHECK(observed >= requested);
+		}
+	}
+#endif
 	CHECK(pthread_attr_destroy(&attr) == 0);
 }
 #endif
