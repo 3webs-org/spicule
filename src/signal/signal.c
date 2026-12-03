@@ -558,9 +558,9 @@ int __raise_internal_info(int sig, const void *data)
 		 * the useful choice: src/exit/abort.c reaches this path, and
 		 * a program dying on a failed assertion having silently
 		 * dropped its diagnostics is worse to debug for no
-		 * conformance gain. See src/stdio/file.c's __stdio_exit() for
-		 * why the flush there is guarded against re-entrancy. */
-		if (sig == SIGABRT) __stdio_exit();
+		 * conformance gain. __stdio_abort() skips held stream locks
+		 * and guards against re-entrant termination. */
+		if (sig == SIGABRT) __stdio_abort();
 		__exit_internal(__ENCODE_SIGNAL_EXIT(sig));
 	}
 	/* else, not fallthrough: cppcheck doesn't know __exit_internal is
