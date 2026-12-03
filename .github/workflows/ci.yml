@@ -241,6 +241,9 @@ jobs:
     name: macOS build and tests (${{ matrix.arch }})
     steps:
       - uses: actions/checkout@v7
+      - name: Check generated files with BSD sed
+        if: matrix.arch == 'aarch64'
+        run: tools/check-generated.sh
       - name: Configure
         run: ./configure --platform=darwin --host=${{ matrix.arch }}-darwin CC=clang
       - name: Build library, shell and utilities
@@ -327,6 +330,9 @@ jobs:
           - { host: x86_64-win32, cc: x86_64-win32-tcc, kernel32: enable, name: x86_64-kernel32 }
     steps:
       - uses: actions/checkout@v7
+      - name: Check generated files before configure
+        if: matrix.name == 'x86_64'
+        run: tools/check-generated.sh
       - name: Set up tinycc
         uses: ./.github/actions/setup-tinycc
       - name: Set up Wine
@@ -337,12 +343,9 @@ jobs:
         run: >-
           make -j"$(nproc)" ${{ matrix.name == 'x86_64' && 'check-pedantic' || 'check' }}
           TEST_PROFILE="capability.symlink=yes capability.console=no"
-      - name: Check generated files
+      - name: Check generated files after the configured build
         if: matrix.name == 'x86_64'
-        run: |
-          make generated
-          git diff --exit-code -- 'arch/*/bits/*.h.gen' 'include/*.h.gen'
-          git diff --exit-code -- boot/kaem/
+        run: tools/check-generated.sh
 
   libc-test:
     needs: [build-toolchain, build-wine]
@@ -646,6 +649,9 @@ jobs:
           # `linux-builds` job's copy of this comment.
           use-flakehub: false
           diagnostic-endpoint: ""
+      - name: Check default lint source census
+        if: matrix.stage == 'shell'
+        run: tools/lint.sh --check-source-census
       - name: Install stage tools
         if: matrix.via == 'apt' && matrix.packages != ''
         run: |
