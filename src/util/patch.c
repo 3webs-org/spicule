@@ -870,6 +870,7 @@ static enum diff_format detect_at(const struct linebuf *L, size_t i)
 
 withtok(heap_allocated)
 static struct patchfile *parse_patch_stream(struct linebuf *L, enum diff_format forced, size_t *nout) __attribute__((nonnull(1, 3)));
+withtok(heap_allocated)
 static struct patchfile *parse_patch_stream(struct linebuf *L, enum diff_format forced, size_t *nout)
 {
 	size_t ip = 0, cap = 0, n = 0;

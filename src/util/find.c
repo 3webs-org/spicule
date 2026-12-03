@@ -163,7 +163,7 @@ static struct node *alloc_node(enum ntype t)
 }
 
 // NOLINTNEXTLINE(misc-no-recursion) -- ownership follows the argc-bounded expression tree
-static void free_node(struct node *n consume(find_expression_allocated))
+static void free_node(struct node *n consume(find_expression_allocated) consume_allocation)
 {
 	size_t i;
 	if (!n) return;

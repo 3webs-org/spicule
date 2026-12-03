@@ -217,6 +217,7 @@ static int looks_numeric(const char *s)
 withtok(null_terminated)
 static char *num_to_str_fmt(double n, const char *fmt)
     __attribute__((nonnull(2)));
+withtok(null_terminated)
 static char *num_to_str_fmt(double n, const char *fmt)
 {
 	char buf[512];
@@ -288,6 +289,7 @@ static const char *v_str(struct awk_value *v, const char *fmt)
     __attribute__((nonnull(1), returns_nonnull));
 static const char *v_str(struct awk_value *v, const char *fmt)
     __attribute__((nonnull(2)));
+withtok(null_terminated)
 static const char *v_str(struct awk_value *v, const char *fmt)
 {
 	const char *result;
