@@ -58,16 +58,12 @@
  * "quoted/escaped" flag per byte --------------------------------------- */
 struct fbuf {
 	char *data withtok(internal_heap_allocated)
-		withtok(readable_span(n)) withtok(writable_span(cap));
+		withtok(readable_span(n)) withtok(writable_elements(cap));
 	unsigned char *lit withtok(internal_heap_allocated)
-		withtok(readable_span(n)) withtok(writable_span(cap));
+		withtok(readable_span(n)) withtok(writable_elements(cap));
 	size_t n, cap;
 };
 
-/* b->data[b->n]/b->lit[b->n] below still report "pointer dereference
- * is not proven nonnull": nothing in this file's annotation vocabulary
- * ties cap > 0 to data/lit being non-null for a per-call analysis
- * (src/glob/glob.c's struct pv has the same open finding). */
 static int fbuf_push(struct fbuf *b, char c, int literal)
     __attribute__((nonnull(1)));
 static int fbuf_push(struct fbuf *b, char c, int literal) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
@@ -75,7 +71,7 @@ static int fbuf_push(struct fbuf *b, char c, int literal) // NOLINT(bugprone-eas
 	if (b->n == b->cap) {
 		size_t nc;
 		if (!__array_next_capacity(b->cap, b->n, 1, 64, 1, &nc)) return -1;
-		if (b->n > nc) return -1;
+		if (b->n >= nc) return -1;
 		char *nd = __malloc(nc);
 		unsigned char *nl = __malloc(nc);
 		if (!nd || !nl) { __free(nd); __free(nl); return -1; }
@@ -89,6 +85,7 @@ static int fbuf_push(struct fbuf *b, char c, int literal) // NOLINT(bugprone-eas
 		b->lit = nl;
 		b->cap = nc;
 	}
+	if (!b->data || !b->lit || b->n >= b->cap) return -1;
 	b->data[b->n] = c;
 	b->lit[b->n] = (unsigned char)literal;
 	b->n++;
@@ -135,18 +132,22 @@ static int pv_push(struct pv *p, char *s)
 		size_t nc, bytes, oldbytes;
 		if (!__array_next_capacity(p->cap, p->n, 1, 16,
 		    sizeof *p->v, &nc)) { __free(s); return -1; }
+		if (nc <= p->n || nc > (size_t)-1 / sizeof *p->v) {
+			__free(s);
+			return -1;
+		}
 		bytes = nc * sizeof *p->v;
 		oldbytes = p->n * sizeof *p->v;
-		if (oldbytes > bytes) { __free(s); return -1; }
 		char **nv = (char **)__malloc(bytes);
 		if (!nv) { __free(s); return -1; }
-		if (old) {
-			memcpy((void *)nv, (const void *)p->v,
-			    p->n * sizeof *p->v);
-		}
+		if (old) memcpy(nv, old, oldbytes);
 		__free((void *)old);
 		p->v = nv;
 		p->cap = nc;
+	}
+	if (!p->v || p->n >= p->cap) {
+		__free(s);
+		return -1;
 	}
 	p->v[p->n++] = s;
 	return 0;
@@ -161,8 +162,8 @@ static void pv_free_all(struct pv *p consume(internal_heap_allocated))
 	size_t i;
 	for (i = 0; i < p->n; i++) __free(p->v[i]);
 	__free((void *)p->v);
-	p->v = 0;
 	p->n = p->cap = 0;
+	p->v = 0;
 }
 
 /* Frees only the entries [from, n) (words *this* call itself added --
@@ -175,8 +176,8 @@ static void pv_free_from(struct pv *p, size_t from)
 	size_t i;
 	for (i = from; i < p->n; i++) __free(p->v[i]);
 	__free((void *)p->v);
-	p->v = 0;
 	p->n = p->cap = 0;
+	p->v = 0;
 }
 
 /* Allocate the caller-visible pointer vector and transfer the pointer
@@ -203,6 +204,7 @@ static char **pv_pack(struct pv *p, size_t offs)
 	for (i = 0; i < p->n; i++) v[offs + i] = p->v[i];
 	v[offs + p->n] = 0;
 	__free((void *)p->v);
+	p->n = p->cap = 0;
 	p->v = 0;
 	return v;
 }
@@ -1307,11 +1309,12 @@ static int split_appended(struct fbuf *b, struct pv *out, int *active,
 static int split_appended(struct fbuf *b, struct pv *out, int *active,
                           size_t before)
 {
-	size_t i, n = b->n - before;
+	size_t i, n;
 	char *text;
 	int rc;
 
-	if (!n || !b->data) return 0;
+	if (before >= b->n || !b->data) return 0;
+	n = b->n - before;
 	text = __malloc(n);
 	if (!text) return WRDE_NOSPACE;
 	unsafe_assume_readable_span(b->data + before, n);
@@ -1471,10 +1474,11 @@ static int expand_impl(const char *words, wordexp_t *pwordexp, int flags, int sh
 		if (count && pwordexp->we_wordv) {
 			char *const *old = pwordexp->we_wordv + pwordexp->we_offs;
 			size_t bytes;
-			if (!__size_mul_checked(count, sizeof *out.v, &bytes)) {
+			if (count > (size_t)-1 / sizeof *out.v) {
 				errno = ENOMEM;
 				return WRDE_NOSPACE;
 			}
+			bytes = count * sizeof *out.v;
 			out.v = (char **)__malloc(bytes);
 			if (!out.v) { errno = ENOMEM; return WRDE_NOSPACE; }
 			unsafe_assume_readable_span(old, bytes);
@@ -1668,11 +1672,12 @@ static int expand_impl(const char *words, wordexp_t *pwordexp, int flags, int sh
 
 	{
 		size_t offs = (flags & WRDE_DOOFFS) ? pwordexp->we_offs : 0;
+		size_t word_count = out.n;
 		char **v = pv_pack(&out, offs);
 		if (!v) { rc = WRDE_NOSPACE; pack_failed = 1; goto fail; }
 		if (flags & WRDE_APPEND) __free((void *)pwordexp->we_wordv);
 		pwordexp->we_wordv = v;
-		pwordexp->we_wordc = out.n;
+		pwordexp->we_wordc = word_count;
 		if (!(flags & WRDE_DOOFFS) && !(flags & WRDE_APPEND)) pwordexp->we_offs = offs;
 	}
 	return 0;
@@ -1683,11 +1688,12 @@ fail:
 		/* RETURN VALUE: on WRDE_NOSPACE, we_wordc/we_wordv are updated
 		 * to reflect the words successfully expanded so far. */
 		size_t offs = (flags & WRDE_DOOFFS) ? pwordexp->we_offs : 0;
+		size_t word_count = out.n;
 		char **v = pack_failed ? 0 : pv_pack(&out, offs);
 		if (v) {
 			if (flags & WRDE_APPEND) __free((void *)pwordexp->we_wordv);
 			pwordexp->we_wordv = v;
-			pwordexp->we_wordc = out.n;
+			pwordexp->we_wordc = word_count;
 		} else {
 			/* Couldn't even allocate room to report partial success:
 			 * leave pwordexp as it was, freeing only what this call added. */
