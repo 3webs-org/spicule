@@ -1157,6 +1157,10 @@ NTSTATUS __sig_wait_delivery(LARGE_INTEGER *timeout);
 void __sig_notify_delivery(void);
 int __sig_try_deliver_remote(int pid, int sig);
 int __sig_try_deliver_remote_nondefault(int pid, int sig);
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
+/* Returns zero when NT should perform its normal console default action. */
+int __sig_console_interrupt(int native_default);
+#endif
 int __sig_disposition_is_default(int sig)
     SPICULE_REQUIRES(__spicule_sig_lock_token);
 int __sig_consume_child_stop(int pid);

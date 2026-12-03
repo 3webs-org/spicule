@@ -1656,14 +1656,30 @@ static LONG NTAPI exception_handler(EXCEPTION_POINTERS *ep)
 	return EXCEPTION_CONTINUE_EXECUTION;
 }
 
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
+/* Console service threads do not own application signal masks or waits.
+ * Queue a caught interrupt for an eligible thread. The software console
+ * discipline performs the default action itself; kernel32 can perform
+ * its own default action when its callback returns FALSE. */
+int __sig_console_interrupt(int native_default)
+{
+	int handled = 1;
+	__sig_lock();
+	if (handlers[SIGINT] == SIG_DFL) {
+		if (native_default) handled = 0;
+		else __raise_internal(SIGINT);
+	} else if (handlers[SIGINT] != SIG_IGN) {
+		siginfo_t info = {0};
+		info.si_signo = SIGINT;
+		info.si_code = SI_KERNEL;
+		queue_pending_to(&process_pending, SIGINT, &info);
+	}
+	__sig_unlock();
+	return handled;
+}
+#endif
+
 #ifdef SPICULE_USE_KERNEL32
-/* Runs on a thread kernel32 creates, not the main thread -- races a main
- * thread inside sigprocmask() touching the same handlers/blocked/
- * process_pending globals, exactly like sigdelivery.c's delivery thread;
- * __sig_lock()/__sig_unlock() cover both. The unlocked `handlers[SIGINT]
- * == SIG_DFL` read below is deliberate: it's a fast-path check that
- * __raise_internal() (locked) re-derives correctly regardless, so a torn
- * read costs at most one redundant dispatch, never a wrong outcome. */
 static BOOL NTAPI ctrl_handler(DWORD type)
 {
 	switch (type) {
@@ -1672,11 +1688,7 @@ static BOOL NTAPI ctrl_handler(DWORD type)
 		/* Same signal for both, same as the vectored handler does
 		 * for DBG_CONTROL_C/DBG_CONTROL_BREAK: this library has no
 		 * SIGBREAK, and neither does POSIX. */
-		if (handlers[SIGINT] == SIG_DFL) return FALSE;  /* let the default action run */
-		__sig_lock();
-		__raise_internal(SIGINT);
-		__sig_unlock();
-		return TRUE;
+		return __sig_console_interrupt(1) ? TRUE : FALSE;
 	default:
 		/* CTRL_CLOSE_EVENT/CTRL_LOGOFF_EVENT/CTRL_SHUTDOWN_EVENT: no
 		 * POSIX signal maps cleanly onto these, and kernel32 kills the

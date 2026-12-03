@@ -1084,7 +1084,7 @@ endif
 # process (pid 4). Each Unix test set
 # includes its own dynamic-loader and hardware-fault tests.
 ifneq ($(filter $(PLATFORM),darwin linux),)
-NT_ONLY_TESTS = entry-arg posix-errno sparse-zerodata spawn-stdhandle-attr rpath posix-dl posix-pipe-wquota posix-kill-perm-win \
+NT_ONLY_TESTS = entry-arg posix-errno sparse-zerodata spawn-stdhandle-attr rpath posix-dl posix-pipe-wquota posix-kill-perm-win posix-console-signal \
 	posix-socket-accept posix-socket-bind posix-socket-connect posix-socket-ea \
 	posix-socket-getname posix-socket-poll posix-socket-pollmulti posix-socket-shape
 TEST_SRCS := $(filter-out $(NT_ONLY_TESTS:%=$(srcdir)/test/%.c),$(TEST_SRCS))
