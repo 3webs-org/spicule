@@ -1190,6 +1190,113 @@ static void test_pthread_concurrency_default(void)
 }
 #endif
 
+#ifdef _WIN32
+#include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <time.h>
+
+struct cpu_clock_test {
+	sem_t ready, start, done, finish;
+	int load_result;
+};
+
+static long long clock_test_elapsed(const struct timespec *start, const struct timespec *end)
+{
+	return (end->tv_sec - start->tv_sec) * 1000000000LL +
+	       end->tv_nsec - start->tv_nsec;
+}
+
+static int load_thread_clock(void)
+{
+	struct timespec cpu_start, cpu, wall_start, wall;
+
+	if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_start) ||
+	    clock_gettime(CLOCK_MONOTONIC, &wall_start)) return -1;
+	do {
+		for (volatile unsigned spin = 0; spin < 100000; spin++) {}
+		if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu) ||
+		    clock_gettime(CLOCK_MONOTONIC, &wall)) return -1;
+		if (clock_test_elapsed(&cpu_start, &cpu) >= 80000000) return 0;
+	} while (clock_test_elapsed(&wall_start, &wall) < 3000000000LL);
+	return -1;
+}
+
+static void *cpu_clock_worker(void *arg)
+{
+	struct cpu_clock_test *test = arg;
+
+	sem_post(&test->ready);
+	test->load_result = sem_wait(&test->start) ? -1 : load_thread_clock();
+	sem_post(&test->done);
+	sem_wait(&test->finish);
+	return NULL;
+}
+
+static void test_other_thread_cpu_clock(void)
+{
+	struct cpu_clock_test test = {0};
+	struct timespec before = {0}, idle = {0}, busy = {0}, main_before = {0}, main_after = {0};
+	clockid_t own = -1, other = -1, again = -1;
+	pthread_t thread;
+	int rc;
+
+	CHECK(pthread_getcpuclockid(pthread_self(), &own) == 0);
+	CHECK(sem_init(&test.ready, 0, 0) == 0);
+	CHECK(sem_init(&test.start, 0, 0) == 0);
+	CHECK(sem_init(&test.done, 0, 0) == 0);
+	CHECK(sem_init(&test.finish, 0, 0) == 0);
+	rc = pthread_create(&thread, NULL, cpu_clock_worker, &test);
+	CHECK(rc == 0);
+	if (rc) goto cleanup;
+
+	CHECK(sem_wait(&test.ready) == 0);
+	CHECK(pthread_getcpuclockid(thread, &other) == 0);
+	CHECK(pthread_getcpuclockid(thread, &again) == 0);
+	CHECK(other == again && other != own);
+	CHECK(clock_getres(other, NULL) == 0);
+	CHECK(clock_gettime(other, &before) == 0);
+	CHECK(clock_gettime(own, &main_before) == 0);
+	CHECK(load_thread_clock() == 0);
+	CHECK(clock_gettime(own, &main_after) == 0);
+	CHECK(clock_gettime(other, &idle) == 0);
+	CHECK(clock_test_elapsed(&before, &idle) >= 0);
+	CHECK(clock_test_elapsed(&before, &idle) < clock_test_elapsed(&main_before, &main_after));
+
+	CHECK(sem_post(&test.start) == 0);
+	CHECK(sem_wait(&test.done) == 0);
+	CHECK(test.load_result == 0);
+	CHECK(clock_gettime(other, &busy) == 0);
+	CHECK(clock_test_elapsed(&idle, &busy) > 0);
+
+	CHECK(sem_post(&test.finish) == 0);
+	CHECK(pthread_join(thread, NULL) == 0);
+	CHECK(pthread_getcpuclockid(thread, &again) == ESRCH);
+	errno = 0;
+	CHECK(clock_gettime(other, &busy) == -1 && errno == EINVAL);
+	errno = 0;
+	CHECK(clock_getres(other, NULL) == -1 && errno == EINVAL);
+
+	rc = pthread_create(&thread, NULL, cpu_clock_worker, &test);
+	CHECK(rc == 0);
+	if (rc) goto cleanup;
+	CHECK(sem_wait(&test.ready) == 0);
+	CHECK(pthread_getcpuclockid(thread, &again) == 0);
+	CHECK(again != other);
+	errno = 0;
+	CHECK(clock_gettime(other, &busy) == -1 && errno == EINVAL);
+	CHECK(sem_post(&test.start) == 0);
+	CHECK(sem_post(&test.finish) == 0);
+	CHECK(pthread_join(thread, NULL) == 0);
+
+cleanup:
+	CHECK(sem_destroy(&test.finish) == 0);
+	CHECK(sem_destroy(&test.done) == 0);
+	CHECK(sem_destroy(&test.start) == 0);
+	CHECK(sem_destroy(&test.ready) == 0);
+}
+#endif
+
 #if SPICULE_TEST(PASS, posix_pthread_getcpuclockid)
 #include <pthread.h>
 #include <time.h>
@@ -1267,11 +1374,10 @@ static void test_pthread_kill_signal_zero(void)
 
 int main(void)
 {
-	/* Every case in this file is fenced: <pthread.h> does not exist in
-	 * this tree, so there is nothing here that can run today.  The
-	 * fences are the coverage; tools/test-policy.py --pedantic is what
-	 * re-decides each one, and the day include/pthread.h appears the
-	 * probe stops agreeing and the fence has to be re-adjudicated. */
+	/* tools/test-policy.py runs each fenced case separately. */
+#ifdef _WIN32
+	if (!SPICULE_TEST_POLICY_PROBE) test_other_thread_cpu_clock();
+#endif
 	if (!fails) printf("posix-pthread: all tests passed\n");
 	return fails != 0;
 }

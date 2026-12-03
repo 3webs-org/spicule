@@ -61,6 +61,9 @@ struct __pthread *__pthread_current(void)
 	 * because pthread_mutex.c's mutex_ready()/mutex_acquire() depend on
 	 * __pthread_current() working on non-NT backends too. */
 	__plat_fast_lock();
+#ifdef _WIN32
+	__pthread_clock_register(self);
+#endif
 	live_threads++;
 	__plat_fast_unlock();
 	__pthread_self_control = self;
@@ -79,6 +82,9 @@ void __pthread_reset_after_fork(void)
 		self->detached = 0;
 		self->handle = __plat_thread_duplicate_self();
 	}
+#ifdef _WIN32
+	__pthread_clock_reset_after_fork(self);
+#endif
 	__plat_fast_unlock();
 }
 
@@ -123,6 +129,9 @@ static void finish(struct __pthread *self, void *result)
 	__plat_fast_lock();
 	self->result = result;
 	self->exited = 1;
+#ifdef _WIN32
+	__pthread_clock_retire(self);
+#endif
 	last = --live_threads == 0;
 	detached = self->detached;
 	__plat_fast_unlock();
@@ -209,16 +218,22 @@ int pthread_create(pthread_t *__restrict output,
 	}
 	thread->handle = handle;
 	__plat_fast_lock();
+#ifdef _WIN32
+	__pthread_clock_register(thread);
+#endif
 	live_threads++;
 	__plat_fast_unlock();
 	*output = thread;
 	if (__plat_thread_resume(handle) < 0) {
-		__plat_thread_close(handle);
+		__plat_fast_lock();
+#ifdef _WIN32
+		__pthread_clock_retire(thread);
+#endif
 		thread->handle = 0;
 		thread->joined = 1;
-		__plat_fast_lock();
 		live_threads--;
 		__plat_fast_unlock();
+		__plat_thread_close(handle);
 		return EAGAIN;
 	}
 	return 0;
@@ -567,16 +582,16 @@ int pthread_setschedprio(pthread_t thread, int priority)
 	return 0;
 }
 
+#ifndef _WIN32
 int pthread_getcpuclockid(pthread_t thread, clockid_t *clock)
 {
 	if (!thread_usable(thread)) return ESRCH;
 	if (!clock) return EINVAL;
-	/* clock_gettime() maps this ID to NT CPU-time accounting.  The clock
-	 * implementation currently reports process aggregate time for it, but
-	 * it retains the required monotonic CPU-time behavior and public ID. */
+	/* The other backends still report process aggregate CPU time. */
 	*clock = CLOCK_THREAD_CPUTIME_ID;
 	return 0;
 }
+#endif
 
 int pthread_getconcurrency(void)
 {

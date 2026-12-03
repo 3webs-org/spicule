@@ -53,6 +53,10 @@ struct __pthread {
 	volatile int cancel_defer_depth;
 	int sched_policy;
 	int sched_priority;
+#ifdef _WIN32
+	clockid_t cpu_clock_id;
+	struct __pthread *cpu_clock_next;
+#endif
 	sigset_t sigmask;
 	/* Signals sent before this thread had TLS to run a handler with:
 	 * counted per signal by signal_apc(), raised by thread_entry() once
@@ -72,6 +76,13 @@ struct __pthread {
  * thread_entry() raises them without linking the signal code into a
  * program that never sends one. */
 extern void (*__pthread_raise_early_signals)(struct __pthread *);
+
+#ifdef _WIN32
+/* The caller holds __plat_fast_lock() around registry updates. */
+void __pthread_clock_register(struct __pthread *) __attribute__((nonnull(1)));
+void __pthread_clock_retire(struct __pthread *) __attribute__((nonnull(1)));
+void __pthread_clock_reset_after_fork(struct __pthread *);
+#endif
 
 extern __thread struct __pthread *__pthread_self_control;
 struct __pthread *__pthread_current(void);

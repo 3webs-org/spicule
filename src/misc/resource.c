@@ -81,9 +81,7 @@
  * of them zero too). RUSAGE_CHILDREN reads the running total
  * src/process/wait.c accumulates at every waitpid()/wait3()/wait4()
  * reap; RUSAGE_SELF and RUSAGE_THREAD both report this process's own
- * times, since this library has no per-thread accounting (the same
- * approximation src/time/clock_gettime.c's cputime_get() already makes
- * for CLOCK_THREAD_CPUTIME_ID).
+ * times. Per-thread CPU clocks on NT read thread accounting separately.
  *
  * getpriority()/setpriority(): see include/sys/resource.h for the full
  * nice<->NT-base-priority mapping this uses and why it round-trips.

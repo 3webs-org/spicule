@@ -77,6 +77,12 @@ int __plat_perfcounter_get(long long *count, long long *freq)
 int __plat_process_cpu_ticks(long long *kernel, long long *user)
     __attribute__((nonnull(1, 2)));
 
+#ifdef _WIN32
+/* Query the current or a registered live pthread's CPU time in 100ns ticks. */
+int __pthread_clock_cpu_ticks(clockid_t id, long long *kernel, long long *user)
+    __attribute__((nonnull(2, 3)));
+#endif
+
 /* Start timer.c's per-process manager thread, which runs `loop` (a
  * function that never returns) on its own native thread, and create the
  * auto-reset wake event it waits on.  Called at most once per process --
