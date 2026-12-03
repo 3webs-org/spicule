@@ -31,9 +31,13 @@
 #include "libc.h"
 #include "plat_exit.h"
 #include "linux/tls.h"
+#include "linux/vdso.h"
 #include "unsafe_pointer.h"
 
 int main(int, char **, char **);
+
+/* A CRT-only link does not have to pull in the clock backend. */
+extern __typeof__(linux_vdso_init) linux_vdso_init __attribute__((weak));
 
 char **environ;
 char **__argv;
@@ -467,6 +471,7 @@ _Noreturn void __linux_start_main(long *sp)
 	auxv++; /* skip envp's own NULL terminator -- auxv starts right after */
 
 	linux_setup_tls(auxv);
+	if (linux_vdso_init) linux_vdso_init(auxv);
 
 	__argc = (int)argc;
 	__argv = argv;

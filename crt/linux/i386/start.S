@@ -16,7 +16,8 @@ _start:
 	xor	%ebp, %ebp	// mark the deepest stack frame (ebp == 0), same
 				// as x86_64/start.S
 	mov	%esp, %eax	// eax = sp, pointing at argc
-	and	$-16, %esp	// belt-and-braces 16-byte align
+	and	$-16, %esp	// align before the argument slot
+	sub	$12, %esp	// keep esp 16-byte aligned after pushing the argument
 	push	%eax		// __linux_start_main(long *sp)'s sole cdecl
 				// argument, at 4(%esp) once inside the callee
 	call	__linux_start_main

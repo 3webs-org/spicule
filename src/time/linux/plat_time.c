@@ -51,6 +51,8 @@
 #include "libc.h"
 #include "plat_time.h"
 #include "syscall_result.h"
+#include "linux/elf.h"
+#include "linux/vdso.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
  * <sys/syscall.h>/<time.h>/<sys/resource.h> via a throwaway host-glibc
@@ -209,30 +211,32 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #error "plat_time.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
 
-/* A raw Linux syscall returns the result on success, or -errno (as an
- * unsigned value in [-4095, -1]) on failure -- see plat_mem.c's own
- * comment on this same helper. */
+#if defined(__i386__)
+typedef struct __lx_timespec64 linux_clock_timespec;
+#define SYS_clock_read SYS_clock_gettime64
+#else
+typedef struct timespec linux_clock_timespec;
+#define SYS_clock_read SYS_clock_gettime
+#endif
+
+#include "vdso.inc"
+
+static long read_clock(int id, linux_clock_timespec *ts)
+{
+	if (vdso_clock && vdso_clock(id, ts) == 0) return 0;
+	return raw_syscall(SYS_clock_read, (long)id, (long)ts, 0L, 0L, 0L, 0L);
+}
+
 void __plat_realtime_get(long long *nt_ticks)
 {
-	/* Zero-initialized so a (realistically unreachable -- clock_gettime()
-	 * with a valid stack address and CLOCK_REALTIME has no failure mode
-	 * on a running kernel) syscall failure still leaves a well-defined
-	 * timespec behind rather than reading an uninitialized local, the
-	 * same "no documented failure mode ... never checked" contract
-	 * plat_time.h's own comment describes for this function. */
-#if defined(__i386__)
-	struct __lx_timespec64 raw = {0, 0};
-	raw_syscall(SYS_clock_gettime64, (long)CLOCK_REALTIME, (long)&raw, 0L, 0L, 0L, 0L);
-	__unix_to_ticks((time_t)raw.tv_sec, (long)raw.tv_nsec, nt_ticks);
-#else
-	struct timespec ts = {0, 0};
-	raw_syscall(SYS_clock_gettime, (long)CLOCK_REALTIME, (long)&ts, 0L, 0L, 0L, 0L);
-	/* __unix_to_ticks() can only reject an out-of-range input (a `sec` many
-	 * millennia from now); *nt_ticks is left at whatever it already held
-	 * in that unreachable case, matching this function's own "never
-	 * checked" contract -- there is no error channel to report through. */
-	__unix_to_ticks(ts.tv_sec, ts.tv_nsec, nt_ticks);
-#endif
+	/* There is no error channel in this seam. Keep a defined timespec
+	 * even if both the vDSO and raw syscall fail. */
+	linux_clock_timespec ts = {0, 0};
+	if (read_clock(CLOCK_REALTIME, &ts) < 0) {
+		ts.tv_sec = 0;
+		ts.tv_nsec = 0;
+	}
+	__unix_to_ticks((time_t)ts.tv_sec, (long)ts.tv_nsec, nt_ticks);
 }
 
 int __plat_realtime_set(long long nt_ticks)
@@ -256,19 +260,11 @@ int __plat_realtime_set(long long nt_ticks)
 int __plat_perfcounter_get(long long *count, long long *freq) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; counter and frequency outputs have distinct roles
 {
 	long long sec, nsec;
-#if defined(__i386__)
-	struct __lx_timespec64 raw = {0, 0};
-	long ret = raw_syscall(SYS_clock_gettime64, (long)CLOCK_MONOTONIC, (long)&raw, 0L, 0L, 0L, 0L);
-	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
-	sec = raw.tv_sec;
-	nsec = raw.tv_nsec;
-#else
-	struct timespec ts = {0, 0};
-	long ret = raw_syscall(SYS_clock_gettime, (long)CLOCK_MONOTONIC, (long)&ts, 0L, 0L, 0L, 0L);
+	linux_clock_timespec ts = {0, 0};
+	long ret = read_clock(CLOCK_MONOTONIC, &ts);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	sec = ts.tv_sec;
 	nsec = ts.tv_nsec;
-#endif
 	/* Express CLOCK_MONOTONIC as a nanosecond counter running at a fixed
 	 * 1e9 Hz "frequency": src/internal/libc.h's __clock_qpc_to_timespec()
 	 * (sec = count/freq, nsec = (count%freq) scaled to a ns fraction)

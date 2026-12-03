@@ -995,9 +995,10 @@ endif
 # an NT/Wine target with no /proc and no such worker-vs-thread split at
 # all (NtTerminateProcess already tears every thread down together
 # there, so there is nothing this test could observe leaking).
-TEST_SRCS := $(filter-out $(srcdir)/test/posix-realtime-linux.c,$(TEST_SRCS))
+# The vDSO clock probe also requires the Linux kernel.
+TEST_SRCS := $(filter-out $(srcdir)/test/posix-realtime-linux.c $(srcdir)/test/posix-vdso-linux.c,$(TEST_SRCS))
 ifeq ($(PLATFORM),linux)
-TEST_SRCS += $(srcdir)/test/posix-realtime-linux.c
+TEST_SRCS += $(srcdir)/test/posix-realtime-linux.c $(srcdir)/test/posix-vdso-linux.c
 TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 
 # test/aio-leak-helper-src/aio-leak-helper.c: the standalone helper
