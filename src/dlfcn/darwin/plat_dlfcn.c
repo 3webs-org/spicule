@@ -985,7 +985,7 @@ static int load_dependencies(struct image *img, int depth, const struct chain *u
 	ch.img = img;
 	ch.up = up;
 	if (!o->ndeps) return 0;
-	o->deps = calloc(o->ndeps, sizeof *o->deps);
+	o->deps = calloc(o->ndeps, sizeof(void *));
 	if (!o->deps) { seterr("dlopen: %s: out of memory", o->path); return -1; }
 	for (i = 0; i < img->ncmds; i++) {
 		const struct dw_load_command *c = (const struct dw_load_command *)(img->cmds + at);
