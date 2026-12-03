@@ -59,6 +59,14 @@ void move_into_known_empty_destination(void)
 	inspect_owner(destination);
 }
 
+void move_into_destination_with_no_token_entry(void)
+{
+	void *source withhandle(heap) withtok(heap_free) = make_owner();
+	void *destination withhandle(heap) withtok(heap_free);
+	destination = source;
+	inspect_owner(destination);
+}
+
 void self_assignment_preserves_token(void)
 {
 	void *owner withhandle(heap) withtok(heap_free) = make_owner();

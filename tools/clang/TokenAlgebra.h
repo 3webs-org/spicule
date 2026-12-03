@@ -23,6 +23,12 @@ namespace spicule::algebra {
  * edge even though its token contract can no longer justify facts. */
 enum class TokenState : uint8_t { Unknown, Absent, Linear, Duplicable };
 
+/* A missing entry in a sparse token map represents absence. An explicit
+ * Unknown records that the checker lost the ability to prove the state. */
+constexpr TokenState tokenStateOrAbsent(const TokenState *Entry) {
+  return Entry ? *Entry : TokenState::Absent;
+}
+
 enum class TokenOperation : uint8_t {
   Require,
   RequireAbsent,
