@@ -231,8 +231,8 @@ struct dw_pollfd {
 #define DW_SIG_UNBLOCK 2
 #define DW_SIG_SETMASK 3
 
-#define DW_SIG_DFL ((void (*)(int))0)
-#define DW_SIG_IGN ((void (*)(int))1)
+#define DW_SIG_DFL 0u
+#define DW_SIG_IGN 1u
 
 #define DW_SI_USER 0x10001
 #define DW_SI_QUEUE 0x10002
@@ -278,8 +278,17 @@ struct dw_siginfo {
 
 /* What ___sigaction() takes: the handler plus the trampoline the kernel
  * enters it through (<sys/signal.h> struct __sigaction). */
+/* The kernel signal action slot holds a handler or a disposition code. */
+union dw_sigaction_handler {
+	void (*function)(int);
+	uintptr_t disposition;
+};
+
+_Static_assert(sizeof(union dw_sigaction_handler) == sizeof(void (*)(int)),
+               "Darwin signal action handler is one pointer-sized slot");
+
 struct dw_sigaction_in {
-	void (*handler)(int);
+	union dw_sigaction_handler handler;
 	void (*tramp)(void *, int, int, struct dw_siginfo *, void *, unsigned long);
 	unsigned int mask;
 	int flags;
@@ -287,7 +296,7 @@ struct dw_sigaction_in {
 
 /* What it hands back (<sys/signal.h> struct sigaction). */
 struct dw_sigaction_out {
-	void (*handler)(int);
+	union dw_sigaction_handler handler;
 	unsigned int mask;
 	int flags;
 };

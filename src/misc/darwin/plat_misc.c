@@ -37,7 +37,11 @@
 #define DW_RLIMIT_MEMLOCK 6
 #define DW_RLIMIT_NPROC 7
 
-static pid_t unbox_pid(__plat_handle_t h) { return (pid_t)(intptr_t)h; }
+static pid_t unbox_pid(__plat_handle_t h)
+{
+	intptr_t encoded_pid = (intptr_t)h;
+	return (pid_t)encoded_pid;
+}
 
 void __plat_yield(void)
 {
