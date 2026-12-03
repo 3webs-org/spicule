@@ -127,6 +127,9 @@
  * sank it. Add that pair once a real, sound consumer needs it. */
 #define grants_thread_token(token_name) \
 	__ownership_attr("grants_thread_token:" #token_name)
+/* NULL may indicate ordinary completion; errno distinguishes failure only
+ * when the caller cleared it immediately before the call. */
+#define errno_on_null __ownership_attr("errno_on_null")
 #define requires_thread_token(token_name) \
 	__ownership_attr("requires_thread_token:" #token_name)
 #define withtok(token_name) \

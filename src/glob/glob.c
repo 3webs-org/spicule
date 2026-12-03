@@ -339,10 +339,13 @@ static int do_glob(char *prefix withtok(readable_span(prefixcap)),
 			return 0;
 		}
 
-		errno = 0;
-		while ((d = readdir(dp))) {
+		for (;;) {
 			size_t namelen;
 			struct stat st;
+
+			errno = 0;
+			d = readdir(dp);
+			if (!d) break;
 
 			/* Validate the producer's fixed-size name member before any
 			 * string traversal or copy can leave that live object. */
@@ -371,7 +374,6 @@ static int do_glob(char *prefix withtok(readable_span(prefixcap)),
 					memcpy(newprefix + newlen, "/", 2);
 				if (pv_push(out, xstrdup(newprefix))) { rc = -1; break; }
 			}
-			errno = 0;
 		}
 		if (!rc && errno) {
 			int e = errno;
