@@ -57,9 +57,7 @@
 #include "linux/sync.h"
 #include "unsafe_pointer.h"
 #include "syscall_result.h"
-#if defined(__aarch64__)
 #include "linux/tls.h"
-#endif
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
  * <sys/syscall.h>; x86_64 confirmed against a real x86_64-linux-gnu
@@ -509,8 +507,10 @@ int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
 	void *top;
 	struct linux_thread_start *start;
 	struct spicule_linux_sync *gate = 0;
-#if defined(__aarch64__)
 	void *tls;
+#if defined(__i386__)
+	struct spicule_linux_tls_descriptor descriptor;
+	unsigned short gs_selector;
 #endif
 
 	sz = stack_size ? stack_size : DEFAULT_STACK_BYTES;
@@ -521,19 +521,18 @@ int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
 	 * syscall register; `top` is that same mapping's high end. */
 	top = unsafe_assume_valid_pointer((void *)(stack_ret + (long)sz));
 
-#if defined(__aarch64__)
-	/* Built BEFORE `gate`, not after: on failure here only the stack
-	 * above needs cleanup, matching alloc_sync()'s own single-resource
-	 * cleanup shape just below rather than adding a second one. tls != 0
-	 * is a hard precondition for CLONE_SETTLS below -- see linux/tls.h's
-	 * own comment on why a thread must never actually start running with
-	 * TPIDR_EL0 == 0. */
 	tls = __spicule_linux_tls_block_create();
 	if (!tls) {
 		raw_syscall(SYS_munmap, stack_ret, (long)sz, 0, 0, 0, 0);
 		errno = ENOMEM;
 		return -1;
 	}
+#if defined(__i386__)
+	/* The child inherits the parent's selector. Install its own TLS
+	 * base in the corresponding descriptor in the child. */
+	__asm__ volatile("movw %%gs, %0" : "=r"(gs_selector));
+	descriptor = __spicule_linux_tls_descriptor(tls, gs_selector >> 3);
+	tls = &descriptor;
 #endif
 
 	if (create_suspended) {
@@ -558,21 +557,11 @@ int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
 	start->arg = arg;
 	start->gate = gate;
 
-	flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | LINUX_SIGCHLD;
-#if defined(__aarch64__)
-	flags |= CLONE_SETTLS;
+	flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
+	        CLONE_SETTLS | LINUX_SIGCHLD;
 	pid = __spicule_linux_clone(start_trampoline, top, flags, start, tls);
-#else
-	/* No clone(2) trampoline exists for this arch at all (see the extern
-	 * __spicule_linux_clone() declaration's own comment) -- this call
-	 * survives only because nothing in this port's curated build FILES
-	 * lists reaches it, letting --gc-sections drop the whole function.
-	 * tls=0/no CLONE_SETTLS here is unreachable dead weight, not a real
-	 * per-arch choice. */
-	pid = __spicule_linux_clone(start_trampoline, top, flags, start, 0);
-#endif
 	if (pid < 0) {
-		/* `tls` (aarch64 only) is intentionally leaked here too, joining
+		/* The TLS mapping is intentionally retained here too, joining
 		 * the stack/gate leaks this same rare clone()-failure path
 		 * already accepts below -- see this function's own closing
 		 * comment on why no destroy path exists yet. */
