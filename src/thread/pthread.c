@@ -114,6 +114,22 @@ void __pthread_cleanup_pop(struct __pthread_cleanup *cleanup, int execute)
 	if (execute) cleanup->__routine(cleanup->__argument);
 }
 
+/* Stdio cannot allocate a thread control block to register a cleanup.
+ * Threads without one aren't cancellable by pthread_cancel(). */
+void __pthread_cleanup_push_current(struct __pthread_cleanup *cleanup)
+{
+	struct __pthread *self = __pthread_self_control;
+	if (!self) return;
+	cleanup->__previous = self->cleanup;
+	self->cleanup = cleanup;
+}
+
+void __pthread_cleanup_pop_current(struct __pthread_cleanup *cleanup)
+{
+	struct __pthread *self = __pthread_self_control;
+	if (self && self->cleanup == cleanup) self->cleanup = cleanup->__previous;
+}
+
 static void finish(struct __pthread *self, void *result)
     __attribute__((nonnull(1)));
 static void finish(struct __pthread *self, void *result)

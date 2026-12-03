@@ -3,8 +3,8 @@
  *
  * Byte- and block-oriented reads and writes: fgetc/fputc and their many
  * aliases, fread/fwrite, fgets/fputs/puts, ungetc, getdelim/getline.
- * There is no locking (see flockfile in file.c), so the plain and
- * _unlocked names are the same function.
+ * The locked byte interfaces wrap the private operations shared with
+ * the unlocked variants and formatting code.
  */
 
 /* This translation unit implements spicule's freestanding -nostdinc
@@ -57,19 +57,19 @@ int __fputc(int c, FILE *f)
 	return ch;
 }
 
-int fgetc(FILE *f) { return __fgetc(f); }
-int getc(FILE *f) { return __fgetc(f); }
-int getchar(void) { return __fgetc(stdin); }
+int fgetc(FILE *f) { STDIO_LOCKED_RETURN(int, f, __fgetc(f)); }
+int getc(FILE *f) { return fgetc(f); }
+int getchar(void) { return fgetc(stdin); }
 int getc_unlocked(FILE *f) { return __fgetc(f); }
 int getchar_unlocked(void) { return __fgetc(stdin); }
 
-int fputc(int c, FILE *f) { return __fputc(c, f); }
-int putc(int c, FILE *f) { return __fputc(c, f); }
-int putchar(int c) { return __fputc(c, stdout); }
+int fputc(int c, FILE *f) { STDIO_LOCKED_RETURN(int, f, __fputc(c, f)); }
+int putc(int c, FILE *f) { return fputc(c, f); }
+int putchar(int c) { return fputc(c, stdout); }
 int putc_unlocked(int c, FILE *f) { return __fputc(c, f); }
 int putchar_unlocked(int c) { return __fputc(c, stdout); }
 
-int ungetc(int c, FILE *f)
+static int ungetc_unlocked(int c, FILE *f)
 {
 	if (c == EOF || !f->readable) return EOF;
 	if (f->nunget >= (int)(sizeof f->unget / sizeof f->unget[0])) return EOF;
@@ -77,6 +77,11 @@ int ungetc(int c, FILE *f)
 	f->unget[f->nunget++] = (unsigned char)c;
 	f->eof = 0;
 	return (unsigned char)c;
+}
+
+int ungetc(int c, FILE *f)
+{
+	STDIO_LOCKED_RETURN(int, f, ungetc_unlocked(c, f));
 }
 
 size_t __fread(void *ptr withtok(writable_span(size * nmemb)),
@@ -169,11 +174,11 @@ size_t __fwrite(const void *ptr withtok(readable_span(size * nmemb)),
 }
 
 size_t fread(void *__restrict ptr withtok(writable_span(size * nmemb)),
-	size_t size, size_t nmemb, FILE *__restrict f) { return __fread(ptr, size, nmemb, f); }
+	size_t size, size_t nmemb, FILE *__restrict f) { STDIO_LOCKED_RETURN(size_t, f, __fread(ptr, size, nmemb, f)); }
 size_t fwrite(const void *__restrict ptr withtok(readable_span(size * nmemb)),
-	size_t size, size_t nmemb, FILE *__restrict f) { return __fwrite(ptr, size, nmemb, f); }
+	size_t size, size_t nmemb, FILE *__restrict f) { STDIO_LOCKED_RETURN(size_t, f, __fwrite(ptr, size, nmemb, f)); }
 
-char *fgets(char *__restrict s, int n, FILE *__restrict f)
+static char *fgets_unlocked(char *__restrict s, int n, FILE *__restrict f)
 {
 	int i = 0, c;
 	if (n <= 0) return 0;
@@ -188,8 +193,13 @@ char *fgets(char *__restrict s, int n, FILE *__restrict f)
 	return s;
 }
 
+char *fgets(char *__restrict s, int n, FILE *__restrict f)
+{
+	STDIO_LOCKED_RETURN(char *, f, fgets_unlocked(s, n, f));
+}
+
 #if __STDC_VERSION__ < 201112L
-char *gets(char *s)
+static char *gets_unlocked(char *s)
 {
 	int i = 0, c;
 	for (;;) {
@@ -201,22 +211,37 @@ char *gets(char *s)
 	s[i] = 0;
 	return s;
 }
+
+char *gets(char *s)
+{
+	STDIO_LOCKED_RETURN(char *, stdin, gets_unlocked(s));
+}
 #endif
 
-int fputs(const char *__restrict s, FILE *__restrict f)
+static int fputs_unlocked(const char *__restrict s, FILE *__restrict f)
 {
 	size_t n = strlen(s);
 	return __fwrite(s, 1, n, f) == n ? 0 : EOF;
 }
 
-int puts(const char *s withtok(null_terminated))
+int fputs(const char *__restrict s, FILE *__restrict f)
 {
-	if (fputs(s, stdout) == EOF) return EOF;
+	STDIO_LOCKED_RETURN(int, f, fputs_unlocked(s, f));
+}
+
+static int puts_unlocked(const char *s withtok(null_terminated))
+{
+	if (fputs_unlocked(s, stdout) == EOF) return EOF;
 	if (__fputc('\n', stdout) == EOF) return EOF;
 	return 0;
 }
 
-ssize_t getdelim(char **__restrict buf, size_t *__restrict n, int delim, FILE *__restrict f)
+int puts(const char *s withtok(null_terminated))
+{
+	STDIO_LOCKED_RETURN(int, stdout, puts_unlocked(s));
+}
+
+static ssize_t getdelim_unlocked(char **__restrict buf, size_t *__restrict n, int delim, FILE *__restrict f)
 {
 	size_t cap, len = 0;
 	char *b;
@@ -263,6 +288,11 @@ ssize_t getdelim(char **__restrict buf, size_t *__restrict n, int delim, FILE *_
 	*buf = b;
 	*n = cap;
 	return (ssize_t)len;
+}
+
+ssize_t getdelim(char **__restrict buf, size_t *__restrict n, int delim, FILE *__restrict f)
+{
+	STDIO_LOCKED_RETURN(ssize_t, f, getdelim_unlocked(buf, n, delim, f));
 }
 
 ssize_t getline(char **__restrict buf, size_t *__restrict n, FILE *__restrict f)

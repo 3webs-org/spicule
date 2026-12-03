@@ -160,24 +160,27 @@ static pid_t fork_impl(int run_handlers)
 	struct __plat_fork_result r;
 	int rc;
 	int pid;
+	int parent_tid = gettid();
 
 	if (run_handlers) __pthread_atfork_prepare();
 	mark_fds_inheritable();
 	mark_children_inheritable(1);
 
-	/* Linux forks with the private signal eventfds open. Serialize their
-	 * list with the fd table snapshot so the child can close every copy. */
+	/* Linux forks with private signal eventfds open. Lock their registry
+	 * before the stdio list so default SIGABRT keeps signal-to-stdio order. */
 #if defined(__linux__)
 	__sig_lock();
 #endif
+	if (run_handlers) __stdio_fork_prepare();
 	rc = __plat_process_fork(&r);
-#if defined(__linux__)
 	if (rc != __PLAT_FORK_CHILD) {
 		int saved_errno = errno;
+		if (run_handlers) __stdio_fork_parent();
+#if defined(__linux__)
 		__sig_unlock();
+#endif
 		errno = saved_errno;
 	}
-#endif
 
 	if (rc == __PLAT_FORK_CHILD) {
 		/* The child: this call is returning a second time, in a thread
@@ -189,6 +192,8 @@ static pid_t fork_impl(int run_handlers)
 		 * travelling any further, and put close-on-exec descriptors
 		 * back to non-inheritable now that they've arrived. */
 		__pthread_reset_after_fork();
+		__stdio_fork_child(parent_tid);
+		if (run_handlers) __pthread_cancel_defer_leave();
 		mark_children_inheritable(0);
 		unmark_cloexec_fds();
 		/* ...except the reaped-children time accounting, which is
@@ -255,10 +260,9 @@ static pid_t fork_impl(int run_handlers)
 		if (r.usage) __plat_process_close(r.usage);
 	}
 	/* Still suspended: repair the WOW64-specific clone damage, if any,
-	 * before the child runs a single instruction. Guarded to x86/x86_64
-	 * (src/internal/{i386,x86_64}/wow64.c) so aarch64, which has neither
-	 * symbol, never references them. */
-#if defined(__i386__) || defined(__x86_64__)
+	 * before the child runs a single instruction. Only the NT x86
+	 * backends provide WoW64 probes and clone repair. */
+#if defined(_WIN32) && (defined(__i386__) || defined(__x86_64__))
 	if (__is_wow64()) __wow64_fixup_clone(r.process, r.thread);
 #endif
 	__plat_thread_resume(r.thread);

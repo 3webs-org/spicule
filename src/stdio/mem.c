@@ -57,8 +57,7 @@ FILE *fmemopen(void *__restrict buf, size_t size, const char *__restrict mode)
 		f->mem_append = 1;
 	}
 	f->bufmode = _IOFBF;
-	f->next = __stdio_files;
-	__stdio_files = f;
+	__stdio_register(f);
 	return f;
 }
 
@@ -86,8 +85,7 @@ FILE *open_memstream(char **bufp, size_t *sizep)
 	*bufp = (char *)b;
 	*sizep = 0;
 	f->bufmode = _IOFBF;
-	f->next = __stdio_files;
-	__stdio_files = f;
+	__stdio_register(f);
 	return f;
 }
 
@@ -125,8 +123,7 @@ FILE *open_wmemstream(wchar_t **bufp, size_t *sizep)
 	*bufp = b;
 	*sizep = 0;
 	f->bufmode = _IOFBF;
-	f->next = __stdio_files;
-	__stdio_files = f;
+	__stdio_register(f);
 	return f;
 }
 

@@ -124,10 +124,15 @@ static wint_t putwc_core(wchar_t wc, FILE *f)
 	return (wint_t)wc;
 }
 
-wint_t fgetwc(FILE *f)
+static wint_t fgetwc_unlocked(FILE *f)
 {
 	if (!f->wide) f->wide = 1;
 	return getwc_core(f, 0);
+}
+
+wint_t fgetwc(FILE *f)
+{
+	STDIO_LOCKED_RETURN(wint_t, f, fgetwc_unlocked(f));
 }
 
 /* Internal: fgetwc() that also reports the byte length consumed.  See
@@ -141,10 +146,15 @@ wint_t __fgetwc_n(FILE *f, int *nbytes)
 wint_t getwc(FILE *f) { return fgetwc(f); }
 wint_t getwchar(void) { return fgetwc(stdin); }
 
-wint_t fputwc(wchar_t wc, FILE *f)
+static wint_t fputwc_unlocked(wchar_t wc, FILE *f)
 {
 	if (!f->wide) f->wide = 1;
 	return putwc_core(wc, f);
+}
+
+wint_t fputwc(wchar_t wc, FILE *f)
+{
+	STDIO_LOCKED_RETURN(wint_t, f, fputwc_unlocked(wc, f));
 }
 
 wint_t putwc(wchar_t wc, FILE *f) { return fputwc(wc, f); }
@@ -153,7 +163,7 @@ wint_t putwchar(wchar_t wc) { return fputwc(wc, stdout); }
 /* ungetwc.html: "push the wide character ... back onto the input
  * stream", one level guaranteed; WEOF is rejected and leaves the stream
  * unchanged; the end-of-file indicator is cleared. */
-wint_t ungetwc(wint_t wc, FILE *f)
+static wint_t ungetwc_unlocked(wint_t wc, FILE *f)
 {
 	if (wc == WEOF || !f->readable) return WEOF;
 	if (f->nwunget) return WEOF;	/* one level, as guaranteed */
@@ -164,11 +174,16 @@ wint_t ungetwc(wint_t wc, FILE *f)
 	return wc;
 }
 
+wint_t ungetwc(wint_t wc, FILE *f)
+{
+	STDIO_LOCKED_RETURN(wint_t, f, ungetwc_unlocked(wc, f));
+}
+
 /* fgetws.html: read at most n-1 wide characters, stopping after a
  * <newline> (which is retained) or at end-of-file, then terminate with
  * a null wide character.  A null pointer if end-of-file is reached with
  * nothing read, or on error. */
-wchar_t *fgetws(wchar_t *__restrict ws, int n, FILE *__restrict f)
+static wchar_t *fgetws_unlocked(wchar_t *__restrict ws, int n, FILE *__restrict f)
 {
 	wchar_t *p = ws;
 
@@ -188,9 +203,14 @@ wchar_t *fgetws(wchar_t *__restrict ws, int n, FILE *__restrict f)
 	return ws;
 }
 
+wchar_t *fgetws(wchar_t *__restrict ws, int n, FILE *__restrict f)
+{
+	STDIO_LOCKED_RETURN(wchar_t *, f, fgetws_unlocked(ws, n, f));
+}
+
 /* fputws.html: write the string, NOT its terminating null wide
  * character.  A non-negative number on success, -1 (EOF) on error. */
-int fputws(const wchar_t *__restrict ws, FILE *__restrict f)
+static int fputws_unlocked(const wchar_t *__restrict ws, FILE *__restrict f)
 {
 	if (!f->wide) f->wide = 1;
 	for (; *ws; ws++)
@@ -198,16 +218,26 @@ int fputws(const wchar_t *__restrict ws, FILE *__restrict f)
 	return 0;
 }
 
+int fputws(const wchar_t *__restrict ws, FILE *__restrict f)
+{
+	STDIO_LOCKED_RETURN(int, f, fputws_unlocked(ws, f));
+}
+
 /* fwide.html: set the orientation only if the stream has none; report
  * it either way.  A stream already oriented is never changed, which is
  * why a query (mode == 0) and a losing request are the same code path. */
-int fwide(FILE *f, int mode)
+static int fwide_unlocked(FILE *f, int mode)
 {
 	if (!f->wide) {
 		if (mode > 0) f->wide = 1;
 		else if (mode < 0) f->wide = -1;
 	}
 	return f->wide;
+}
+
+int fwide(FILE *f, int mode)
+{
+	STDIO_LOCKED_RETURN(int, f, fwide_unlocked(f, mode));
 }
 
 // NOLINTEND(misc-include-cleaner)
