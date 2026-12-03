@@ -347,13 +347,9 @@ static int mutex_acquire(pthread_mutex_t *mutex consume(pthread_mutex_unlocked) 
 		lock_mutex_data(data);
 		if (data->waiters) data->waiters--;
 		unlock_mutex_data(data);
-		if (wait_result == __PLAT_WAIT_TIMEOUT) {
-			/* Recheck a robust owner's exit before deciding that an
-			 * absolute deadline has expired. */
-			if (data->robust == PTHREAD_MUTEX_ROBUST) continue;
-			return ETIMEDOUT;
-		}
 		if (wait_result == __PLAT_WAIT_ERROR) return EINVAL;
+		/* After a relative wait expires, recheck ownership and the
+		 * absolute realtime deadline before returning ETIMEDOUT. */
 	}
 }
 
