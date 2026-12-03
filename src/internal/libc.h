@@ -1013,12 +1013,10 @@ void __sig_dispatch_kernel(int, const void *)
 void __sig_sync_timer_delivery(int sig);
 #endif
 int __sig_queue_process_info(int, const void *);
-/* How many times a signal-catching function has been entered process-wide. */
-unsigned long __sig_caught_count(void);
 /* Handler entries on the calling thread, used by alertable waits to detect EINTR. */
-unsigned long __sig_thread_caught_count(void);
+unsigned long __sig_thread_caught_count(void) signal_thread_accounting;
 /* Subset of that count whose installed action requested SA_RESTART. */
-unsigned long __sig_thread_restart_count(void);
+unsigned long __sig_thread_restart_count(void) signal_thread_accounting;
 /* Deliver pending signals which the calling thread can accept. */
 void __sig_drain_pending(void);
 /* Per-thread signal state shared with the pthread implementation. */

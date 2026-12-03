@@ -341,13 +341,17 @@ static int take_pending_from_set(const sigset_t *set, siginfo_t *si)
 /* Handler entry counts let an alertable wait distinguish a caught signal
  * from a wake with no handler. Use the calling thread's counter for waits
  * interrupted by a handler on that thread. */
-static unsigned long caught_count;
 static __thread unsigned long thread_caught_count;
 static __thread unsigned long thread_restart_count;
 
-unsigned long __sig_caught_count(void) { return caught_count; }
 unsigned long __sig_thread_caught_count(void) { return thread_caught_count; }
 unsigned long __sig_thread_restart_count(void) { return thread_restart_count; }
+
+static signal_thread_accounting void record_handler_entry(int flags)
+{
+	thread_caught_count++;
+	if (flags & SA_RESTART) thread_restart_count++;
+}
 
 static int default_action(int sig);
 static int sig_stops(int sig);
@@ -705,9 +709,7 @@ int __raise_internal_info(int sig, const void *data)
 		/* Counted before the call, not after: a handler that never
 		 * returns (longjmp out, _exit) still ran, and a sleep it
 		 * interrupted still has to see that it did. */
-		caught_count++;
-		thread_caught_count++;
-		if (flags & SA_RESTART) thread_restart_count++;
+		record_handler_entry(flags);
 		__sig_notify_delivery();
 
 		/* SA_SIGINFO: sa_handler and sa_sigaction share a union slot

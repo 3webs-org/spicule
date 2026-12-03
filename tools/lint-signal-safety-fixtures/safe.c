@@ -42,3 +42,16 @@ void install_safe_action(void) {
   action.callback.sa_handler = safe_handler;
   sigaction(1, &action, 0);
 }
+
+static __thread unsigned long thread_observed;
+static const int step = 1;
+
+signal_thread_accounting
+static void record_signal(void) {
+  thread_observed += step;
+}
+
+static unsigned long count_signals(void) signal_thread_accounting;
+static unsigned long count_signals(void) {
+  return thread_observed;
+}

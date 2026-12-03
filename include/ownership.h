@@ -234,6 +234,10 @@
 	__ownership_attr("async_signal_safe")
 #define io_operation \
 	__ownership_attr("io_operation")
+/* Small signal wait accessors and updates operate on scalar thread-local
+ * state and cannot call out to opaque code. */
+#define signal_thread_accounting \
+	__ownership_attr("signal_thread_accounting")
 /* A parameter-level marker for the strtol()/strtoul()/strtod()/...
  * "endptr" shape: a T** at some parameter index K whose pointee, WHENEVER
  * this function returns, the C standard requires to hold a pointer at or

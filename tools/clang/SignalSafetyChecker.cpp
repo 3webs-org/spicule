@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: (C) 2026 Gavin John
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "TokenAlgebra.h"
+
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/Expr.h"
@@ -31,6 +33,7 @@ static const Expr *ignore(const Expr *Expression) {
 // or function-pointer values require dataflow beyond this check.
 class HandlerCollector : public RecursiveASTVisitor<HandlerCollector> {
   llvm::SmallPtrSetImpl<const FunctionDecl *> &Handlers;
+  llvm::SmallVectorImpl<const FunctionDecl *> &AccountingFunctions;
   llvm::SmallPtrSet<const VarDecl *, 8> RegisteredActions;
   llvm::SmallVector<std::pair<const VarDecl *, const FunctionDecl *>, 8>
       AssignedHandlers;
@@ -83,8 +86,19 @@ class HandlerCollector : public RecursiveASTVisitor<HandlerCollector> {
 
 public:
   explicit HandlerCollector(
-      llvm::SmallPtrSetImpl<const FunctionDecl *> &Handlers)
-      : Handlers(Handlers) {}
+      llvm::SmallPtrSetImpl<const FunctionDecl *> &Handlers,
+      llvm::SmallVectorImpl<const FunctionDecl *> &AccountingFunctions)
+      : Handlers(Handlers), AccountingFunctions(AccountingFunctions) {}
+
+  bool VisitFunctionDecl(FunctionDecl *Function) {
+    if (Function->doesThisDeclarationHaveABody())
+      for (const auto *Attribute : Function->specific_attrs<AnnotateAttr>())
+        if (Attribute->getAnnotation() == "signal_thread_accounting") {
+          AccountingFunctions.push_back(Function);
+          break;
+        }
+    return true;
+  }
 
   bool VisitCallExpr(CallExpr *Call) {
     const FunctionDecl *Callee = Call->getDirectCallee();
@@ -239,13 +253,61 @@ public:
   }
 };
 
+// An atomic process-wide counter would still confuse caller-only EINTR.
+class ThreadAccountingVisitor
+    : public RecursiveASTVisitor<ThreadAccountingVisitor> {
+  const FunctionDecl *Function;
+  DiagnosticsEngine &Diagnostics;
+  unsigned Diagnostic;
+  spicule::algebra::TokenState Accounting;
+
+  void requireOutsideAccounting(const Expr *Operation, StringRef Reason) {
+    using namespace spicule::algebra;
+    if (!applyTokenOperation(Accounting, TokenOperation::RequireAbsent)
+             .permitted())
+      Diagnostics.Report(Operation->getExprLoc(), Diagnostic)
+          << Function->getQualifiedNameAsString() << Reason;
+  }
+
+public:
+  ThreadAccountingVisitor(ASTContext &Context, const FunctionDecl *Function)
+      : Function(Function), Diagnostics(Context.getDiagnostics()),
+        Diagnostic(Diagnostics.getCustomDiagID(
+            DiagnosticsEngine::Warning,
+            "signal accounting operation is not thread-local; context '%0'; "
+            "expression '%1' [spicule.SignalSafety]")),
+        Accounting(spicule::algebra::TokenState::Duplicable) {}
+
+  bool VisitDeclRefExpr(DeclRefExpr *Reference) {
+    const auto *Variable = dyn_cast<VarDecl>(Reference->getDecl());
+    if (!Variable || !Variable->hasGlobalStorage())
+      return true;
+    QualType Type = Variable->getType();
+    bool Constant = Type->isIntegerType() && Type.isConstQualified() &&
+                    !Type.isVolatileQualified();
+    bool ThreadScalar = Variable->getTLSKind() != VarDecl::TLS_None &&
+                        Type->isIntegerType();
+    if (!Constant && !ThreadScalar)
+      requireOutsideAccounting(Reference, Variable->getName());
+    return true;
+  }
+
+  bool VisitCallExpr(CallExpr *Call) {
+    requireOutsideAccounting(Call, "call");
+    return true;
+  }
+};
+
 class SignalSafetyConsumer : public ASTConsumer {
 public:
   void HandleTranslationUnit(ASTContext &Context) override {
     llvm::SmallPtrSet<const FunctionDecl *, 8> Handlers;
-    HandlerCollector Collector(Handlers);
+    llvm::SmallVector<const FunctionDecl *, 8> AccountingFunctions;
+    HandlerCollector Collector(Handlers, AccountingFunctions);
     Collector.TraverseDecl(Context.getTranslationUnitDecl());
     Collector.collectRegisteredActions();
+    for (const FunctionDecl *Function : AccountingFunctions)
+      ThreadAccountingVisitor(Context, Function).TraverseStmt(Function->getBody());
     for (const FunctionDecl *Canonical : Handlers) {
       const FunctionDecl *Definition = Canonical->getDefinition();
       if (!Definition || !Definition->hasBody())
