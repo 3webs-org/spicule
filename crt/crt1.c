@@ -173,6 +173,7 @@ fail:
  * Cygwin keep them, since a child may need them. */
 withtok(internal_heap_allocated)
 static char **build_environ(const WCHAR *env);
+withtok(internal_heap_allocated)
 static char **build_environ(const WCHAR *env)
 {
 	size_t count = 0, i, slots, bytes;
