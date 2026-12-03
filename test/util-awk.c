@@ -304,6 +304,15 @@ static void test_split_and_forin(void)
 		"for (k=1;k<=n;k++) s = s arr[k]; print n, s}", 0, "3 abc\n");
 }
 
+static void test_multidimensional_keys(void)
+{
+	check_awk_out(
+		"BEGIN { SUBSEP=\"::\"; a[\"\",\"b\",\"\"]=7; "
+		"print a[\"::b::\"], ((\"\",\"b\",\"\") in a); "
+		"SUBSEP=\"\"; a[\"a\",\"\",\"bc\"]=8; print a[\"abc\"] }",
+		0, "7 1\n8\n");
+}
+
 static void test_sub_gsub(void)
 {
 	check_awk_out("BEGIN{s=\"hello world\"; n=gsub(/o/,\"0\",s); print n, s}", 0, "2 hell0 w0rld\n");
@@ -628,6 +637,7 @@ int main(int argc, char **argv)
 	test_length_substr_index();
 	test_substr_out_of_range_clamping();
 	test_split_and_forin();
+	test_multidimensional_keys();
 	test_sub_gsub();
 	test_match_rstart_rlength();
 	test_printf();

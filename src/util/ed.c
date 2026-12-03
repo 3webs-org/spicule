@@ -231,6 +231,7 @@ static int strbuf_puts(struct strbuf *s, const char *p withtok(null_terminated))
 /* Detaches the buffer's storage, allocating an empty string if necessary. */
 withtok(heap_allocated)
 static char *strbuf_take(struct strbuf *s) __attribute__((nonnull(1)));
+withtok(heap_allocated)
 static char *strbuf_take(struct strbuf *s)
 {
 	char *r = s->data;
@@ -492,6 +493,7 @@ struct linesrc {
  * caller can tell the two apart). */
 withtok(heap_allocated)
 static char *read_line_stdin(FILE *f) __attribute__((nonnull(1)));
+withtok(heap_allocated)
 static char *read_line_stdin(FILE *f)
 {
 	char *buf = 0;
@@ -517,6 +519,7 @@ static char *read_line_stdin(FILE *f)
 }
 withtok(heap_allocated)
 static char *linesrc_next(struct linesrc *ls) __attribute__((nonnull(1)));
+withtok(heap_allocated)
 static char *linesrc_next(struct linesrc *ls)
 {
 	if (ls->f) return read_line_stdin(ls->f);
@@ -854,6 +857,7 @@ static int expand_replacement(struct strbuf *out, const char *repl, const char *
  * Returns NULL on OOM. */
 withtok(heap_allocated)
 static char *substitute_line(regex_t *re, const char *text, const char *repl, long nth, int global, int *changed) __attribute__((nonnull(1, 2, 3, 6)));
+withtok(heap_allocated)
 static char *substitute_line(regex_t *re, const char *text, const char *repl, long nth, int global, int *changed)
 {
 	struct strbuf out;
@@ -1023,6 +1027,7 @@ static long write_lines_to_file(FILE *f, char **lines, long from, long to)
  * to the remembered pathname; `\%` is a literal `%`. */
 withtok(heap_allocated)
 static char *expand_percent(struct ed *ed, const char *text) __attribute__((nonnull(1, 2)));
+withtok(heap_allocated)
 static char *expand_percent(struct ed *ed, const char *text)
 {
 	struct strbuf sb;

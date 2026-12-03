@@ -217,6 +217,7 @@ static int looks_numeric(const char *s)
 withtok(null_terminated)
 static char *num_to_str_fmt(double n, const char *fmt)
     __attribute__((nonnull(2)));
+withtok(null_terminated)
 static char *num_to_str_fmt(double n, const char *fmt)
 {
 	char buf[512];
@@ -288,6 +289,7 @@ static const char *v_str(struct awk_value *v, const char *fmt)
     __attribute__((nonnull(1), returns_nonnull));
 static const char *v_str(struct awk_value *v, const char *fmt)
     __attribute__((nonnull(2)));
+withtok(null_terminated)
 static const char *v_str(struct awk_value *v, const char *fmt)
 {
 	const char *result;
@@ -588,7 +590,7 @@ static char *build_subsep_key(struct awk_interp *ip, struct awk_node **subs, int
 	size_t len = 0;
 	int i;
 	const char *subsep_cell_str = cell_str(ip, lookup_cell(ip, "SUBSEP"));
-	char *subsep;
+	char *restrict subsep;
 	size_t subsep_len;
 	unsafe_assume_string_terminated(subsep_cell_str); /* cell_str()'s own declared contract, re-asserted right at this use -- see cell_str()'s own comment */
 	subsep = xstrdup(subsep_cell_str);
@@ -598,17 +600,21 @@ static char *build_subsep_key(struct awk_interp *ip, struct awk_node **subs, int
 	for (i = 0; i < n; i++) {
 		struct awk_value v = eval(ip, subs[i]);
 		const char *s = v_str(&v, convfmt_str(ip));
-		size_t slen;
+		size_t slen, start, end, bytes;
 		unsafe_assume_string_terminated(s); /* v_str()'s own declared contract, re-asserted right at this use */
 		slen = strlen(s);
-		size_t addlen = slen + (i ? subsep_len : 0);
-		key = xrealloc(key, len + addlen + 1);
-		if (i) {
-			memcpy(key + len, subsep, subsep_len);
-			len += subsep_len;
+		if (!__util_size_add(len, i ? subsep_len : 0, &start) ||
+		    !__util_size_add(start, slen, &end) ||
+		    !__util_size_add(end, 1, &bytes)) {
+			v_free(&v);
+			free(key);
+			free(subsep);
+			oom();
 		}
-		for (size_t j = 0; j < slen; j++) key[len + j] = s[j];
-		len += slen;
+		key = xrealloc(key, bytes);
+		if (i) memcpy(key + len, subsep, subsep_len);
+		for (size_t j = 0; j < slen; j++) key[start + j] = s[j];
+		len = end;
 		v_free(&v);
 	}
 	if (!key) key = xstrdup("");

@@ -180,9 +180,9 @@ static const char *const m4_builtin_names[BI_COUNT] = {
 
 struct m4_strbuf { char *data withtok(heap_allocated); size_t len, cap; };
 
-static int strbuf_append(struct m4_strbuf *b, const char *data, size_t n)
+static int strbuf_append(struct m4_strbuf *b, const char *restrict data, size_t n)
     __attribute__((nonnull(1, 2)));
-static int strbuf_append(struct m4_strbuf *b, const char *data, size_t n)
+static int strbuf_append(struct m4_strbuf *b, const char *restrict data, size_t n)
 {
 	if (!n) {
 		if (!b->data) {
@@ -193,13 +193,10 @@ static int strbuf_append(struct m4_strbuf *b, const char *data, size_t n)
 		}
 		return 1;
 	}
-	/* b->len + n + 1, computed raw, wraps for an adversarial n and would
-	 * then wrongly compare as "already fits", skipping the realloc
-	 * below -- let __util_array_capacity's own overflow-checked test
-	 * decide instead (src/util/man.c's mbuf_append() fix, same shape). */
 	{
-		size_t newcap;
-		if (!__util_array_capacity(b->cap, b->len, n + 1, 64, 1, &newcap)) return 0;
+		size_t extra, newcap;
+		if (!__util_size_add(n, 1, &extra)) { errno = ENOMEM; return 0; }
+		if (!__util_array_capacity(b->cap, b->len, extra, 64, 1, &newcap)) return 0;
 		if (newcap != b->cap) {
 			char *g = __util_reallocarray(b->data, newcap, 1);
 			if (!g) return 0;
@@ -1138,7 +1135,8 @@ static void undivert_one(struct m4_state *st, int n)
     __attribute__((nonnull(1)));
 static void undivert_one(struct m4_state *st, int n)
 {
-	if (n < 1 || n > 9 || !st->div[n].len) return;
+	/* The active diversion must stay in place while the others drain. */
+	if (n < 1 || n > 9 || n == st->cur_divert || !st->div[n].len) return;
 	emit_str(st, st->div[n].data, st->div[n].len);
 	st->div[n].len = 0;
 	if (st->div[n].data) st->div[n].data[0] = 0;
@@ -1167,6 +1165,7 @@ static char *bi_undivert(struct m4_state *st, char **args, int nargs)
 withtok(heap_allocated)
 static char *bi_index(const char *s, const char *sub)
     __attribute__((nonnull(1)));
+withtok(heap_allocated)
 static char *bi_index(const char *s, const char *sub)
 {
 	long pos = -1;
@@ -1185,6 +1184,7 @@ static char *bi_substr(struct m4_state *st, const char *s, const char *start_s, 
     __attribute__((nonnull(2)));
 static char *bi_substr(struct m4_state *st, const char *s, const char *start_s, const char *len_s)
     __attribute__((nonnull(1, 3)));
+withtok(heap_allocated)
 static char *bi_substr(struct m4_state *st, const char *s, const char *start_s, const char *len_s)
 {
 	long start, len = 0;
@@ -1222,6 +1222,7 @@ static char *bi_substr(struct m4_state *st, const char *s, const char *start_s, 
 withtok(heap_allocated)
 static char *bi_translit(const char *s, const char *from, const char *to)
     __attribute__((nonnull(1, 2, 3)));
+withtok(heap_allocated)
 static char *bi_translit(const char *s, const char *from, const char *to)
 {
 	size_t ls = strlen(s), lf = strlen(from), lt = strlen(to), i;
@@ -1350,6 +1351,7 @@ static char *bi_sysval(struct m4_state *st)
 withtok(heap_allocated)
 static char *bi_maketemp(const char *tmpl)
     __attribute__((nonnull(1)));
+withtok(heap_allocated)
 static char *bi_maketemp(const char *tmpl)
 {
 	size_t n = strlen(tmpl), x = n, xrun;
@@ -1373,6 +1375,7 @@ static char *bi_mkstemp(struct m4_state *st, const char *tmpl)
     __attribute__((nonnull(2)));
 static char *bi_mkstemp(struct m4_state *st, const char *tmpl)
     __attribute__((nonnull(1)));
+withtok(heap_allocated)
 static char *bi_mkstemp(struct m4_state *st, const char *tmpl)
 {
 	char buf[PATH_MAX];
@@ -1418,6 +1421,7 @@ static char *bi_m4wrap(struct m4_state *st, char **args, int nargs)
 	__attribute__((nonnull(1)));
 static char *bi_m4wrap(struct m4_state *st, char **args, int nargs)
     __attribute__((nonnull(1, 2)));
+withtok(heap_allocated)
 static char *bi_m4wrap(struct m4_state *st, char **args, int nargs)
 {
 	char *copy = strdup(argn(args, nargs, 0));
@@ -1526,6 +1530,7 @@ static char *build_user_expansion(const char *name, const char *body, char **arg
     __attribute__((nonnull(1, 2, 5)));
 static char *build_user_expansion(const char *name, const char *body, char **args, int nargs, struct m4_state *st)
     __attribute__((nonnull(3)));
+withtok(heap_allocated)
 static char *build_user_expansion(const char *name, const char *body, char **args, int nargs, struct m4_state *st)
 {
 	struct m4_strbuf out;
@@ -1684,6 +1689,7 @@ static int scan(struct m4_state *st, struct m4_strbuf *buf, int in_arg)
 
 static char **collect_args(struct m4_state *st, int *out_nargs)
     __attribute__((nonnull(1, 2)));
+withtok(heap_allocated)
 static char **collect_args(struct m4_state *st, int *out_nargs)
 {
 	char **args elements_withtok(heap_allocated, n) = NULL;
