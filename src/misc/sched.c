@@ -53,32 +53,116 @@
  * BATCH=3, IDLE=5, DEADLINE=6, no sporadic-server slot) -- so forwarding
  * policy 3 as-is would silently set SCHED_BATCH instead of failing or
  * degrading honestly. SCHED_SPORADIC therefore keeps this file's own
- * local bookkeeping (state_for()/set_state() below) on BOTH platforms;
- * only OTHER/FIFO/RR reach the real syscall on Linux. Local state is
- * still kept up to date after a successful real-kernel set too (see
- * sched_setscheduler()'s own comment below), purely so a later
- * SCHED_SPORADIC set-then-get for the same pid cannot appear to inherit
- * a stale recording from an earlier, unrelated real policy. */
+ * local bookkeeping on all platforms. On Linux and Darwin only
+ * SCHED_SPORADIC is stored locally; other policies are read from the
+ * platform. A successful native policy change clears any synthetic
+ * record it supersedes. */
 #include <sched.h>
 #include <unistd.h>
 #include <time.h>
 #include <errno.h>
+#include <limits.h>
 #include "libc.h"
 #include "plat_misc.h"
 #include "plat_fd.h"
 
 #define SCHED_STATE_MAX 64
 #define SCHED_PRIORITY_MAX 31
+#define SCHED_STATE_VALUES ((SCHED_SPORADIC + 1) * (SCHED_PRIORITY_MAX + 1))
+
+/* PID slots are claimed once; a zero value always denotes OTHER/0.
+ * Keep policy and priority in one word so a child forked during an
+ * update inherits a complete pair and never inherits an owned lock. */
+#if defined(__TINYC__)
+typedef volatile int sched_atomic_word[1];
+#else
+#if __GCC_ATOMIC_INT_LOCK_FREE != 2
+#error "scheduler state requires lock-free 32-bit atomics"
+#endif
+typedef _Atomic(int) sched_atomic_word[1];
+#endif
+typedef char sched_word_must_be_32_bits[
+	sizeof(sched_atomic_word) == 4 && sizeof(pid_t) == 4 ? 1 : -1];
 
 struct sched_state {
-	pid_t pid;
-	int policy;
-	int priority;
+	sched_atomic_word pid;
+	sched_atomic_word value;
 };
 
 static struct sched_state states[SCHED_STATE_MAX];
-static int self_policy = SCHED_OTHER;
-static int self_priority;
+static sched_atomic_word self_state;
+
+/* Represent the word as a one-element array so scalar assignment cannot
+ * bypass these operations, including in the TinyCC build. */
+static int compare_word(sched_atomic_word *word, int expected, int desired)
+{
+#if defined(__TINYC__) && (defined(__i386__) || defined(__x86_64__))
+	int previous;
+	__asm__ __volatile__("lock; cmpxchgl %2, %1"
+	    : "=a"(previous), "+m"((*word)[0])
+	    : "r"(desired), "0"(expected) : "cc", "memory");
+	return previous;
+#elif defined(__TINYC__) && defined(__aarch64__) && defined(_WIN32)
+	extern int __spicule_aarch64_cas32(volatile int *, int, int);
+	return __spicule_aarch64_cas32(&(*word)[0], expected, desired);
+#elif defined(__clang__)
+	__c11_atomic_compare_exchange_strong(&(*word)[0], &expected, desired,
+	    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+	return expected;
+#else
+	__atomic_compare_exchange_n(&(*word)[0], &expected, desired, 0,
+	    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+	return expected;
+#endif
+}
+
+static int load_word(sched_atomic_word *word)
+{
+#if defined(__TINYC__)
+	return compare_word(word, 0, 0);
+#elif defined(__clang__)
+	return __c11_atomic_load(&(*word)[0], __ATOMIC_SEQ_CST);
+#else
+	return __atomic_load_n(&(*word)[0], __ATOMIC_SEQ_CST);
+#endif
+}
+
+static int pack_state(int policy, int priority)
+{
+	return policy * (SCHED_PRIORITY_MAX + 1) + priority;
+}
+
+static int state_policy(int state)
+{
+	return (state % SCHED_STATE_VALUES) / (SCHED_PRIORITY_MAX + 1);
+}
+
+static int state_priority(int state)
+{
+	return state % (SCHED_PRIORITY_MAX + 1);
+}
+
+/* An explicit policy installation starts a new generation. Priorities
+ * changed through sched_setparam retain that generation, so finishing a
+ * native transition can supersede a priority change on the policy it
+ * replaced without discarding a distinct overlapping policy install. */
+static int state_generation(int state)
+{
+	return state / SCHED_STATE_VALUES;
+}
+
+static int next_policy_state(int state, int policy, int priority)
+{
+	int generation = state_generation(state);
+	if (generation == INT_MAX / SCHED_STATE_VALUES) generation = 0;
+	else generation++;
+	return generation * SCHED_STATE_VALUES + pack_state(policy, priority);
+}
+
+static int with_state_priority(int state, int priority)
+{
+	return state - state_priority(state) + priority;
+}
 
 static int policy_valid(int policy) __attribute__((__pure__));
 static int policy_valid(int policy)
@@ -118,22 +202,37 @@ static int process_exists(pid_t pid)
 	return alive;
 }
 
-static struct sched_state *state_for(pid_t pid, int create) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+/* A failed claim returns the competing PID. Checking it before advancing
+ * prevents two writers of the same PID from acquiring different slots. */
+static sched_atomic_word *state_for(pid_t pid, int create) // NOLINT(bugprone-easily-swappable-parameters) -- PID and creation mode are distinct arguments
 {
-	struct sched_state *empty = 0;
-	int i;
+	if (pid == 0 || pid == getpid()) return &self_state;
+	for (int i = 0; i < SCHED_STATE_MAX; i++) {
+		int owner = load_word(&states[i].pid);
+		if (!owner && create) owner = compare_word(&states[i].pid, 0, pid);
+		if (!owner) return create ? &states[i].value : 0;
+		if (owner == pid) return &states[i].value;
+	}
+	return 0;
+}
 
-	if (pid == 0 || pid == getpid()) return 0;
-	for (i = 0; i < SCHED_STATE_MAX; i++) {
-		if (states[i].pid == pid) return &states[i];
-		if (!states[i].pid && !empty) empty = &states[i];
-	}
-	if (create && empty) {
-		empty->pid = pid;
-		empty->policy = SCHED_OTHER;
-		empty->priority = 0;
-		return empty;
-	}
+static int read_state(pid_t pid)
+{
+	sched_atomic_word *word = state_for(pid, 0);
+	return word ? load_word(word) : 0;
+}
+
+static int set_state(pid_t pid, int policy, int priority) // NOLINT(bugprone-easily-swappable-parameters) -- policy and priority are distinct arguments
+{
+	sched_atomic_word *word;
+	int expected, previous;
+	if (!process_exists(pid)) return -1;
+	word = state_for(pid, 1);
+	if (!word) { errno = EAGAIN; return -1; }
+	expected = load_word(word);
+	while ((previous = compare_word(word, expected,
+	    next_policy_state(expected, policy, priority))) != expected)
+		expected = previous;
 	return 0;
 }
 
@@ -168,109 +267,79 @@ int sched_get_priority_min(int policy)
 }
 
 #if defined(__linux__) || defined(__APPLE__)
-/* This pid's locally-recorded policy, if any -- SCHED_OTHER/self_policy's
- * own default for a pid this file has never seen -- used below only to
- * decide whether a SCHED_SPORADIC bookkeeping record should override
- * what the real kernel reports (see this file's own banner). Not a
- * general-purpose local cache: for anything other than SCHED_SPORADIC,
- * the real kernel is always asked, regardless of what is recorded here. */
-static int local_policy_for(pid_t pid)
-{
-	struct sched_state *state;
-	if (pid == 0 || pid == getpid()) return self_policy;
-	state = state_for(pid, 0);
-	return state ? state->policy : SCHED_OTHER;
-}
-
 int sched_getscheduler(pid_t pid)
 {
-	if (local_policy_for(pid) == SCHED_SPORADIC) return SCHED_SPORADIC;
+	if (state_policy(read_state(pid)) == SCHED_SPORADIC) return SCHED_SPORADIC;
 	return __plat_sched_getscheduler(pid);
 }
 
 int sched_getparam(pid_t pid, struct sched_param *param)
 {
-	struct sched_state *state;
+	int state;
 	if (!param) { errno = EINVAL; return -1; }
-	if (local_policy_for(pid) == SCHED_SPORADIC) {
-		if (pid == 0 || pid == getpid()) param->sched_priority = self_priority;
-		else {
-			state = state_for(pid, 0);
-			param->sched_priority = state ? state->priority : 0;
-		}
+	state = read_state(pid);
+	if (state_policy(state) == SCHED_SPORADIC) {
+		param->sched_priority = state_priority(state);
 		return 0;
 	}
 	return __plat_sched_getparam(pid, param);
 }
-#else
-int sched_getscheduler(pid_t pid)
-{
-	struct sched_state *state;
-	if (!process_exists(pid)) return -1;
-	if (pid == 0 || pid == getpid()) return self_policy;
-	state = state_for(pid, 0);
-	return state ? state->policy : SCHED_OTHER;
-}
 
-int sched_getparam(pid_t pid, struct sched_param *param)
-{
-	struct sched_state *state;
-	if (!param) { errno = EINVAL; return -1; }
-	if (!process_exists(pid)) return -1;
-	if (pid == 0 || pid == getpid()) param->sched_priority = self_priority;
-	else {
-		state = state_for(pid, 0);
-		param->sched_priority = state ? state->priority : 0;
-	}
-	return 0;
-}
-#endif
-
-static int set_state(pid_t pid, int policy, int priority) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
-{
-	struct sched_state *state;
-	if (!process_exists(pid)) return -1;
-	if (pid == 0 || pid == getpid()) {
-		self_policy = policy;
-		self_priority = priority;
-		return 0;
-	}
-	state = state_for(pid, 1);
-	if (!state) { errno = EAGAIN; return -1; }
-	state->policy = policy;
-	state->priority = priority;
-	return 0;
-}
-
-#if defined(__linux__) || defined(__APPLE__)
 int sched_setparam(pid_t pid, const struct sched_param *param)
 {
-	int policy;
+	sched_atomic_word *word;
+	int expected, previous, policy;
 	if (!param) { errno = EINVAL; return -1; }
-	policy = sched_getscheduler(pid);
+	word = state_for(pid, 0);
+	expected = word ? load_word(word) : 0;
+	if (word && state_policy(expected) == SCHED_SPORADIC) {
+		if (!priority_valid(SCHED_SPORADIC, param->sched_priority)) {
+			errno = EINVAL;
+			return -1;
+		}
+		if (!process_exists(pid)) return -1;
+		do {
+			previous = compare_word(word, expected,
+			    with_state_priority(expected, param->sched_priority));
+			if (previous == expected) return 0;
+			expected = previous;
+		} while (state_policy(expected) == SCHED_SPORADIC);
+	}
+
+	/* A native priority update must not overwrite a synthetic policy
+	 * another caller installed while the syscall was in flight. */
+	policy = __plat_sched_getscheduler(pid);
 	if (policy < 0) return -1;
 	if (!priority_valid(policy, param->sched_priority)) {
 		errno = EINVAL;
 		return -1;
 	}
-	if (policy == SCHED_SPORADIC) return set_state(pid, policy, param->sched_priority);
-	if (__plat_sched_setparam(pid, param) < 0) return -1;
-	/* Keep local bookkeeping in step -- see this file's own banner. */
-	set_state(pid, policy, param->sched_priority);
-	return 0;
+	return __plat_sched_setparam(pid, param);
 }
 
 int sched_setscheduler(pid_t pid, int policy, const struct sched_param *param)
 {
+	sched_atomic_word *word;
+	int expected, generation, previous;
 	if (!policy_valid(policy) || !param ||
 	    !priority_valid(policy, param->sched_priority)) {
 		errno = EINVAL;
 		return -1;
 	}
 	if (policy == SCHED_SPORADIC) return set_state(pid, policy, param->sched_priority);
+	word = state_for(pid, 0);
+	expected = word ? load_word(word) : 0;
 	if (__plat_sched_setscheduler(pid, policy, param) < 0) return -1;
-	/* Keep local bookkeeping in step -- see this file's own banner. */
-	set_state(pid, policy, param->sched_priority);
+	/* All priority updates on the displaced policy precede this clear.
+	 * A concurrent explicit install, including the same policy and
+	 * priority, can take effect after the native syscall. */
+	generation = state_generation(expected);
+	while (word && state_policy(expected) == SCHED_SPORADIC &&
+	       state_generation(expected) == generation) {
+		previous = compare_word(word, expected, generation * SCHED_STATE_VALUES);
+		if (previous == expected) break;
+		expected = previous;
+	}
 	return 0;
 }
 
@@ -280,17 +349,45 @@ int sched_rr_get_interval(pid_t pid, struct timespec *interval)
 	return __plat_sched_rr_get_interval(pid, interval);
 }
 #else
+int sched_getscheduler(pid_t pid)
+{
+	if (!process_exists(pid)) return -1;
+	return state_policy(read_state(pid));
+}
+
+int sched_getparam(pid_t pid, struct sched_param *param)
+{
+	if (!param) { errno = EINVAL; return -1; }
+	if (!process_exists(pid)) return -1;
+	param->sched_priority = state_priority(read_state(pid));
+	return 0;
+}
+
 int sched_setparam(pid_t pid, const struct sched_param *param)
 {
-	int policy;
+	sched_atomic_word *word;
+	int expected, previous, priority;
 	if (!param) { errno = EINVAL; return -1; }
-	policy = sched_getscheduler(pid);
-	if (policy < 0) return -1;
-	if (!priority_valid(policy, param->sched_priority)) {
-		errno = EINVAL;
-		return -1;
+	if (!process_exists(pid)) return -1;
+	priority = param->sched_priority;
+	word = state_for(pid, 0);
+	expected = word ? load_word(word) : 0;
+	for (;;) {
+		int policy = state_policy(expected);
+		if (!priority_valid(policy, priority)) {
+			errno = EINVAL;
+			return -1;
+		}
+		if (!word) {
+			word = state_for(pid, 1);
+			if (!word) { errno = EAGAIN; return -1; }
+			expected = load_word(word);
+			continue;
+		}
+		previous = compare_word(word, expected, with_state_priority(expected, priority));
+		if (previous == expected) return 0;
+		expected = previous;
 	}
-	return set_state(pid, policy, param->sched_priority);
 }
 
 int sched_setscheduler(pid_t pid, int policy, const struct sched_param *param)
