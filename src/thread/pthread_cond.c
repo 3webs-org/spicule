@@ -485,6 +485,9 @@ static int cond_wait(pthread_cond_t *__restrict cond,
 				status = __PLAT_WAIT_TIMEOUT;
 			} else {
 				status = __plat_wait_one(waiter->semaphore, 1, 1, -ticks);
+				/* Keep the waiter linked until the selected clock
+				 * reaches the absolute deadline. */
+				if (status == __PLAT_WAIT_TIMEOUT) continue;
 			}
 		} else {
 			status = __plat_wait_one(waiter->semaphore, 1, 0, 0);

@@ -1377,31 +1377,103 @@ static void test_pthread_kill_signal_zero(void)
 #include <pthread.h>
 #include <time.h>
 
+static int short_deadline(clockid_t clock, struct timespec *deadline)
+{
+	int result = clock_gettime(clock, deadline);
+	CHECK(result == 0);
+	if (result) return -1;
+	deadline->tv_nsec += 50000000L;
+	if (deadline->tv_nsec >= 1000000000L) {
+		deadline->tv_nsec -= 1000000000L;
+		deadline->tv_sec++;
+	}
+	return 0;
+}
+
+static void check_deadline_reached(clockid_t clock, const struct timespec *deadline)
+{
+	struct timespec now;
+	int result = clock_gettime(clock, &now);
+	CHECK(result == 0);
+	if (result) return;
+	CHECK(now.tv_sec > deadline->tv_sec ||
+	      (now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec));
+}
+
 static void test_mutex_realtime_deadline(void)
 {
 	pthread_mutex_t mutex;
 	pthread_mutexattr_t attr;
-	struct timespec deadline, now;
+	struct timespec deadline;
 
 	CHECK(pthread_mutexattr_init(&attr) == 0);
 	CHECK(pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_NORMAL) == 0);
 	CHECK(pthread_mutex_init(&mutex, &attr) == 0);
 	CHECK(pthread_mutexattr_destroy(&attr) == 0);
 	CHECK(pthread_mutex_lock(&mutex) == 0);
-	if (clock_gettime(CLOCK_REALTIME, &deadline) == 0) {
-		deadline.tv_nsec += 50000000L;
-		if (deadline.tv_nsec >= 1000000000L) {
-			deadline.tv_nsec -= 1000000000L;
-			deadline.tv_sec++;
-		}
+	if (!short_deadline(CLOCK_REALTIME, &deadline)) {
 		CHECK(pthread_mutex_timedlock(&mutex, &deadline) == ETIMEDOUT);
-		if (clock_gettime(CLOCK_REALTIME, &now) == 0)
-			CHECK(now.tv_sec > deadline.tv_sec ||
-			      (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec));
-		else CHECK(0);
-	} else CHECK(0);
+		check_deadline_reached(CLOCK_REALTIME, &deadline);
+	}
 	CHECK(pthread_mutex_unlock(&mutex) == 0);
 	CHECK(pthread_mutex_destroy(&mutex) == 0);
+}
+
+static void test_cond_deadline(clockid_t clock)
+{
+	pthread_cond_t cond;
+	pthread_condattr_t attr;
+	pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+	struct timespec deadline;
+	int result;
+
+	CHECK(pthread_condattr_init(&attr) == 0);
+	CHECK(pthread_condattr_setclock(&attr, clock) == 0);
+	CHECK(pthread_cond_init(&cond, &attr) == 0);
+	CHECK(pthread_condattr_destroy(&attr) == 0);
+	CHECK(pthread_mutex_lock(&mutex) == 0);
+	if (!short_deadline(clock, &deadline)) {
+		do {
+			result = pthread_cond_timedwait(&cond, &mutex, &deadline);
+		} while (result == 0);
+		CHECK(result == ETIMEDOUT);
+		check_deadline_reached(clock, &deadline);
+	}
+	CHECK(pthread_mutex_unlock(&mutex) == 0);
+	CHECK(pthread_cond_destroy(&cond) == 0);
+	CHECK(pthread_mutex_destroy(&mutex) == 0);
+}
+
+static void *check_rwlock_deadlines(void *argument)
+{
+	pthread_rwlock_t *lock = argument;
+	struct timespec deadline;
+
+	if (!short_deadline(CLOCK_REALTIME, &deadline)) {
+		CHECK(pthread_rwlock_timedrdlock(lock, &deadline) == ETIMEDOUT);
+		check_deadline_reached(CLOCK_REALTIME, &deadline);
+	}
+	if (!short_deadline(CLOCK_REALTIME, &deadline)) {
+		CHECK(pthread_rwlock_timedwrlock(lock, &deadline) == ETIMEDOUT);
+		check_deadline_reached(CLOCK_REALTIME, &deadline);
+	}
+	return NULL;
+}
+
+static void test_rwlock_realtime_deadlines(void)
+{
+	pthread_rwlock_t lock = PTHREAD_RWLOCK_INITIALIZER;
+	pthread_t waiter;
+	int result;
+
+	CHECK(pthread_rwlock_wrlock(&lock) == 0);
+	result = pthread_create(&waiter, NULL, check_rwlock_deadlines, &lock);
+	CHECK(result == 0);
+	if (!result) CHECK(pthread_join(waiter, NULL) == 0);
+	CHECK(pthread_rwlock_unlock(&lock) == 0);
+	CHECK(pthread_rwlock_trywrlock(&lock) == 0);
+	CHECK(pthread_rwlock_unlock(&lock) == 0);
+	CHECK(pthread_rwlock_destroy(&lock) == 0);
 }
 #endif
 
@@ -1410,6 +1482,9 @@ int main(void)
 	/* tools/test-policy.py runs each fenced case separately. */
 #if !SPICULE_TEST_POLICY_PROBE
 	test_mutex_realtime_deadline();
+	test_cond_deadline(CLOCK_REALTIME);
+	test_cond_deadline(CLOCK_MONOTONIC);
+	test_rwlock_realtime_deadlines();
 #endif
 #ifdef _WIN32
 	if (!SPICULE_TEST_POLICY_PROBE) test_other_thread_cpu_clock();

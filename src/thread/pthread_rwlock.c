@@ -300,27 +300,24 @@ static int rwlock_acquire(pthread_rwlock_t *lock,
 	for (;;) {
 		struct timespec now;
 		long long ticks;
-		int status;
 		clock_gettime(CLOCK_REALTIME, &now);
 		ticks = __timespec_diff_ticks(absolute->tv_sec,
 			absolute->tv_nsec, now.tv_sec, now.tv_nsec);
-		if (ticks <= 0) status = __PLAT_WAIT_TIMEOUT;
-		else {
-			if (ticks <= INT64_MAX - 10000) ticks += 10000;
-			status = __plat_wait_one(waiter->semaphore, 1, 1, -ticks);
-		}
-		if (status == __PLAT_WAIT_INTR) continue;
-		if (status == __PLAT_WAIT_TIMEOUT) {
-			__plat_fast_lock();
-			if (waiter->linked) {
-				unlink_waiter(waiter);
-				wake_waiters(data);
-				result = ETIMEDOUT;
-			}
-			__plat_fast_unlock();
+		if (ticks > 0) {
+			int status = __plat_wait_one(waiter->semaphore, 1, 1, -ticks);
+			/* An interrupted or expired relative wait leaves the
+			 * waiter queued while we recheck the realtime clock. */
+			if (status == __PLAT_WAIT_INTR || status == __PLAT_WAIT_TIMEOUT) continue;
+			if (status == __PLAT_WAIT_ERROR) result = EINVAL;
 			break;
 		}
-		if (status == __PLAT_WAIT_ERROR) result = EINVAL;
+		__plat_fast_lock();
+		if (waiter->linked) {
+			unlink_waiter(waiter);
+			wake_waiters(data);
+			result = ETIMEDOUT;
+		}
+		__plat_fast_unlock();
 		break;
 	}
 	done:
