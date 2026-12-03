@@ -37,7 +37,6 @@ struct posix_timer {
 	int active;
 	clockid_t clock;
 	int overrun;
-	int notification_pending;
 #ifdef _WIN32
 	int owner_exited;
 #endif
@@ -180,47 +179,20 @@ static struct posix_timer *timer_lookup(timer_t id)
 }
 
 static void timer_signal(struct posix_timer *timer, long long expirations)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1))) SPICULE_REQUIRES(__spicule_sig_lock_token);
 static void timer_signal(struct posix_timer *timer, long long expirations)
 {
 	siginfo_t si;
-	long long overrun;
 
 	if (timer->event.sigev_notify != SIGEV_SIGNAL) return;
-	if (__sig_pending_member(timer->event.sigev_signo)) {
-		overrun = expirations > INT_MAX - timer->overrun ?
-			INT_MAX : timer->overrun + expirations;
-		timer->overrun = (int)overrun;
-		timer->notification_pending = 1;
-		return;
-	}
-	/* A notification which was pending on the preceding poll has just
-	 * been consumed.  Fold expirations from this narrow hand-off window
-	 * into that notification rather than racing a second signal past the
-	 * handler before it can call timer_getoverrun(). */
-	if (timer->notification_pending) {
-		overrun = expirations > INT_MAX - timer->overrun ?
-			INT_MAX : timer->overrun + expirations;
-		timer->overrun = (int)overrun;
-		timer->notification_pending = 0;
-		return;
-	}
-	timer->overrun = expirations > INT_MAX ? INT_MAX : (int)(expirations - 1);
 	memset(&si, 0, sizeof si);
 	si.si_signo = timer->event.sigev_signo;
 	si.si_code = SI_TIMER;
-	/* timer is checked into the fixed `timers` table by a DIFFERENT
-	 * function (timer_create(), via timer_lookup()) earlier in the
-	 * program -- an invariant this function's own body cannot see. */
+	/* timer_lookup() and the manager only supply elements of timers. */
 	si.si_timerid = (int)unsafe_assume_shared_provenance(timer - timers);
-	si.si_overrun = timer->overrun;
+	si.si_overrun = expirations > INT_MAX ? INT_MAX : (int)(expirations - 1);
 	si.si_value = timer->event.sigev_value;
-	/* A timer expiration is process-directed. The manager is an internal
-	 * service thread, so delivering against its TLS mask would make a signal
-	 * blocked by the application look unblocked and would run the handler on
-	 * the wrong thread. Queue it for an application signal-aware point. */
-	__sig_queue_process_info(si.si_signo, &si);
-	timer->notification_pending = __sig_pending_member(si.si_signo);
+	__sig_queue_timer_signal(&si);
 }
 
 static long long timer_expire(struct posix_timer *timer, long long now)
@@ -242,6 +214,25 @@ static long long timer_expire(struct posix_timer *timer, long long now)
 		timer->due = 0;
 	}
 	return expirations;
+}
+
+/* Called under the signal lock before a wait or handler accepts the
+ * notification. Include expirations the manager has not yet polled. */
+int __timer_accept_signal(int timerid, int signo, int overrun)
+{
+	struct posix_timer *timer;
+	long long missed;
+
+	if (timerid < 0 || timerid >= TIMER_MAX) return overrun;
+	timer = &timers[timerid];
+	if (!timer->active || timer->event.sigev_notify != SIGEV_SIGNAL ||
+	    timer->event.sigev_signo != signo) return overrun;
+
+	missed = timer_expire(timer, timer_clock_ticks(timer));
+	if (missed > INT_MAX - overrun) overrun = INT_MAX;
+	else overrun += (int)missed;
+	timer->overrun = overrun;
+	return overrun;
 }
 
 static void *timer_callback_entry(void *argument) __attribute__((nonnull(1)));
@@ -472,8 +463,12 @@ int timer_settime(timer_t id, int flags, const struct itimerspec *value,
 			return -1;
 		}
 	}
+	/* Keep expirations that occurred before replacing the old schedule. */
+	if (timer->due && timer->event.sigev_notify == SIGEV_SIGNAL) {
+		long long expired = timer_expire(timer, timer_clock_ticks(timer));
+		if (expired) timer_signal(timer, expired);
+	}
 	timer->interval = interval;
-	timer->overrun = 0;
 	if (!first) timer->due = 0;
 	else if (flags & TIMER_ABSTIME) timer->due = first;
 	else timer->due = now + first;
@@ -498,25 +493,11 @@ int timer_gettime(timer_t id, struct itimerspec *value)
 int timer_getoverrun(timer_t id)
 {
 	struct posix_timer *timer;
-	long long expirations;
 	int result;
 	__sig_lock();
 	timer = timer_lookup(id);
 	if (!timer) { __sig_unlock(); errno = EINVAL; return -1; }
-	/* Account for sub-millisecond intervals even when the manager thread
-	 * has not yet received a scheduling slice.  Expirations are a clock
-	 * property, not a count of manager wakeups. */
-	if (timer->event.sigev_notify != SIGEV_THREAD && timer->due) {
-		long long now = timer_clock_ticks(timer);
-		if (now < 0 && !timer_owner_exited(timer)) { __sig_unlock(); return -1; }
-		if (now >= 0) {
-			expirations = timer_expire(timer, now);
-			if (expirations) timer_signal(timer, expirations);
-		}
-		if (timer_owner_exited(timer)) timer->due = 0;
-	}
 	result = timer->overrun;
-	timer->notification_pending = 0;
 	__sig_unlock();
 	return result;
 }
@@ -527,6 +508,8 @@ int timer_delete(timer_t id)
 	__sig_lock();
 	timer = timer_lookup(id);
 	if (!timer) { __sig_unlock(); errno = EINVAL; return -1; }
+	if (timer->event.sigev_notify == SIGEV_SIGNAL)
+		__sig_discard_timer_signal((int)unsafe_assume_shared_provenance(timer - timers));
 	memset(timer, 0, sizeof *timer);
 	if (manager_wake) __plat_timer_wake(manager_wake);
 	__sig_unlock();

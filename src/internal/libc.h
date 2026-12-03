@@ -1167,7 +1167,11 @@ int __sig_disposition_is_default(int sig)
 int __sig_consume_child_stop(int pid);
 void __sigchld_job_control(struct __child *, int sig);
 void __sig_pending_reset_after_fork(void);
-int __sig_pending_member(int sig);
+void __sig_queue_timer_signal(const void *info) __attribute__((nonnull(1)))
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+void __sig_discard_timer_signal(int timerid)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+int __timer_accept_signal(int timerid, int signo, int overrun);
 void __timer_reinit_after_fork(void);
 void __mman_reset_after_fork(void);
 int __mman_fault_is_object_error(const void *);
