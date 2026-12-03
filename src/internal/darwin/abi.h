@@ -17,6 +17,9 @@
 #define DW_SEEK_CUR 1
 #define DW_SEEK_END 2
 
+/* setpriority(2) selector */
+#define DW_PRIO_PROCESS 0
+
 #define DW_F_DUPFD 0
 #define DW_F_GETFD 1
 #define DW_F_SETFD 2

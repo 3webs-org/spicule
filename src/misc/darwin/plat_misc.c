@@ -27,7 +27,6 @@
 #include "darwin/kern.h"
 #include "darwin/abi.h"
 
-#define DW_PRIO_PROCESS 0
 #define DW_RLIM_INFINITY 0x7fffffffffffffffULL
 #define DW_RLIMIT_CPU 0
 #define DW_RLIMIT_DATA 2
