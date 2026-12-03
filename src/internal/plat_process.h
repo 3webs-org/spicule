@@ -167,11 +167,11 @@ int __plat_process_resume(__plat_handle_t h);
  * added to the pid/child table, since that bookkeeping is the front
  * door's, same as __plat_mem_map_file() leaves mman.c's reservation
  * table alone. *out_usage receives the optional child accounting
- * section on NT, or __PLAT_HANDLE_NULL. Returns the new pid, or -1 with
- * errno set. */
+ * section on NT, or __PLAT_HANDLE_NULL. On NT, replace requests the
+ * exec-only state handoff. Returns the new pid, or -1 with errno set. */
 int __plat_process_spawn(const char *path, char *const argv[], char *const envp[],
                           const __plat_handle_t std[3], __plat_handle_t *out_process,
-                          __plat_handle_t *out_usage)
+                          __plat_handle_t *out_usage, int replace)
     __attribute__((nonnull(4, 5, 6)));
 
 /* execve(2), for src/process/exec.c's own execve() ONLY on the one

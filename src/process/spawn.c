@@ -112,7 +112,7 @@ const struct __spawn_dup2_target *__spawn_pending_dup2s(int *out_n)
  * POSIX-level bookkeeping: resolving the three standard descriptors from
  * this process's own fd table, and adding the new pid to the child table
  * so waitpid() can find it. */
-int __spawn(const char *path, char *const argv[], char *const envp[])
+static int spawn_process(const char *path, char *const argv[], char *const envp[], int replace)
 {
 	struct __fd *f0 = __fd_get(0), *f1 = __fd_get(1), *f2 = __fd_get(2);
 	__plat_handle_t std[3];
@@ -133,7 +133,7 @@ int __spawn(const char *path, char *const argv[], char *const envp[])
 	std[1] = f1 ? f1->h : __PLAT_HANDLE_NULL;
 	std[2] = f2 ? f2->h : __PLAT_HANDLE_NULL;
 
-	pid = __plat_process_spawn(path, argv, envp ? envp : __environ, std, &process, &usage);
+	pid = __plat_process_spawn(path, argv, envp ? envp : __environ, std, &process, &usage, replace);
 	if (pid < 0) return -1;
 
 	/* The process exists, running (the backend already resumed its
@@ -149,5 +149,17 @@ int __spawn(const char *path, char *const argv[], char *const envp[])
 	}
 	return pid;
 }
+
+int __spawn(const char *path, char *const argv[], char *const envp[])
+{
+	return spawn_process(path, argv, envp, 0);
+}
+
+#ifdef _WIN32
+int __spawn_exec(const char *path, char *const argv[], char *const envp[])
+{
+	return spawn_process(path, argv, envp, 1);
+}
+#endif
 
 // NOLINTEND(misc-include-cleaner)

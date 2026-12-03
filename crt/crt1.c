@@ -344,6 +344,9 @@ void __libc_start_main(void)
 
 	__fd_init();
 	__signal_init();
+#ifdef _WIN32
+	if (__itimer_exec_startup() < 0) __plat_terminate(STATUS_UNSUCCESSFUL);
+#endif
 	__fenv_init();
 
 #ifdef __TINYC__
