@@ -1022,7 +1022,6 @@ static void test_times_children(void)
 	pid_t pid;
 	int status;
 	struct rusage ru_children, ru_child;
-	int child_times_real = 1;
 	struct tms t;
 
 	argv[0] = (char *)self; argv[1] = (char *)"--times-child"; argv[2] = NULL;
@@ -1117,6 +1116,7 @@ static void test_times_children(void)
 	 * rc=77 (tools/run-tests.py: UNVERIFIED) rather than a silent skip:
 	 * a run that could not check the clause must not read like one
 	 * that did. */
+	int child_times_real = 1;
 	if (timeval_to_clockticks(&ru_child.ru_utime) < BURN_CHILD_TICKS) {
 		printf("SKIP posix-grp child CPU-time floors: this platform does "
 		       "not report a child's process times. The child confirmed "
