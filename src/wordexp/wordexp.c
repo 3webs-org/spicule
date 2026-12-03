@@ -135,18 +135,22 @@ static int pv_push(struct pv *p, char *s)
 		size_t nc, bytes, oldbytes;
 		if (!__array_next_capacity(p->cap, p->n, 1, 16,
 		    sizeof *p->v, &nc)) { __free(s); return -1; }
+		if (nc <= p->n || nc > (size_t)-1 / sizeof *p->v) {
+			__free(s);
+			return -1;
+		}
 		bytes = nc * sizeof *p->v;
 		oldbytes = p->n * sizeof *p->v;
-		if (oldbytes > bytes) { __free(s); return -1; }
 		char **nv = (char **)__malloc(bytes);
 		if (!nv) { __free(s); return -1; }
-		if (old) {
-			memcpy((void *)nv, (const void *)p->v,
-			    p->n * sizeof *p->v);
-		}
+		if (old) memcpy(nv, old, oldbytes);
 		__free((void *)old);
 		p->v = nv;
 		p->cap = nc;
+	}
+	if (!p->v || p->n >= p->cap) {
+		__free(s);
+		return -1;
 	}
 	p->v[p->n++] = s;
 	return 0;
@@ -1308,11 +1312,12 @@ static int split_appended(struct fbuf *b, struct pv *out, int *active,
 static int split_appended(struct fbuf *b, struct pv *out, int *active,
                           size_t before)
 {
-	size_t i, n = b->n - before;
+	size_t i, n;
 	char *text;
 	int rc;
 
-	if (!n || !b->data) return 0;
+	if (before >= b->n || !b->data) return 0;
+	n = b->n - before;
 	text = __malloc(n);
 	if (!text) return WRDE_NOSPACE;
 	unsafe_assume_readable_span(b->data + before, n);
