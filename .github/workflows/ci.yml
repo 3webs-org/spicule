@@ -651,6 +651,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ${{ matrix.packages }}
+      - name: Check Nix lint recovery
+        if: matrix.stage == 'shell'
+        run: tools/ci-lint-nix-selftest.sh
       - name: Run lint stage
         if: matrix.via == 'apt'
         env:
@@ -667,16 +670,7 @@ jobs:
           LINT_TIDY_EXACT: "1"
           LINT_ARCHS: ${{ matrix.archs }}
           LINT_STAGE: ${{ matrix.stage }}
-        run: |
-          profile="$RUNNER_TEMP/spicule-lint-profile"
-          # Set up the shell separately so a failed lint check never
-          # triggers a toolchain retry.
-          if ! nix develop --fallback --profile "$profile" --command true; then
-            echo "::warning::Could not prepare the lint shell with the Actions cache. Retrying with cache.nixos.org."
-            nix develop --fallback --option substituters https://cache.nixos.org \
-              --profile "$profile" --command true
-          fi
-          nix develop "$profile" --command tools/lint.sh "$LINT_STAGE"
+        run: tools/ci-lint-nix.sh "$RUNNER_TEMP/spicule-lint-profile" "$LINT_STAGE"
       - name: Upload lint logs
         if: always()
         uses: actions/upload-artifact@v7
