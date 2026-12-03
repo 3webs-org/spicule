@@ -18,3 +18,27 @@ static void safe_handler(int number) {
 }
 
 void install_safe(void) { signal(1, safe_handler); }
+
+typedef void (*siginfo_handler_t)(int, void *, void *);
+struct sigaction {
+  union {
+    handler_t sa_handler;
+    siginfo_handler_t sa_sigaction;
+  } callback;
+  int flags;
+};
+int sigaction(int, const struct sigaction *, struct sigaction *);
+void *malloc(unsigned long);
+
+static void unused_handler(int number) {
+  (void)number;
+  malloc(16);
+}
+
+void install_safe_action(void) {
+  struct sigaction unrelated;
+  struct sigaction action;
+  unrelated.callback.sa_handler = unused_handler;
+  action.callback.sa_handler = safe_handler;
+  sigaction(1, &action, 0);
+}

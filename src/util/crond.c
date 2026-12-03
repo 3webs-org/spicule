@@ -106,9 +106,9 @@ static int grow_entries(struct cron_entry **arr withtok(heap_allocated), int *n,
 {
 	if (*n < *cap) return 0;
 	{
-		size_t newcap;
+		size_t capacity = (size_t)*cap, used = (size_t)*n, newcap;
 		struct cron_entry *n2;
-		if (!__util_array_capacity((size_t)*cap, (size_t)*n, 1, 8, sizeof **arr, &newcap) ||
+		if (!__util_array_capacity(capacity, used, 1, 8, sizeof **arr, &newcap) ||
 		    newcap > (size_t)INT_MAX) return -1;
 		n2 = __util_reallocarray(*arr, newcap, sizeof **arr);
 		if (!n2) return -1;

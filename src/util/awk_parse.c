@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <limits.h>
 #include "awk_priv.h"
 #include "ownership_stubs.h"
 #include "util.h"
@@ -98,7 +99,9 @@ static struct awk_node *mknode(enum awk_ntype type)
 static void addlist(struct awk_node ***list, int *n, struct awk_node *item) __attribute__((nonnull(1, 2, 3)));
 static void addlist(struct awk_node ***list, int *n, struct awk_node *item)
 {
-	struct awk_node **g = __util_reallocarray(*list, (size_t)*n + 1, sizeof **list); // NOLINT(bugprone-sizeof-expression) -- list is awk_node***, **list is awk_node*, the array holds pointers
+	size_t next;
+	if (*n == INT_MAX || !__util_size_add((size_t)*n, 1, &next)) oom();
+	struct awk_node **g = __util_reallocarray(*list, next, sizeof **list); // NOLINT(bugprone-sizeof-expression) -- list is awk_node***, **list is awk_node*, the array holds pointers
 	if (!g) oom();
 	*list = g;
 	(*list)[*n] = item;
@@ -1070,7 +1073,9 @@ static void parse_function_def(struct awk_parser *p)
 		for (;;) {
 			if (!at(p, T_NAME)) { perr(p, "awk: expected parameter name"); break; }
 			{
-				char **g = __util_reallocarray(params, (size_t)nparams + 1, sizeof *params);
+				size_t next;
+				if (nparams == INT_MAX || !__util_size_add((size_t)nparams, 1, &next)) oom();
+				char **g = __util_reallocarray(params, next, sizeof *params);
 				if (!g) oom();
 				params = g;
 				params[nparams++] = p->tok.text; p->tok.text = NULL;

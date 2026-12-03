@@ -9,6 +9,7 @@
 #include "clang/Frontend/FrontendPluginRegistry.h"
 #include "clang/Lex/Lexer.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <cctype>
 #include <memory>
@@ -26,8 +27,59 @@ static const Expr *ignore(const Expr *Expression) {
   return Expression;
 }
 
+// Track direct functions and action objects. Registrations through aliases
+// or function-pointer values require dataflow beyond this check.
 class HandlerCollector : public RecursiveASTVisitor<HandlerCollector> {
   llvm::SmallPtrSetImpl<const FunctionDecl *> &Handlers;
+  llvm::SmallPtrSet<const VarDecl *, 8> RegisteredActions;
+  llvm::SmallVector<std::pair<const VarDecl *, const FunctionDecl *>, 8>
+      AssignedHandlers;
+
+  static const FunctionDecl *handlerReference(const Expr *Expression) {
+    const auto *Reference =
+        dyn_cast_or_null<DeclRefExpr>(ignore(Expression));
+    const auto *Handler =
+        Reference ? dyn_cast<FunctionDecl>(Reference->getDecl()) : nullptr;
+    return Handler ? Handler->getCanonicalDecl() : nullptr;
+  }
+
+  static bool isHandlerField(const ValueDecl *Field) {
+    return Field->getName() == "sa_handler" ||
+           Field->getName() == "sa_sigaction";
+  }
+
+  void collectInitList(const Expr *Initializer) {
+    const auto *List = dyn_cast_or_null<InitListExpr>(ignore(Initializer));
+    if (!List)
+      return;
+    if (const InitListExpr *Semantic = List->getSemanticForm())
+      List = Semantic;
+    const auto *Record = List->getType()->getAs<RecordType>();
+    if (!Record)
+      return;
+    auto InspectField = [this](const FieldDecl *Field, const Expr *Init) {
+      if (isHandlerField(Field)) {
+        if (const FunctionDecl *Handler = handlerReference(Init))
+          Handlers.insert(Handler);
+      } else {
+        collectInitList(Init);
+      }
+    };
+    if (List->getType()->isUnionType()) {
+      if (const FieldDecl *Field = List->getInitializedFieldInUnion())
+        if (List->getNumInits())
+          InspectField(Field, List->getInit(0));
+      return;
+    }
+    unsigned Index = 0;
+    for (const FieldDecl *Field : Record->getDecl()->fields()) {
+      if (Field->isUnnamedBitfield())
+        continue;
+      if (Index == List->getNumInits())
+        break;
+      InspectField(Field, List->getInit(Index++));
+    }
+  }
 
 public:
   explicit HandlerCollector(
@@ -36,15 +88,51 @@ public:
 
   bool VisitCallExpr(CallExpr *Call) {
     const FunctionDecl *Callee = Call->getDirectCallee();
-    if (!Callee || Callee->getName() != "signal" || Call->getNumArgs() < 2)
+    if (!Callee || Call->getNumArgs() < 2)
       return true;
-    const auto *Reference =
-        dyn_cast_or_null<DeclRefExpr>(ignore(Call->getArg(1)));
-    const auto *Handler =
-        Reference ? dyn_cast<FunctionDecl>(Reference->getDecl()) : nullptr;
-    if (Handler)
-      Handlers.insert(Handler->getCanonicalDecl());
+    if (Callee->getName() == "signal") {
+      if (const FunctionDecl *Handler = handlerReference(Call->getArg(1)))
+        Handlers.insert(Handler);
+    } else if (Callee->getName() == "sigaction") {
+      const Expr *Action = ignore(Call->getArg(1));
+      if (const auto *Reference = dyn_cast_or_null<DeclRefExpr>(Action)) {
+        if (const auto *Variable = dyn_cast<VarDecl>(Reference->getDecl()))
+          RegisteredActions.insert(Variable->getCanonicalDecl());
+      } else if (const auto *Literal =
+                     dyn_cast_or_null<CompoundLiteralExpr>(Action)) {
+        collectInitList(Literal->getInitializer());
+      }
+    }
     return true;
+  }
+
+  bool VisitBinaryOperator(BinaryOperator *Operation) {
+    if (Operation->getOpcode() != BO_Assign)
+      return true;
+    const auto *Member =
+        dyn_cast_or_null<MemberExpr>(ignore(Operation->getLHS()));
+    if (!Member || !isHandlerField(Member->getMemberDecl()))
+      return true;
+    const FunctionDecl *Handler = handlerReference(Operation->getRHS());
+    if (!Handler)
+      return true;
+
+    // Spicule and common host headers place the callback in a union.
+    const Expr *Base = Member;
+    while (const auto *Field = dyn_cast<MemberExpr>(Base))
+      Base = Field->getBase()->IgnoreParenImpCasts();
+    if (const auto *Reference = dyn_cast<DeclRefExpr>(Base))
+      if (const auto *Variable = dyn_cast<VarDecl>(Reference->getDecl()))
+        AssignedHandlers.emplace_back(Variable->getCanonicalDecl(), Handler);
+    return true;
+  }
+
+  void collectRegisteredActions() {
+    for (const auto &Assignment : AssignedHandlers)
+      if (RegisteredActions.contains(Assignment.first))
+        Handlers.insert(Assignment.second);
+    for (const VarDecl *Action : RegisteredActions)
+      collectInitList(Action->getAnyInitializer());
   }
 };
 
@@ -155,7 +243,9 @@ class SignalSafetyConsumer : public ASTConsumer {
 public:
   void HandleTranslationUnit(ASTContext &Context) override {
     llvm::SmallPtrSet<const FunctionDecl *, 8> Handlers;
-    HandlerCollector(Handlers).TraverseDecl(Context.getTranslationUnitDecl());
+    HandlerCollector Collector(Handlers);
+    Collector.TraverseDecl(Context.getTranslationUnitDecl());
+    Collector.collectRegisteredActions();
     for (const FunctionDecl *Canonical : Handlers) {
       const FunctionDecl *Definition = Canonical->getDefinition();
       if (!Definition || !Definition->hasBody())

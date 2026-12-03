@@ -1304,14 +1304,14 @@ static int vfprintf_st(FILE *f, const char *fmt, va_list ap, int st)
 	return sk->bad ? -1 : (int)sk->count;
 }
 
-static int __vfprintf_unlocked(FILE *f, const char *fmt, va_list ap)
+static int vfprintf_unlocked(FILE *f, const char *fmt, va_list ap)
 {
 	return vfprintf_st(f, fmt, ap, 1);
 }
 
 int __vfprintf(FILE *f, const char *fmt, va_list ap)
 {
-	STDIO_LOCKED_RETURN(int, f, __vfprintf_unlocked(f, fmt, ap));
+	STDIO_LOCKED_RETURN(int, f, vfprintf_unlocked(f, fmt, ap));
 }
 
 /* sprintf/snprintf/vsprintf/vsnprintf share this: a throwaway FILE that
@@ -1333,7 +1333,7 @@ static int vxprintf_mem(char *s, size_t cap, const char *fmt, va_list ap)
 	mf.bufmode = _IONBF;   /* every write must land in mem_buf right away: nothing ever flushes this FILE */
 	mf.mem_buf = (unsigned char *)s;
 	mf.mem_size = cap;
-	r = __vfprintf_unlocked(&mf, fmt, ap);
+	r = vfprintf_unlocked(&mf, fmt, ap);
 	/* __fwrite staged a byte via __ensure_buf; this local FILE never
 	 * sees fclose, so freeing it is ours to do (same rule as
 	 * vsscanf_impl in scanf.c). */
@@ -1417,7 +1417,7 @@ int vdprintf(int fd, const char *__restrict fmt, __isoc_va_list ap)
 	f.pid = -1;
 	f.writable = 1;
 	f.bufmode = _IONBF;
-	r = __vfprintf_unlocked(&f, fmt, ap);
+	r = vfprintf_unlocked(&f, fmt, ap);
 	if (__fflush_locked(&f) < 0) r = -1;
 	/* fflush() only drains the buffer __ensure_buf() allocated; it never
 	 * releases it, and this stack FILE never reaches fclose(), so
@@ -1462,7 +1462,7 @@ int asprintf(char **s, const char *fmt, ...)
  * THE WIDE FAMILY: fwprintf.html.  Same formatter, stride
  * sizeof(wchar_t), sink counting wide characters instead of bytes.
  * ------------------------------------------------------------------ */
-static int __vfwprintf_unlocked(FILE *f, const wchar_t *fmt, va_list ap)
+static int vfwprintf_unlocked(FILE *f, const wchar_t *fmt, va_list ap)
 {
 	if (!f->wide) f->wide = 1;
 	return vfprintf_st(f, (const char *)fmt, ap, (int)sizeof(wchar_t));
@@ -1470,7 +1470,7 @@ static int __vfwprintf_unlocked(FILE *f, const wchar_t *fmt, va_list ap)
 
 int __vfwprintf(FILE *f, const wchar_t *fmt, va_list ap)
 {
-	STDIO_LOCKED_RETURN(int, f, __vfwprintf_unlocked(f, fmt, ap));
+	STDIO_LOCKED_RETURN(int, f, vfwprintf_unlocked(f, fmt, ap));
 }
 
 /* swprintf() is NOT snprintf() with a different unit: unlike snprintf,

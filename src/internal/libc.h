@@ -1154,7 +1154,13 @@ void __pthread_cancel_defer_leave(void);
  * caller already holds this lock rather than taking it -- see
  * sigdelivery.c's banner for why. */
 void __sig_delivery_init(void);
+/* Linux replaces the lock held by the caller with a fresh unlocked one. */
+#ifdef __linux__
+void __sig_delivery_reinit_after_fork(void)
+    SPICULE_RELEASE(__spicule_sig_lock_token);
+#else
 void __sig_delivery_reinit_after_fork(void);
+#endif
 __plat_handle_t __sig_delivery_event(void);
 void __sig_prepare_wait(void);
 __plat_handle_t __sig_current_wait_event(void);

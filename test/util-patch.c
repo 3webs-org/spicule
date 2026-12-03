@@ -261,6 +261,16 @@ static void test_ed_basic(void)
 	check_applied(argv, "scratch/orig", "line2\nline3\nline4\nline5\n");
 }
 
+static void test_ed_insert_and_replace(void)
+{
+	char *argv[] = { (char *)"patch", (char *)"-e", (char *)"-i",
+	                 (char *)"scratch/insert.diff", (char *)"scratch/orig", 0 };
+	make_file("scratch/orig", ORIG_CONTENT);
+	make_file("scratch/insert.diff", "4c\nreplacement\n.\n2a\nnew1\nnew2\n.\n");
+	check_applied(argv, "scratch/orig",
+	              "line1\nline2\nnew1\nnew2\nline3\nreplacement\nline5\n");
+}
+
 /* -e cannot be combined with -R (the format's own restriction -- see
  * src/util/patch.c's header comment). */
 static void test_ed_reverse_refused(void)
@@ -455,6 +465,7 @@ int main(int argc, char **argv)
 	test_normal_basic_requires_operand();
 	test_normal_basic();
 	test_ed_basic();
+	test_ed_insert_and_replace();
 	test_ed_reverse_refused();
 	test_reverse();
 	test_p_strip_no_operand();
