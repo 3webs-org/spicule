@@ -1311,7 +1311,8 @@ static int split_appended(struct fbuf *b, struct pv *out, int *active,
 	char *text;
 	int rc;
 
-	if (before >= b->n || !b->data) return 0;
+	if (before >= b->n) return 0;
+	if (b->n > b->cap || !b->data || !b->lit) return WRDE_NOSPACE;
 	n = b->n - before;
 	text = __malloc(n);
 	if (!text) return WRDE_NOSPACE;
