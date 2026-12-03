@@ -938,6 +938,8 @@ static void test_posix_realtime_timer_settime_gettime(void)
 #endif
 
 #include <errno.h>
+#include <limits.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <signal.h>
 #include <time.h>
@@ -989,6 +991,105 @@ static void test_posix_realtime_timer_thread_notification(void)
 	CHECK(timer_getoverrun(timer) == 0);
 	CHECK(timer_delete(timer) == 0);
 }
+
+#ifndef _SPICULE_NATIVE_BUILD
+static void test_timer_signal_rearm(void)
+{
+	struct sigevent event = {
+		.sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGUSR2,
+		.sigev_value.sival_int = 47
+	};
+	const struct itimerspec schedule = {.it_value.tv_nsec = 1000000L};
+	const struct timespec timeout = {1, 0};
+	sigset_t mask, previous;
+	timer_t timer;
+	int i, result;
+
+	CHECK(sigemptyset(&mask) == 0);
+	CHECK(sigaddset(&mask, event.sigev_signo) == 0);
+	result = pthread_sigmask(SIG_BLOCK, &mask, &previous);
+	CHECK(result == 0);
+	if (result) return;
+	result = timer_create(CLOCK_MONOTONIC, &event, &timer);
+	CHECK(result == 0);
+	if (!result) {
+		for (i = 0; i < 3; i++) {
+			siginfo_t info = {0};
+			CHECK(timer_settime(timer, 0, &schedule, NULL) == 0);
+			CHECK(sigtimedwait(&mask, &info, &timeout) == event.sigev_signo);
+			CHECK(info.si_code == SI_TIMER && info.si_value.sival_int == 47);
+			CHECK(info.si_overrun == 0);
+		}
+		CHECK(timer_getoverrun(timer) == 0);
+		CHECK(timer_delete(timer) == 0);
+	}
+	CHECK(pthread_sigmask(SIG_SETMASK, &previous, NULL) == 0);
+}
+static void test_pending_timer_signals(void)
+{
+	sigset_t blocked, ordinary, timers, previous;
+	struct sigevent event = {.sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGUSR2};
+	struct itimerspec periodic = {.it_interval.tv_sec = 5}, once = {0}, disarm = {0};
+	const struct timespec timeout = {1, 0}, poll = {0, 0};
+	union sigval value = {0};
+	timer_t first, second;
+	int i, result, first_seen = 0, second_seen = 0;
+
+	if (clock_gettime(CLOCK_REALTIME, &periodic.it_value)) {
+		CHECK(0);
+		return;
+	}
+	periodic.it_value.tv_sec -= 12;
+	once.it_value = periodic.it_value;
+	sigemptyset(&blocked);
+	sigaddset(&blocked, SIGUSR2);
+	sigaddset(&blocked, SIGRTMIN);
+	sigemptyset(&ordinary);
+	sigaddset(&ordinary, SIGRTMIN);
+	sigemptyset(&timers);
+	sigaddset(&timers, SIGUSR2);
+	result = pthread_sigmask(SIG_BLOCK, &blocked, &previous);
+	CHECK(result == 0);
+	if (result) return;
+
+	for (i = 0; i < SIGQUEUE_MAX; i++) CHECK(sigqueue(getpid(), SIGRTMIN, value) == 0);
+	CHECK(sigqueue(getpid(), SIGRTMIN, value) == -1 && errno == EAGAIN);
+
+	event.sigev_value.sival_int = 91;
+	result = timer_create(CLOCK_REALTIME, &event, &first);
+	CHECK(result == 0);
+	if (result) goto cleanup;
+	event.sigev_value.sival_int = 92;
+	result = timer_create(CLOCK_REALTIME, &event, &second);
+	CHECK(result == 0);
+	if (result) {
+		timer_delete(first);
+		goto cleanup;
+	}
+	CHECK(timer_settime(first, TIMER_ABSTIME, &periodic, NULL) == 0);
+	CHECK(timer_settime(first, 0, &disarm, NULL) == 0);
+	CHECK(timer_settime(second, TIMER_ABSTIME, &once, NULL) == 0);
+
+	for (i = 0; i < 2; i++) {
+		siginfo_t info = {0};
+		CHECK(sigtimedwait(&timers, &info, &timeout) == SIGUSR2);
+		CHECK(info.si_code == SI_TIMER);
+		if (info.si_value.sival_int == 91) {
+			first_seen++;
+			CHECK(info.si_overrun == 2 && timer_getoverrun(first) == 2);
+		} else if (info.si_value.sival_int == 92) {
+			second_seen++;
+			CHECK(info.si_overrun == 0 && timer_getoverrun(second) == 0);
+		}
+	}
+	CHECK(first_seen == 1 && second_seen == 1);
+	CHECK(timer_delete(first) == 0);
+	CHECK(timer_delete(second) == 0);
+cleanup:
+	for (i = 0; i < SIGQUEUE_MAX; i++) CHECK(sigtimedwait(&ordinary, NULL, &poll) == SIGRTMIN);
+	CHECK(pthread_sigmask(SIG_SETMASK, &previous, NULL) == 0);
+}
+#endif
 
 #ifdef _WIN32
 static int timer_callback_seen(void)
@@ -1237,6 +1338,10 @@ int main(void)
 		CHECK(sem_open("/invalid/name", 0) == SEM_FAILED && errno == EINVAL);
 		CHECK(mq_open("/invalid/name", O_RDWR) == (mqd_t)-1 && errno == EINVAL);
 		test_posix_realtime_timer_thread_notification();
+#ifndef _SPICULE_NATIVE_BUILD
+		test_timer_signal_rearm();
+		test_pending_timer_signals();
+#endif
 #ifdef _WIN32
 		test_thread_cpu_timer();
 		test_thread_cpu_timer_after_exit();

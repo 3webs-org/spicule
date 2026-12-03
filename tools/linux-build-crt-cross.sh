@@ -77,6 +77,7 @@ FILES="
 	src/malloc/malloc.c
 	src/math/fenv.c
 	src/signal/signal.c
+	fuzz/linux_pilot_timer_stub.c
 	src/signal/linux/sigdelivery.c
 	src/signal/linux/plat_signal.c
 	src/process/children.c
