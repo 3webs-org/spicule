@@ -1179,6 +1179,22 @@ obj/test/crt-environment.exe: $(srcdir)/test/crt-environment-fixture-src/main.c 
 -include obj/test/crt-environment-crt1.d
 endif
 
+# Test a target APC after loader TLS exists but before pthread adoption.
+ifneq ($(filter nt darwin,$(PLATFORM)),)
+TEST_EXES += obj/test/posix-pthread-apc-startup.exe
+
+obj/test/pthread-apc-startup-pthread.o: $(srcdir)/src/thread/pthread.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_thread_tls_fixup=__fixture_thread_tls_fixup -c -o $@ $<
+
+obj/test/pthread-apc-startup-backend.o: $(srcdir)/src/thread/$(PLATFORM)/plat_thread.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_thread_queue_apc=__original_thread_queue_apc -c -o $@ $<
+
+obj/test/posix-pthread-apc-startup.exe: $(srcdir)/test/pthread-apc-startup-fixture-src/main.c obj/test/pthread-apc-startup-pthread.o obj/test/pthread-apc-startup-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/pthread-apc-startup-pthread.o obj/test/pthread-apc-startup-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/pthread-apc-startup-pthread.d obj/test/pthread-apc-startup-backend.d
+endif
+
 # Use the production scheduler with the native scheduling entries renamed
 # to drive the exact boundary between a successful syscall and state update.
 ifneq ($(filter darwin linux,$(PLATFORM)),)
