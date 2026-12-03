@@ -82,3 +82,33 @@ size_t obsolete_escape_marker(size_t value)
 {
 	return value;
 }
+
+int __util_array_capacity(size_t, size_t, size_t, size_t, size_t, size_t *);
+int __array_next_capacity(size_t, size_t, size_t, size_t, size_t, size_t *);
+void *xrealloc(void *, size_t);
+void *xreallocarray(void *, size_t, size_t);
+
+int unchecked_capacity_input(size_t n, size_t *out)
+{
+	return __util_array_capacity(16, 0, n + 1, 16, 1, out); /* sizearith-expect: helper-input-arithmetic */
+}
+
+int unchecked_next_capacity_input(size_t n, size_t *out)
+{
+	return __array_next_capacity(16, n, (n * 2) + 1, 16, 1, out); /* sizearith-expect: helper-input-arithmetic */
+}
+
+void *unchecked_wrapper_input(void *p, size_t used, size_t extra)
+{
+	return xrealloc(p, used + extra + 1); /* sizearith-expect: helper-input-arithmetic */
+}
+
+void *unchecked_array_wrapper_input(void *p, size_t used)
+{
+	return xreallocarray(p, used + 1, sizeof(int)); /* sizearith-expect: helper-input-arithmetic */
+}
+
+void *unchecked_increment_in_wrapper(void *p, size_t used)
+{
+	return xrealloc(p, ++used); /* sizearith-expect: helper-input-arithmetic */
+}
