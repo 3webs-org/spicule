@@ -130,6 +130,7 @@ void __pthread_atfork_prepare(void) {}
 void __pthread_atfork_parent(void) {}
 void __pthread_atfork_child(void) {}
 void __pthread_reset_after_fork(void) {}
+void __pthread_cancel_defer_leave(void) {}
 void __alarm_reset_after_fork(void) {}
 void __mman_reset_after_fork(void) {}
 void __aio_reset_after_fork(void) {}
