@@ -96,6 +96,8 @@ __plat_handle_t __plat_console_wait(__plat_handle_t h);
 void __plat_socket_probe(__plat_handle_t h, int *canread, int *canwrite, int *hup)
     __attribute__((nonnull(2, 3, 4)));
 
+#define __FD_POLL_INTERVAL_TICKS 200000LL /* 20 ms */
+
 /* Wait for any of nhandles waitable handles to become signalled, or
  * wait_ticks 100ns ticks to pass (ignored when infinite), whichever
  * comes first.  Called only when nhandles > 0; no return value, since
@@ -116,10 +118,7 @@ void __plat_wait_multiple(const __plat_handle_t *handles, int nhandles, long lon
  * used when there is nothing to wait on at all. */
 void __plat_delay(long long wait_ticks, int infinite);
 
-/* Current time, in the same 100ns-tick unit as everything else in this
- * interface -- select_core()'s elapsed-time accounting across a wait
- * (select.c).  The same clock CLOCK_REALTIME reads
- * (src/time/clock_gettime.c). */
+/* Monotonic time in 100ns ticks for elapsed wait budgets. */
 long long __plat_now_100ns(void);
 
 #endif
