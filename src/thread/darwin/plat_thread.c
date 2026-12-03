@@ -339,7 +339,13 @@ int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
 	void *p;
 
 	reap_zombies();
-	if (sz < sizeof(struct thread_area) + 65536) sz = sizeof(struct thread_area) + 65536;
+	if (sz < 65536) sz = 65536;
+	/* Keep the aligned stack's full requested size above the TSD area. */
+	if (sz > SIZE_MAX - sizeof(*area) - 15) {
+		errno = EAGAIN;
+		return -1;
+	}
+	sz = (sz + sizeof(*area) + 15) & ~(size_t)15;
 	p = __k_mmap(0, sizeof *t, DW_PROT_READ | DW_PROT_WRITE, DW_MAP_PRIVATE | DW_MAP_ANON, -1, 0);
 	if (p == DW_MAP_FAILED) return __darwin_fail();
 	t = unsafe_assume_valid_pointer((struct darwin_thread *)p);

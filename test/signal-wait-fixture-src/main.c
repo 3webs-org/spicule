@@ -165,12 +165,13 @@ static void finish_masked_waiter(struct masked_waiter *waiter, pthread_t thread)
 		_exit(100);
 }
 
-static void run_disjoint_masks(void)
+static void run_disjoint_masks(int from_timer)
 {
 	struct masked_waiter eligible = {.expected = SIGUSR1};
 	struct masked_waiter ineligible = {.expected = SIGUSR2};
 	pthread_t first, second;
 	sigset_t blocked, old, pending;
+	timer_t timer;
 
 	sigemptyset(&blocked);
 	sigaddset(&blocked, SIGUSR1);
@@ -181,11 +182,20 @@ static void run_disjoint_masks(void)
 
 	/* Both workers reached the wait after scanning an empty queue.
 	 * Let the SIGUSR1-masked worker consume its notification first. */
-	if (kill(getpid(), SIGUSR1) || sem_post(&ineligible.release) ||
+	if (from_timer) {
+		struct sigevent event = {.sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGUSR1};
+		const struct itimerspec delay = {.it_value.tv_nsec = 1000000L};
+		if (timer_create(CLOCK_MONOTONIC, &event, &timer) ||
+		    timer_settime(timer, 0, &delay, NULL)) _exit(113);
+	} else if (kill(getpid(), SIGUSR1)) {
+		_exit(114);
+	}
+	if (sem_post(&ineligible.release) ||
 	    sem_wait(&ineligible.entered) || sigpending(&pending) ||
 	    sigismember(&pending, SIGUSR1) != 1)
 		_exit(102);
 	finish_masked_waiter(&eligible, first);
+	if (from_timer && timer_delete(timer)) _exit(115);
 
 	/* Check the other worker remained in its wait and can take SIGUSR2. */
 	if (kill(getpid(), SIGUSR2)) _exit(103);
@@ -252,7 +262,8 @@ int main(void)
 	failures += run(WAIT_PAUSE);
 	failures += run(WAIT_SLEEP);
 	if (!failures) {
-		run_disjoint_masks();
+		run_disjoint_masks(0);
+		run_disjoint_masks(1);
 #if defined(__linux__) || defined(__APPLE__)
 		run_waiter_lifecycle();
 #endif
