@@ -188,13 +188,13 @@ int __plat_segv_code(void *addr)
 	return SEGV_ACCERR;
 }
 
-static void set_disposition(int sig, void (*handler)(int))
+static void set_disposition(int sig, uintptr_t disposition)
 {
 	struct dw_sigaction_in act;
 	int dwsig = __darwin_sig_to(sig);
 	if (!dwsig) return;
 	memset(&act, 0, sizeof act);
-	act.handler = handler;
+	act.handler.disposition = disposition;
 	__k_sigaction(dwsig, &act, 0);
 }
 
@@ -348,7 +348,7 @@ void __plat_sig_install_real_handler(int sig)
 	int dwsig = __darwin_sig_to(sig);
 	if (!dwsig) return;
 	memset(&act, 0, sizeof act);
-	act.handler = dispatch_placeholder;
+	act.handler.function = dispatch_placeholder;
 	act.tramp = darwin_sigtramp;
 	act.flags = DW_SA_SIGINFO;
 	__k_sigaction(dwsig, &act, 0);
@@ -364,7 +364,7 @@ void __darwin_install_apc_wake(void)
 	struct dw_sigaction_in act;
 	if (__atomic_load_n(&installed, __ATOMIC_ACQUIRE)) return;
 	memset(&act, 0, sizeof act);
-	act.handler = dispatch_placeholder;
+	act.handler.function = dispatch_placeholder;
 	act.tramp = darwin_sigtramp;
 	act.flags = DW_SA_SIGINFO;
 	__k_sigaction(DW_SIGEMT, &act, 0);
@@ -393,7 +393,7 @@ void __darwin_sigmask_init(void)
 		struct dw_sigaction_out act;
 		if (sigismember(&mask, sig) == 1 &&
 		    __k_sigaction(__darwin_sig_to(sig), 0, &act) == 0 &&
-		    act.handler != DW_SIG_IGN)
+		    act.handler.disposition != DW_SIG_IGN)
 			__plat_sig_install_real_handler(sig);
 	}
 	native = __darwin_sigset_to(&mask);

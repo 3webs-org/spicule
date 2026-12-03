@@ -128,9 +128,9 @@ static const unsigned char darwin_to_spicule[] = {
 
 int __darwin_errno_from(int e)
 {
-	if (e > 0 && (unsigned)e < sizeof darwin_to_spicule && darwin_to_spicule[e])
-		return darwin_to_spicule[e];
-	return EIO;
+	unsigned index = (unsigned)e;
+	if (index >= sizeof darwin_to_spicule) return EIO;
+	return darwin_to_spicule[index] ? darwin_to_spicule[index] : EIO;
 }
 
 int __darwin_errno(void)

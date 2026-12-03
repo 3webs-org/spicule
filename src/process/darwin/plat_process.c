@@ -38,7 +38,11 @@
 
 #define DW_WNOHANG 1
 
-static int unbox_pid(__plat_handle_t h) { return (int)(intptr_t)h; }
+static int unbox_pid(__plat_handle_t h)
+{
+	intptr_t encoded_pid = (intptr_t)h;
+	return (int)encoded_pid;
+}
 static __plat_handle_t box_pid(int pid)
 {
 	return unsafe_assume_valid_pointer((__plat_handle_t)(intptr_t)pid);
