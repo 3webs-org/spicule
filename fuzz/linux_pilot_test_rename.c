@@ -3,7 +3,7 @@
  *
  * rename()/renameat() front-door smoke test -- NOT part of spicule, same
  * standing as fuzz/linux_pilot_test_open.c. Calls the REAL src/stdio/
- * misc.c front door (rename()/renameat()), not a raw syscall standing
+ * rename.c front door (rename()/renameat()), not a raw syscall standing
  * in for it -- proving __plat_rename()'s path-resolution refactor
  * (src/internal/plat_stdio.h, src/stdio/nt/plat_stdio.c,
  * src/stdio/linux/plat_stdio.c) end to end.
@@ -21,38 +21,6 @@ extern int printf(const char *, ...);
 #define SYS_unlinkat 35
 #define SYS_mkdirat  34
 #define AT_FDCWD_LX (-100)
-
-/* src/stdio/misc.c is linked here as a whole object (not pulled by need
- * from a .a archive), so GNU ld resolves EVERY undefined reference in
- * it regardless of --gc-sections -- the same "the linker still needs a
- * real symbol even for an unreached branch" situation this project's
- * other Linux-pilot harnesses (fuzz/linux_pilot_harness_fs.c's own
- * banner) already document. This test calls only rename()/renameat(),
- * never tmpfile()/popen(), so both stand-ins below are never actually
- * invoked -- their bodies exist purely to satisfy the symbol table. */
-FILE *__file_new(int fd, int flags) { (void)fd; (void)flags; return 0; }
-int __spawn(const char *path, char *const argv[], char *const envp[])
-{
-	(void)path; (void)argv; (void)envp;
-	return -1;
-}
-/* popen()'s own real "sh" lookup (src/stdio/misc.c, added by "Add a
- * real Linux implementation of system() and popen()" after this file
- * was last touched -- a real, previously-hidden gap CI never reached).
- * src/process/find_program.c's real __find_program() needs malloc(),
- * access() and __plat_is_program() (src/process/linux/plat_process.c)
- * -- a whole PATH-search subsystem well past this rename()/renameat()
- * pilot's own scope to stand up just for a popen() call this test never
- * makes. Same stand-in shape as __file_new()/__spawn() above: a NULL
- * "not found" is honest here too (real __find_program() also returns
- * NULL when nothing on PATH matches), and popen()'s own `if (!shell)
- * pid = -1;` guard is what actually executes if this is ever reached
- * at runtime, which it never is. */
-char *__find_program(const char *name, int use_path)
-{
-	(void)name; (void)use_path;
-	return 0;
-}
 
 static int failures;
 
