@@ -10,12 +10,8 @@
  * that.  BOOTTIME is treated the same as MONOTONIC since this target
  * has no separate suspend-time accounting to add back in.
  *
- * The CPUTIME clocks read KERNEL_USER_TIMES for the current process
- * (there is no cheap equivalent for "this thread only" without
- * NtQueryInformationThread, which nt.h doesn't have wired up, so
- * THREAD_CPUTIME_ID reports the same thing PROCESS_CPUTIME_ID does --
- * an acceptable approximation on a target with no libc to compare
- * against, and still monotonic and CPU-time-like).
+ * Windows gets distinct process and thread CPU times from the kernel.
+ * The other backends still use process CPU time for both clocks.
  */
 #include <time.h>
 #include <unistd.h>
@@ -30,7 +26,7 @@
  * ts parameter unchanged. */
 static int realtime_get(struct timespec *ts) __attribute__((nonnull(1)));
 static int monotonic_get(struct timespec *ts) __attribute__((nonnull(1)));
-static int cputime_get(struct timespec *ts) __attribute__((nonnull(1)));
+static int cputime_get(clockid_t id, struct timespec *ts) __attribute__((nonnull(2)));
 
 static int realtime_get(struct timespec *ts)
 {
@@ -52,10 +48,19 @@ static int monotonic_get(struct timespec *ts)
 	return 0;
 }
 
-static int cputime_get(struct timespec *ts)
+static int cputime_get(clockid_t id, struct timespec *ts)
 {
 	long long kernel, user, ticks; /* 100ns units, kernel + user */
-	if (__plat_process_cpu_ticks(&kernel, &user) < 0) return -1;
+	int result;
+#ifdef _WIN32
+	result = id == CLOCK_PROCESS_CPUTIME_ID
+		? __plat_process_cpu_ticks(&kernel, &user)
+		: __pthread_clock_cpu_ticks(id, &kernel, &user);
+#else
+	(void)id;
+	result = __plat_process_cpu_ticks(&kernel, &user);
+#endif
+	if (result < 0) return -1;
 	if (!__clock_combine_cpu_ticks(kernel, user, &ticks)) {
 		errno = EOVERFLOW;
 		return -1;
@@ -78,8 +83,11 @@ int clock_gettime(clockid_t id, struct timespec *ts)
 		return monotonic_get(ts);
 	case CLOCK_PROCESS_CPUTIME_ID:
 	case CLOCK_THREAD_CPUTIME_ID:
-		return cputime_get(ts);
+		return cputime_get(id, ts);
 	default:
+#ifdef _WIN32
+		if (id < -1) return cputime_get(id, ts);
+#endif
 		errno = EINVAL;
 		return -1;
 	}
@@ -100,6 +108,14 @@ int clock_settime(clockid_t id, const struct timespec *ts)
 
 int clock_getres(clockid_t id, struct timespec *res)
 {
+#ifdef _WIN32
+	if (id < -1) {
+		long long kernel, user;
+
+		if (__pthread_clock_cpu_ticks(id, &kernel, &user) < 0) return -1;
+		id = CLOCK_THREAD_CPUTIME_ID;
+	}
+#endif
 	switch (id) {
 	case CLOCK_REALTIME:
 	case CLOCK_REALTIME_COARSE:
