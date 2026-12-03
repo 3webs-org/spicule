@@ -54,9 +54,9 @@ struct timer_notification {
 	pthread_attr_t attr;
 };
 
-static struct posix_timer timers[TIMER_MAX];
-static int manager_started;
-static __plat_handle_t manager_wake;
+static struct posix_timer timers[TIMER_MAX] SPICULE_GUARDED_BY(__spicule_sig_lock_token);
+static int manager_started SPICULE_GUARDED_BY(__spicule_sig_lock_token);
+static __plat_handle_t manager_wake SPICULE_GUARDED_BY(__spicule_sig_lock_token);
 
 static int clock_supported(clockid_t clock)
 {
@@ -171,6 +171,8 @@ static int bind_thread_clock(clockid_t *clock)
 #endif
 
 static struct posix_timer *timer_lookup(timer_t id)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+static struct posix_timer *timer_lookup(timer_t id)
 {
 	int i;
 	for (i = 0; i < TIMER_MAX; i++)
@@ -262,6 +264,7 @@ static void timer_manager(void)
 	__plat_thread_tls_fixup();
 	for (;;) {
 		long long nearest = 0;
+		__plat_handle_t wake;
 		int i, count = 0;
 
 		__sig_lock();
@@ -299,6 +302,7 @@ static void timer_manager(void)
 #endif
 			if (!nearest || left < nearest) nearest = left;
 		}
+		wake = manager_wake;
 		__sig_unlock();
 		/* Creating a pthread can acquire the signal lock. Recheck deadlines
 		 * after dispatch, since spawning threads consumes time. */
@@ -307,10 +311,11 @@ static void timer_manager(void)
 			continue;
 		}
 
-		__plat_timer_manager_wait(manager_wake, nearest, nearest != 0);
+		__plat_timer_manager_wait(wake, nearest, nearest != 0);
 	}
 }
 
+static int start_manager(void) SPICULE_REQUIRES(__spicule_sig_lock_token);
 static int start_manager(void)
 {
 	__plat_handle_t wake;
@@ -516,6 +521,9 @@ int timer_delete(timer_t id)
 	return 0;
 }
 
+/* Only the calling thread survived the fork, and the child has not
+ * initialized its new signal lock or started any service thread. */
+void __timer_reinit_after_fork(void) SPICULE_NO_THREAD_SAFETY_ANALYSIS;
 void __timer_reinit_after_fork(void)
 {
 	memset(timers, 0, sizeof timers);

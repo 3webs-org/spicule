@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SUITE = ROOT / "third_party" / "ltp" / "testcases" / "open_posix_testsuite"
 IFACES = SUITE / "conformance" / "interfaces"
 EXPECTED = ROOT / "test" / "posix-opts-expected.txt"
+CAPABILITY_MANIFEST = IFACES / "optional-capabilities.tsv"
+CAPABILITIES = {"sporadic-server", "thread-sporadic-server"}
 CENSUS = 1610
 COUNTS_PROFILE = ("runtime=wine", "target_arch=x86_64", "kernel32=no")
 
@@ -58,6 +60,7 @@ class CaseResult:
     built: bool
     observation: str
     detail: str = ""
+    expected_observation: str | None = None
 
 
 _emit_lock = threading.Lock()
@@ -79,7 +82,8 @@ def emit(result: CaseResult, mode: str) -> bool:
     ok = accepted(mode, result)
     with _emit_lock:
         mark = "     " if ok else "FAIL "
-        print(f"{mark}{result.disposition:<7} {result.case} [{result.observation}]")
+        expected = result.expected_observation or result.disposition
+        print(f"{mark}{expected:<7} {result.case} [{result.observation}]")
         if not ok and result.detail:
             for line in result.detail.splitlines()[-12:]:
                 print(f"        {line}")
@@ -234,7 +238,7 @@ def parse_counts_header(text: str) -> dict[str, int] | None:
     return None
 
 
-def compile_command(cfg: dict[str, str], source: Path, output: Path) -> list[str]:
+def compile_command(cfg: dict[str, str], sources: list[Path], output: Path) -> list[str]:
     arch = cfg["ARCH"]
     platform = cfg.get("PLATFORM", "nt")
     command = shlex.split(cfg["CC"])
@@ -282,13 +286,13 @@ def compile_command(cfg: dict[str, str], source: Path, output: Path) -> list[str
         command += [
             "-o", str(output),
             str(ROOT / "lib" / "crt1.o"), str(ROOT / "lib" / "start.o"),
-            str(source), str(SUITE / "lib" / "common.c"),
+            *map(str, sources),
             str(ROOT / "lib" / "libc.a"),
         ]
     else:
         command += [
             "-o", str(output), str(ROOT / "lib" / "crt1.o"),
-            str(source), str(SUITE / "lib" / "common.c"),
+            *map(str, sources),
             f"-L{ROOT / 'lib'}", "-lc", "-lntdll",
         ]
     return command
@@ -298,7 +302,8 @@ def build_one(cfg: dict[str, str], case: str, disposition: str,
               work: Path) -> CaseResult:
     output = work / "exe" / (case.replace("/", "_") + ".exe")
     result = subprocess.run(
-        compile_command(cfg, IFACES / case, output), cwd=ROOT, text=True,
+        compile_command(cfg, [IFACES / case, SUITE / "lib" / "common.c"], output),
+        cwd=ROOT, text=True,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
     )
     if result.returncode:
@@ -307,7 +312,7 @@ def build_one(cfg: dict[str, str], case: str, disposition: str,
 
 
 def attempt(executable: Path, runner: list[str], work: Path, timeout: int,
-            number: int) -> tuple[str, str]:
+            number: int) -> tuple[str, str, int | None]:
     directory = work / "run" / f"{executable.stem}.{number}"
     directory.mkdir()
     environment = os.environ.copy()
@@ -320,11 +325,56 @@ def attempt(executable: Path, runner: list[str], work: Path, timeout: int,
             env=environment, timeout=timeout,
         )
     except OSError as error:
-        return "ERROR", str(error)
+        return "ERROR", str(error), None
     if result.timed_out:
-        return "TIMEOUT", result.output
+        return "TIMEOUT", result.output, None
     outcomes = {0: "PASS", 1: "FAIL", 2: "UNRESOLVED", 4: "UNSUPPORTED", 5: "UNTESTED"}
-    return outcomes.get(result.returncode, "ABNORMAL"), result.output
+    return outcomes.get(result.returncode, "ABNORMAL"), result.output, result.returncode
+
+
+def parse_capability_manifest(text: str, cases: set[str]) -> dict[str, set[str]]:
+    declarations: dict[str, set[str]] = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        case, sep, expression = line.partition("\t")
+        features = set(expression.split("|"))
+        if not sep or case not in cases or case in declarations or not features <= CAPABILITIES:
+            raise RuntimeError(f"invalid optional capability declaration on line {number}: {line}")
+        declarations[case] = features
+    return declarations
+
+
+def parse_capability_probe(output: str) -> dict[str, bool]:
+    capabilities: dict[str, bool] = {}
+    for line in output.splitlines():
+        feature, sep, value = line.partition("=")
+        if (not sep or feature not in CAPABILITIES or feature in capabilities
+                or value not in {"yes", "no"}):
+            raise RuntimeError(f"unexpected POSIX capability probe output: {output!r}")
+        capabilities[feature] = value == "yes"
+    if capabilities.keys() != CAPABILITIES:
+        raise RuntimeError(f"incomplete POSIX capability probe output: {output!r}")
+    return capabilities
+
+
+def probe_capabilities(cfg: dict[str, str], runner: list[str], work: Path,
+                        timeout: int) -> dict[str, bool]:
+    source = ROOT / "tools" / "posix-opts-capability.c"
+    output = work / "exe" / "posix-opts-capability.exe"
+    build = subprocess.run(
+        compile_command(cfg, [source], output), cwd=ROOT, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
+    )
+    if build.returncode:
+        raise RuntimeError(f"POSIX capability probe failed to build: {build.stdout}")
+    return read_capability_probe(*attempt(output, runner, work, timeout, 0))
+
+
+def read_capability_probe(outcome: str, verdict: str, status: int | None) -> dict[str, bool]:
+    if outcome != "PASS":
+        raise RuntimeError(f"POSIX capability probe failed ({outcome}, status={status}): {verdict}")
+    return parse_capability_probe(verdict)
 
 
 def run_one(result: CaseResult, runner: list[str], work: Path,
@@ -332,10 +382,13 @@ def run_one(result: CaseResult, runner: list[str], work: Path,
     executable = Path(result.detail)
     seen: list[str] = []
     logs: list[str] = []
+    statuses: list[str] = []
     for number in range(attempts):
-        outcome, output = attempt(executable, runner, work, timeout, number)
+        outcome, output, status = attempt(executable, runner, work, timeout, number)
         seen.append(outcome)
-        logs.append(output)
+        statuses.append(str(status) if status is not None else "unavailable")
+        if output:
+            logs.append(output)
     passes = seen.count("PASS")
     if passes == attempts:
         observation = "PASS"
@@ -346,12 +399,15 @@ def run_one(result: CaseResult, runner: list[str], work: Path,
     else:
         observation = "FLAKY"
     logs.append(f"Attempt outcomes: {', '.join(seen)}")
+    logs.append(f"Attempt exit statuses: {', '.join(statuses)}")
     return dataclasses.replace(result, observation=observation,
                                detail="\n".join(logs))
 
 
 def accepted(mode: str, result: CaseResult) -> bool:
     observation = result.observation
+    if result.expected_observation is not None:
+        return result.built and observation == result.expected_observation
     if result.disposition == "FLAKY" and observation == "FLAKY":
         observation = "FAIL"
     return policy_accepts(mode, result.disposition, result.built, observation)
@@ -401,6 +457,47 @@ def main() -> int:
             policy_accepts("pedantic", "UNIMPL", False, "UNBUILDABLE"),
             not policy_accepts("strict", "UNIMPL", False, "UNBUILDABLE"),
         ]
+        case = "sample/1-1.c"
+        observed = CaseResult(case, "PASS", True, "UNSUPPORTED")
+        absent = dataclasses.replace(observed, expected_observation="UNSUPPORTED")
+        present = dataclasses.replace(observed, expected_observation="PASS")
+        probe_output = "sporadic-server=no\nthread-sporadic-server=yes\n"
+        checks += [
+            not accepted("normal", observed),
+            accepted("strict", absent),
+            not accepted("strict", dataclasses.replace(absent, built=False)),
+            not accepted("strict", dataclasses.replace(absent, observation="PASS")),
+            not accepted("strict", present),
+            accepted("strict", dataclasses.replace(present, observation="PASS")),
+            read_capability_probe("PASS", probe_output, 0) == {
+                "sporadic-server": False, "thread-sporadic-server": True,
+            },
+            parse_capability_manifest(
+                f"{case}\tsporadic-server|thread-sporadic-server", {case},
+            ) == {case: CAPABILITIES},
+        ]
+        for outcome, output, status in (
+            ("UNSUPPORTED", probe_output, 4),
+            ("TIMEOUT", probe_output, None),
+            ("PASS", "sporadic-server=no", 0),
+        ):
+            try:
+                read_capability_probe(outcome, output, status)
+            except RuntimeError:
+                checks.append(True)
+            else:
+                checks.append(False)
+        with tempfile.TemporaryDirectory(prefix="spicule-attempt-selftest.") as name:
+            work = Path(name)
+            (work / "run").mkdir()
+            result = run_one(
+                CaseResult("silent-exit", "PASS", True, "BUILT", "silent-exit"),
+                [sys.executable, "-c", "raise SystemExit(37)"], work, 1, 10,
+            )
+            checks += [
+                result.observation == "ABNORMAL",
+                "Attempt exit statuses: 37" in result.detail,
+            ]
         # run_captured must adjudicate the root test process, not wait for an
         # unrelated descendant which inherited its output pipe. This is the
         # exact shape of mq_timedsend/5-1: the test parent exits PASS without
@@ -484,6 +581,11 @@ def main() -> int:
         str(path.relative_to(IFACES)) for path in IFACES.rglob("*.c")
     )
     policy = resolved_policy(profile_terms, discovered)
+    declarations = {}
+    if CAPABILITY_MANIFEST.exists():
+        declarations = parse_capability_manifest(
+            CAPABILITY_MANIFEST.read_text(encoding="utf-8"), set(discovered),
+        )
     if len(discovered) != CENSUS or set(discovered) != set(policy):
         missing = sorted(set(discovered) - set(policy))
         stale = sorted(set(policy) - set(discovered))
@@ -525,6 +627,16 @@ def main() -> int:
         work = Path(name)
         (work / "exe").mkdir()
         (work / "run").mkdir()
+        optional_cases = set(cases).intersection(declarations)
+        expectations: dict[str, str] = {}
+        if optional_cases:
+            for case in sorted(optional_cases):
+                if policy[case][0] != "PASS":
+                    raise RuntimeError(f"{case}: optional capability conflicts with local policy")
+            capabilities = probe_capabilities(cfg, runner, work, args.timeout)
+            for case in optional_cases:
+                supported = any(capabilities[feature] for feature in declarations[case])
+                expectations[case] = "PASS" if supported else "UNSUPPORTED"
         selected: list[tuple[str, str]] = []
         for case in cases:
             disposition, reason = policy[case]
@@ -543,6 +655,9 @@ def main() -> int:
             }
             for future in as_completed(futures):
                 result = future.result()
+                result = dataclasses.replace(
+                    result, expected_observation=expectations.get(result.case),
+                )
                 results[result.case] = result
                 # A case that built and is not UNIMPL has not been decided
                 # yet -- its verdict needs the run, and claiming one here
@@ -603,7 +718,8 @@ def main() -> int:
     if failures:
         print(f"posix-opts: {len(failures)} case(s) failed policy:")
         for result in failures:
-            print(f"    {result.disposition:<7} {result.case} "
+            expected = result.expected_observation or result.disposition
+            print(f"    {expected:<7} {result.case} "
                   f"[{result.observation}]")
     counts: dict[str, int] = {}
     for result in ordered:

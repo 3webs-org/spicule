@@ -11,6 +11,7 @@
 #define GUARDED_BY(x) __attribute__((guarded_by(x)))
 #define ACQUIRE(...) __attribute__((acquire_capability(__VA_ARGS__)))
 #define RELEASE(...) __attribute__((release_capability(__VA_ARGS__)))
+#define REQUIRES(...) __attribute__((requires_capability(__VA_ARGS__)))
 
 typedef struct CAPABILITY("mutex") mutex { int locked; } mutex_t;
 
@@ -34,4 +35,23 @@ int read_counter(void)
 	v = g_counter;
 	mutex_unlock(&g_lock);
 	return v;
+}
+
+/* The timer-manager shape: publish under the signal lock, then wait with
+ * a local handle snapshot rather than reading shared state after unlock. */
+static int timer_wake GUARDED_BY(g_lock);
+static int timer_snapshot(void) REQUIRES(g_lock);
+static int timer_snapshot(void)
+{
+	return timer_wake;
+}
+
+int timer_wait_handle(int new_handle)
+{
+	int local;
+	mutex_lock(&g_lock);
+	timer_wake = new_handle;
+	local = timer_snapshot();
+	mutex_unlock(&g_lock);
+	return local;
 }
