@@ -664,7 +664,7 @@ jobs:
             nix develop --fallback --option substituters https://cache.nixos.org \
               --profile "$profile" --command true
           fi
-          nix develop "$profile" --command bash tools/lint.sh "$LINT_STAGE"
+          nix develop "$profile" --command tools/lint.sh "$LINT_STAGE"
       - name: Upload lint logs
         if: always()
         uses: actions/upload-artifact@v7
