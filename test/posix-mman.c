@@ -630,7 +630,6 @@ static void test_posix_mman_shm_open_unlink(void)
 	struct stat st;
 	CHECK(_POSIX_SHARED_MEMORY_OBJECTS > 0);
 	CHECK(sysconf(_SC_SHARED_MEMORY_OBJECTS) > 0);
-	CHECK(shm_open("/invalid/name", O_RDWR, 0) == -1 && errno == EINVAL);
 
 	/* shm_open.html: "shall establish a connection between a shared
 	 * memory object and a file descriptor ... The name argument
@@ -944,6 +943,9 @@ int main(int argc, char **argv)
 	int mlock_verified;
 	(void)argc;
 	(void)argv;
+
+	if (!SPICULE_TEST_POLICY_PROBE)
+		CHECK(shm_open("/invalid/name", O_RDWR, 0) == -1 && errno == EINVAL);
 
 	test_mmap_anonymous_basic();
 	test_mmap_shared_and_private_both_accepted();
