@@ -38,6 +38,13 @@ REGISTER_MAP_WITH_PROGRAMSTATE(ErrnoSetterOf, SymbolRef, const Stmt *)
  * ThreadCapabilityMap below.) */
 REGISTER_MAP_WITH_PROGRAMSTATE(CallSlot, unsigned, const Stmt *)
 
+/* A fresh zero matters when NULL can mean ordinary completion. Track
+ * the zero at call entry separately from the checker's errno grounds. */
+REGISTER_TRAIT_WITH_PROGRAMSTATE(KnownZeroErrno, bool)
+REGISTER_SET_WITH_PROGRAMSTATE(ZeroBeforeAmbiguousCall, const Expr *)
+REGISTER_MAP_WITH_PROGRAMSTATE(AmbiguousReturn, const LocationContext *, SVal)
+REGISTER_TRAIT_WITH_PROGRAMSTATE(AmbiguousErrnoValid, bool)
+
 /* The stream (its pointer value's region) of the most recent capable
  * call, when that call was fread() or fwrite(): `ferror(s)` holding for
  * that same stream is what diagnoses a byte-count call's failure, since
@@ -221,9 +228,10 @@ static const IdentifierInfo *threadTokenFamilyFromAnnotation(
 }
 
 class ErrnoDisciplineChecker
-    : public Checker<check::PostCall, check::PreStmt<BinaryOperator>,
+    : public Checker<check::PreCall, check::PostCall, check::PreStmt<BinaryOperator>,
                      check::PreStmt<UnaryOperator>, check::BranchCondition,
-                     eval::Assume, check::BeginFunction> {
+                     eval::Assume, check::BeginFunction, check::EndFunction,
+                     check::LiveSymbols> {
   mutable std::unique_ptr<BugType> BT;
 
   /* Functions this codebase's own implementation proves capable of
@@ -343,20 +351,21 @@ class ErrnoDisciplineChecker
    * for the assignment, or every `errno = ...;` misses its own trusted
    * origin and both the assignment and the next read falsely report as
    * unproven. */
-  static bool isAssignmentTarget(const UnaryOperator *Node,
-                                 CheckerContext &C) {
+  static const BinaryOperator *errnoAssignment(const UnaryOperator *Node,
+                                                CheckerContext &C) {
     DynTypedNode Current = DynTypedNode::create(*Node);
     for (;;) {
       auto Parents = C.getASTContext().getParents(Current);
       if (Parents.size() != 1)
-        return false;
+        return nullptr;
       if (const auto *Paren = Parents[0].get<ParenExpr>()) {
         Current = DynTypedNode::create(*Paren);
         continue;
       }
       const auto *Parent = Parents[0].get<BinaryOperator>();
       return Parent && Parent->getOpcode() == BO_Assign &&
-             Parent->getLHS()->IgnoreParens() == Node;
+                     Parent->getLHS()->IgnoreParens() == Node
+                 ? Parent : nullptr;
     }
   }
 
@@ -730,15 +739,51 @@ class ErrnoDisciplineChecker
     C.emitReport(std::move(Report));
   }
 
+  static bool hasErrnoOnNull(const CallEvent &Call) {
+    return hasThreadTokenAnnotation(
+        dyn_cast_or_null<FunctionDecl>(Call.getDecl()), "errno_on_null", "");
+  }
+
 public:
-  void checkPostCall(const CallEvent &Call, CheckerContext &C) const {
-    if (!isErrnoCapable(Call))
+  void checkLiveSymbols(ProgramStateRef State, SymbolReaper &Reaper) const {
+    for (const auto &Entry : State->get<AmbiguousReturn>())
+      if (SymbolRef Symbol = Entry.second.getAsSymbol(true))
+        Reaper.markLive(Symbol);
+  }
+
+  void checkEndFunction(const ReturnStmt *, CheckerContext &C) const {
+    C.addTransition(C.getState()->remove<AmbiguousReturn>(C.getLocationContext()));
+  }
+
+  void checkPreCall(const CallEvent &Call, CheckerContext &C) const {
+    const Expr *Origin = Call.getOriginExpr();
+    if (Origin && isErrnoLocationCall(Origin))
       return;
-    const Stmt *Statement = Call.getOriginExpr();
+    ProgramStateRef State = C.getState();
+    if (Origin && hasErrnoOnNull(Call) && State->get<KnownZeroErrno>())
+      State = State->add<ZeroBeforeAmbiguousCall>(Origin);
+    State = State->set<KnownZeroErrno>(false);
+    State = State->set<AmbiguousErrnoValid>(false);
+    C.addTransition(State);
+  }
+
+  void checkPostCall(const CallEvent &Call, CheckerContext &C) const {
+    const Expr *Statement = Call.getOriginExpr();
     if (!Statement)
       return;
-    ProgramStateRef State =
-        C.getState()->set<CallSlot>(SlotLastCapable, Statement);
+    ProgramStateRef State = C.getState();
+    if (hasErrnoOnNull(Call)) {
+      bool Cleared = State->contains<ZeroBeforeAmbiguousCall>(Statement);
+      State = State->remove<ZeroBeforeAmbiguousCall>(Statement);
+      State = State->set<AmbiguousReturn>(C.getLocationContext(),
+                                          Call.getReturnValue());
+      C.addTransition(State->set<AmbiguousErrnoValid>(Cleared));
+      return;
+    }
+    if (!isErrnoCapable(Call))
+      return;
+    State = State->remove<AmbiguousReturn>(C.getLocationContext());
+    State = State->set<CallSlot>(SlotLastCapable, Statement);
     const MemRegion *Stream = nullptr;
     if (const auto *Function = dyn_cast_or_null<FunctionDecl>(Call.getDecl()))
       if (Function->getIdentifier() && Call.getNumArgs() == 4 &&
@@ -965,17 +1010,28 @@ public:
     if (!isErrnoDeref(Operation))
       return;
     ProgramStateRef State = C.getState();
-    if (isAssignmentTarget(Operation, C)) {
+    if (const BinaryOperator *Assignment = errnoAssignment(Operation, C)) {
       /* A direct `errno = ...` write is its own trusted origin: it
        * outranks whatever call was previously under diagnosis, and
        * establishes errno_grounds on its own merits. */
       State = State->remove<CallSlot>(SlotDiagnosed);
       State = State->remove<CallSlot>(SlotLastCapable);
+      State = State->remove<AmbiguousReturn>(C.getLocationContext());
+      State = State->set<KnownZeroErrno>(
+          C.getSVal(Assignment->getRHS()).isZeroConstant());
       State = grantThreadDuplicable(State,
                                     errnoGroundsFamily(C.getASTContext()));
       C.addTransition(State);
       return;
     }
+    if (const SVal *Result = State->get<AmbiguousReturn>(C.getLocationContext()))
+      if (auto Defined = Result->getAs<DefinedOrUnknownSVal>())
+        if (!Defined->isUnknown() && !State->assume(*Defined, true)) {
+          if (!State->get<AmbiguousErrnoValid>())
+            report("errno cannot distinguish NULL from end of iteration without a fresh clear before the call and no intervening calls",
+                   Operation, State, C);
+          return;
+        }
     if (const VarDecl *VD = savedInto(Operation, C)) {
       const MemRegion *R =
           State->getLValue(VD, C.getLocationContext()).getAsRegion();

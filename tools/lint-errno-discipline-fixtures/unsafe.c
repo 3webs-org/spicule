@@ -104,3 +104,21 @@ int ferror_of_another_stream(const char *path, FILE_ *in, FILE_ *other,
 		return errno == 5 ? -2 : -1; /* errno-discipline-expect */
 	return 0;
 }
+
+errno_on_null void *next_item(void *iterator);
+int stale_iterator_errno(void *iterator, void (*visit)(void *))
+{
+	void *entry;
+	errno = 0;
+	while ((entry = next_item(iterator)))
+		visit(entry);
+	return errno ? -1 : 0; /* errno-discipline-expect */
+}
+
+int nonzero_iterator_errno(void *iterator)
+{
+	errno = 5;
+	if (!next_item(iterator))
+		return errno ? -1 : 0; /* errno-discipline-expect */
+	return 0;
+}

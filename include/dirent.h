@@ -54,11 +54,13 @@ struct dirent {
  * POSIX; nonnull makes that contract compiler-checkable. */
 __attribute__((nonnull(1)))
 fallible
+grants_thread_token(errno_grounds)
 int            closedir(DIR * consume(directory_stream_open));
 withtok(directory_stream_open)
 DIR           *fdopendir(int);
 withtok(directory_stream_open)
 DIR           *opendir(const char *);
+errno_on_null
 struct dirent *readdir(DIR *) __attribute__((nonnull(1)));
 int            readdir_r(DIR *__restrict, struct dirent *__restrict, struct dirent **__restrict)
     __attribute__((nonnull(1, 2, 3)));

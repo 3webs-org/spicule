@@ -19,7 +19,8 @@ DIAGNOSTIC = re.compile(
     r"(errno read after an intervening call to '[A-Za-z_][A-Za-z0-9_]*' "
     r"may not reflect '[A-Za-z_][A-Za-z0-9_]*'s failure|"
     r"errno is read with no proven prior call or assignment that could "
-    r"have set it); "
+    r"have set it|errno cannot distinguish NULL from end of iteration without "
+    r"a fresh clear before the call and no intervening calls); "
     r"origin '(.*)'; context '(.*)'; expression '(.*)' "
     r"\[spicule\.ErrnoDiscipline\]$"
 )
