@@ -161,6 +161,8 @@ not_native()
 	case $1 in
 	posix-vdso-linux)
 		echo "requires the Linux CRT and its vDSO clock backend, exercised by the native Linux CI job" ;;
+	posix-exec-sigmask-linux)
+		echo "requires Linux exec and the Linux CRT to carry the kernel signal mask, exercised by the native Linux CI job" ;;
 	exec)          echo "the simulated file system does not cross execve (fuzz/ntstubs.c)" ;;
 	waitpid-overflow) echo "a host wait status carries 8 bits of exit code" ;;
 	fork-win|fork-handles-win|process-win) echo "needs NT process cloning: RtlCloneUserProcess is a stub" ;;
