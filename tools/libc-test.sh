@@ -262,6 +262,33 @@ else
 	MATH_SRC=""
 fi
 
+# Execute Wine's fork/destructor test alone after all other runners finish.
+# The NUL-delimited work list keeps each executable path as one argument.
+dispatch_cases() {
+	dispatch_runner=$1
+	shift
+	dispatch_serial=
+	dispatch_count=0
+	: > "$W/parallel-cases"
+	for dispatch_exe do
+		if [ "$SPICULE_TEST_RUNTIME" = wine ] &&
+		   [ "${dispatch_exe##*/}" = pthread_exit-dtor.exe ]; then
+			dispatch_serial=$dispatch_exe
+		else
+			printf '%s\0' "$dispatch_exe" >> "$W/parallel-cases"
+			dispatch_count=$((dispatch_count + 1))
+		fi
+	done
+	echo "libc-test: running $dispatch_count built test(s) with $LIBC_TEST_JOBS worker(s) ..." >&2
+	if [ "$dispatch_count" -ne 0 ]; then
+		xargs -0 -P "$LIBC_TEST_JOBS" -I{} sh "$dispatch_runner" {} < "$W/parallel-cases"
+	fi
+	if [ -n "$dispatch_serial" ]; then
+		echo "libc-test: running pthread_exit-dtor after the parallel workers ..." >&2
+		sh "$dispatch_runner" "$dispatch_serial"
+	fi
+}
+
 # -------------------------------------------------------------- selftest
 
 if [ "${1:-}" = "--selftest" ]; then
@@ -301,6 +328,28 @@ if [ "${1:-}" = "--selftest" ]; then
 		echo "selftest: OK -- an unexplained non-PASS row is rejected"
 	else
 		echo "selftest: FAIL -- an unexplained NA row was accepted." >&2
+		rc=1
+	fi
+	cat > "$W/schedule-probe" <<'PROBE'
+#!/bin/sh
+case "$1" in
+	"case dir/pthread_exit-dtor.exe")
+		[ -f "$W/first.done" ] && [ -f "$W/second.done" ] || exit 1
+		echo isolated >> "$W/isolated.log" ;;
+	"case dir/first.exe") : > "$W/first.done" ;;
+	"case dir/second.exe") : > "$W/second.done" ;;
+	*) exit 1 ;;
+esac
+PROBE
+	export W
+	SPICULE_TEST_RUNTIME=wine
+	LIBC_TEST_JOBS=2
+	if dispatch_cases "$W/schedule-probe" 'case dir/pthread_exit-dtor.exe' \
+	    'case dir/first.exe' 'case dir/second.exe' &&
+	   [ "$(cat "$W/isolated.log" 2>/dev/null)" = isolated ]; then
+		echo "selftest: OK -- Wine destructor case ran once after the parallel cases"
+	else
+		echo "selftest: FAIL -- Wine destructor case did not run alone after the parallel cases" >&2
 		rc=1
 	fi
 	exit $rc
@@ -563,8 +612,7 @@ EOF
 chmod +x "$runner"
 export W WINE
 
-exes=""
-serial_exe=""
+set --
 for f in $corpus; do
 	n=$(basename "$f" .c)
 	# A binary from an earlier run may still exist after this profile marks
@@ -572,26 +620,10 @@ for f in $corpus; do
 	# built; filesystem existence alone makes stale artifacts bypass policy.
 	[ "$(cat "$W/out/$n.state" 2>/dev/null)" = built ] &&
 		[ -x "obj/libc-test/$n.exe" ] || continue
-	exe="$srcdir/obj/libc-test/$n.exe"
-	if [ "$SPICULE_TEST_RUNTIME" = wine ] && [ "$n" = pthread_exit-dtor ]; then
-		# The case tests fork and thread-exit ordering inside one process
-		# tree. Concurrent Wine launches can stall RtlCloneUserProcess
-		# before the destructor assertions run.
-		serial_exe=$exe
-	else
-		exes="$exes $exe"
-	fi
+	set -- "$@" "$srcdir/obj/libc-test/$n.exe"
 done
 run_start=$(date +%s)
-echo "libc-test: running $(echo "$exes" | wc -w) built test(s) with $LIBC_TEST_JOBS worker(s) ..." >&2
-if [ -n "$exes" ]; then
-	# shellcheck disable=SC2086
-	printf '%s\n' $exes | xargs -P "$LIBC_TEST_JOBS" -I{} sh "$runner" {}
-fi
-if [ -n "$serial_exe" ]; then
-	echo "libc-test: running pthread_exit-dtor after the parallel workers ..." >&2
-	sh "$runner" "$serial_exe"
-fi
+dispatch_cases "$runner" "$@"
 run_end=$(date +%s)
 
 # ----------------------------------------------------------- adjudicate

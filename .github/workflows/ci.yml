@@ -654,6 +654,9 @@ jobs:
       - name: Check Nix lint recovery
         if: matrix.stage == 'shell'
         run: tools/ci-lint-nix-selftest.sh
+      - name: Check libc-test dispatch
+        if: matrix.stage == 'shell'
+        run: tools/libc-test.sh --selftest
       - name: Run lint stage
         if: matrix.via == 'apt'
         env:
