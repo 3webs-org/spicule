@@ -17,7 +17,7 @@
  * produced, regardless of what arrived.  src/unistd/sleep.c's
  * __alertable_delay() is nanosleep()'s/sleep()'s real EINTR path
  * (alertable NtDelayExecution(1, ...), retried against the elapsed
- * ticks, testing __sig_caught_count() so an IGNORED signal does not end
+ * ticks, testing __sig_thread_caught_count() so an IGNORED signal does not end
  * the wait early -- see its own comment for the rest); this now shares
  * it instead of re-deriving a weaker version.
  *
@@ -48,6 +48,8 @@
 int clock_nanosleep(clockid_t id, int flags, const struct timespec *req, struct timespec *rem) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	long long ticks, owed = 0;
+	int saved_errno = errno;
+	int result;
 
 	if (id != CLOCK_REALTIME && id != CLOCK_MONOTONIC) return EINVAL;
 	if (req->tv_nsec < 0 || req->tv_nsec >= 1000000000L || req->tv_sec < 0) return EINVAL;
@@ -55,14 +57,20 @@ int clock_nanosleep(clockid_t id, int flags, const struct timespec *req, struct 
 	if (flags & TIMER_ABSTIME) {
 		struct timespec now;
 
-		clock_gettime(id, &now);
+		if (clock_gettime(id, &now) < 0) {
+			result = errno;
+			errno = saved_errno;
+			return result;
+		}
 		ticks = __timespec_diff_ticks(req->tv_sec, req->tv_nsec,
 			now.tv_sec, now.tv_nsec);
 	} else {
 		ticks = __duration_ticks(req->tv_sec, req->tv_nsec);
 	}
 
-	if (__alertable_delay(ticks, &owed, "clock_nanosleep()") < 0) {
+	result = __alertable_delay(ticks, &owed, "clock_nanosleep()");
+	errno = saved_errno;
+	if (result < 0) {
 		/* "If clock_nanosleep() is interrupted by a signal ... and
 		 * the rmtp argument is non-NULL ... the timespec structure
 		 * ... is updated to contain the amount of time remaining ...
