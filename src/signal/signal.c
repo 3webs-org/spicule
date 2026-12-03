@@ -1727,6 +1727,9 @@ void __signal_init(void)
 	 * above does. Cross-process delivery via kill()/tgkill() is separate
 	 * work (linux/sigdelivery.c). */
 	__plat_sig_install_fault_handlers();
+#ifdef __linux__
+	__linux_sigmask_init();
+#endif
 #endif
 #ifdef SPICULE_USE_KERNEL32
 	install_ctrl_handler();
