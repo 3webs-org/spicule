@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: (C) 2026 Gavin John
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Retire merged pull request CI
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions: {}
+
+# Match ci.yml's PR group. Workflow-level concurrency retires obsolete
+# work when the marker is queued, before it needs a hosted runner.
+concurrency:
+  group: ${{ github.event.pull_request.merged && format('ci-pull_request-{0}', github.event.pull_request.number) || format('ci-pr-closed-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  retired:
+    if: github.event.pull_request.merged
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "Merged pull request CI retired"
