@@ -102,7 +102,8 @@
 /* Reads up to `cap` bytes from `fd` into `buf`, looping over short
  * reads the way every other reader in this tree does.  Returns the
  * byte count read (0 on EOF/empty file), or -1 on a real read error. */
-static ssize_t peek_read(int fd, unsigned char *buf, size_t cap)
+static ssize_t peek_read(int fd, unsigned char *buf withtok(writable_span(cap)),
+                         size_t cap)
 {
 	size_t got = 0;
 	while (got < cap) {
@@ -127,9 +128,11 @@ static int is_text_byte(unsigned char c)
  * STDOUT strings this file's header documents.  `n` is the number of
  * valid bytes in `buf` (0 for an empty file, handled by the caller
  * before this is reached). */
-static const char *classify_peek(const unsigned char *buf, size_t n)
+static const char *classify_peek(const unsigned char *buf withtok(readable_span(n)),
+                                 size_t n)
     __attribute__((nonnull(1)));
-static const char *classify_peek(const unsigned char *buf, size_t n)
+static const char *classify_peek(const unsigned char *buf withtok(readable_span(n)),
+                                 size_t n)
 {
 	size_t i;
 
@@ -158,6 +161,10 @@ static int classify_fd(int fd, const char **out)
 	unsigned char buf[PEEK_MAX];
 	ssize_t n = peek_read(fd, buf, sizeof buf);
 	if (n < 0) return -1;
+	if ((size_t)n > sizeof buf) {
+		errno = EIO;
+		return -1;
+	}
 	*out = classify_peek(buf, (size_t)n);
 	return 0;
 }
