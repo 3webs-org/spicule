@@ -47,7 +47,12 @@ int execve(const char *path, char *const argv[], char *const envp[])
 	 * either path. */
 	return __plat_process_exec(path, argv, envp);
 #else
+#ifdef _WIN32
 	pid = __spawn_exec(path, argv, envp);
+#else
+	/* The sanitizer shim spawns a host image without NT RuntimeData. */
+	pid = __spawn(path, argv, envp);
+#endif
 	if (pid < 0) return -1;
 	/* Past this point exec has "succeeded": the new program is running
 	 * and this process only stands in for it. Only now may cloexec
