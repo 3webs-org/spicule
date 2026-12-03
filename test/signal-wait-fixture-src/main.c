@@ -6,6 +6,7 @@
 #include <semaphore.h>
 #include <signal.h>
 #include <stdio.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include "libc.h"
@@ -30,6 +31,9 @@ struct masked_waiter {
 };
 static __thread struct wait_case *active;
 static __thread struct masked_waiter *masked;
+#if defined(__linux__) || defined(__APPLE__)
+static __thread sem_t *fork_checkpoint;
+#endif
 static __thread volatile sig_atomic_t usr1, usr2;
 
 static void count_signal(int signal)
@@ -44,6 +48,13 @@ static void count_signal(int signal)
 NTSTATUS __original_sig_wait_delivery(LARGE_INTEGER *timeout);
 NTSTATUS __sig_wait_delivery(LARGE_INTEGER *timeout)
 {
+#if defined(__linux__) || defined(__APPLE__)
+	if (fork_checkpoint) {
+		sem_t *entered = fork_checkpoint;
+		fork_checkpoint = NULL;
+		if (sem_post(entered)) _exit(105);
+	}
+#endif
 	if (masked && ++masked->waits <= 2) {
 		/* Public sem_wait also drains pending signals and could let the
 		 * eligible worker deliver SIGUSR1 without entering its wait. */
@@ -182,6 +193,56 @@ static void run_disjoint_masks(void)
 	if (pthread_sigmask(SIG_SETMASK, &old, NULL)) _exit(104);
 }
 
+#if defined(__linux__) || defined(__APPLE__)
+static void *wait_for_cancellation(void *argument)
+{
+	const struct timespec delay = {60, 0};
+
+	fork_checkpoint = argument;
+	(void)nanosleep(&delay, NULL);
+	return NULL;
+}
+
+static void run_waiter_lifecycle(void)
+{
+	struct masked_waiter waiter = {.expected = SIGUSR1};
+	sigset_t blocked, old;
+	pthread_t sibling, fresh;
+	sem_t entered;
+	pid_t child;
+	void *result;
+	int status;
+
+	sigemptyset(&blocked);
+	sigaddset(&blocked, SIGUSR1);
+	if (pthread_sigmask(SIG_BLOCK, &blocked, &old) ||
+	    sem_init(&entered, 0, 0) ||
+	    pthread_create(&sibling, NULL, wait_for_cancellation, &entered) ||
+	    sem_wait(&entered)) _exit(106);
+
+	child = fork();
+	if (child < 0) _exit(107);
+	if (child == 0) {
+		/* Exercise Spicule's child-side registry reset with a fresh
+		 * thread while the original sibling exists only in the parent. */
+		start_masked_waiter(&waiter, &fresh);
+		if (kill(getpid(), SIGUSR1)) _exit(108);
+		finish_masked_waiter(&waiter, fresh);
+		_exit(0);
+	}
+
+	if (waitpid(child, &status, 0) != child ||
+	    !WIFEXITED(status) || WEXITSTATUS(status)) _exit(109);
+	if (pthread_cancel(sibling) || pthread_join(sibling, &result) ||
+	    result != PTHREAD_CANCELED || sem_destroy(&entered)) _exit(110);
+
+	start_masked_waiter(&waiter, &fresh);
+	if (kill(getpid(), SIGUSR1)) _exit(111);
+	finish_masked_waiter(&waiter, fresh);
+	if (pthread_sigmask(SIG_SETMASK, &old, NULL)) _exit(112);
+}
+#endif
+
 int main(void)
 {
 	int failures = 0;
@@ -192,6 +253,9 @@ int main(void)
 	failures += run(WAIT_SLEEP);
 	if (!failures) {
 		run_disjoint_masks();
+#if defined(__linux__) || defined(__APPLE__)
+		run_waiter_lifecycle();
+#endif
 		puts("posix-signal-thread-wait: all tests passed");
 	}
 	return failures;
