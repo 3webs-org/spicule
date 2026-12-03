@@ -295,6 +295,16 @@ jobs:
         run: ./configure --host=${{ matrix.host }} CC=${{ matrix.cc }} --${{ matrix.kernel32 }}-kernel32
       - name: Build ${{ matrix.name }} artifacts
         run: make -j"$(nproc)" ${{ matrix.target }}
+      - name: Build native console diagnostic
+        if: matrix.kernel32 == 'enable'
+        run: make -j"$(nproc)" obj/test/console-native.exe
+      - name: Upload native console diagnostic
+        if: matrix.kernel32 == 'enable'
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-console-diagnostic
+          path: obj/test/console-native.exe
+          if-no-files-found: error
       - name: Upload test binaries
         if: matrix.upload
         uses: actions/upload-artifact@v7
@@ -303,6 +313,7 @@ jobs:
           # Preserve the directory layout that tests use to locate their binaries.
           path: |
             obj/test/*.exe
+            !obj/test/console-native.exe
             obj/test/*.dll
             obj/sh/sh.exe
             obj/bin/*.exe
@@ -433,6 +444,16 @@ jobs:
         run: |
           $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
           Write-Host "harness: leg=${{ matrix.name }} build=$($cv.CurrentBuild) UBR=$($cv.UBR) display=$($cv.DisplayVersion)"
+      - name: Download native console diagnostic
+        if: matrix.kernel32 == 'yes'
+        uses: actions/download-artifact@v8
+        with:
+          name: native-console-diagnostic
+          path: console-diagnostic
+      - name: Run isolated native console diagnostic
+        if: matrix.kernel32 == 'yes'
+        shell: pwsh
+        run: ./tools/run-console-native.ps1 -Executable console-diagnostic/console-native.exe
       - name: Run test binaries on real Windows
         id: native-tests
         shell: pwsh

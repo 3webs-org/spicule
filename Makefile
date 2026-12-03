@@ -1158,6 +1158,13 @@ obj/test/posix-select-signal.exe: $(srcdir)/test/select-signal-fixture-src/main.
 -include obj/test/signal-wait-backend.d obj/test/select-signal-backend.d
 endif
 
+# The native console probe is launched in an isolated console by the
+# Windows diagnostic harness, not by the normal test runner.
+obj/test/console-native.exe: $(srcdir)/test/console-native-fixture-src/main.c $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
+
+-include obj/test/console-native.d
+
 # test-exes: build every test PE, run none of them.  Same prerequisite
 # list `check` has, minus the running -- so it also drags in the plugin
 # DLLs (obj/test/rpath-plugin.dll, and delayall-plugin.dll where
