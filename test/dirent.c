@@ -7,6 +7,7 @@
  */
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -30,6 +31,13 @@ static void touch(const char *path)
 	int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
 	if (fd < 0) { fail("touch: open"); return; }
 	close(fd);
+}
+
+static int select_alpha(const struct dirent *entry)
+{
+	int selected = strcmp(entry->d_name, "alpha") == 0;
+	errno = EIO;
+	return selected;
 }
 
 int main(void)
@@ -143,6 +151,14 @@ int main(void)
 	if (nlist > 0) {
 		for (i = 1; i < (size_t)nlist; i++)
 			CHECK(strcmp(list[i-1]->d_name, list[i]->d_name) <= 0);
+		for (i = 0; i < (size_t)nlist; i++) free(list[i]);
+		free(list);
+	}
+
+	nlist = scandir(dir, &list, select_alpha, 0);
+	CHECK(nlist == 1);
+	if (nlist > 0) {
+		CHECK(strcmp(list[0]->d_name, "alpha") == 0);
 		for (i = 0; i < (size_t)nlist; i++) free(list[i]);
 		free(list);
 	}
