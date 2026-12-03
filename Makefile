@@ -1133,8 +1133,14 @@ obj/test:
 # Link a private copy of the native signal backend with its wait entry
 # renamed. The test can then stop at the exact check/wait boundary without
 # exposing a test hook in the shipped library or assuming a scheduling gap.
-ifneq ($(filter nt:% darwin:% linux:aarch64,$(PLATFORM):$(ARCH)),)
+ifneq ($(filter nt:% darwin:% linux:%,$(PLATFORM):$(ARCH)),)
 TEST_EXES += obj/test/posix-signal-thread-wait.exe
+ifneq ($(filter nt:% darwin:% linux:aarch64,$(PLATFORM):$(ARCH)),)
+TEST_EXES += obj/test/posix-aio-signal.exe
+endif
+ifneq ($(filter nt:% darwin:% linux:%,$(PLATFORM):$(ARCH)),)
+TEST_EXES += obj/test/posix-select-signal.exe
+endif
 
 obj/test/signal-wait-backend.o: $(srcdir)/src/signal/$(PLATFORM)/sigdelivery.c $(GENH) | obj/test
 	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__sig_wait_delivery=__original_sig_wait_delivery -c -o $@ $<
@@ -1142,7 +1148,24 @@ obj/test/signal-wait-backend.o: $(srcdir)/src/signal/$(PLATFORM)/sigdelivery.c $
 obj/test/posix-signal-thread-wait.exe: $(srcdir)/test/signal-wait-fixture-src/main.c obj/test/signal-wait-backend.o $(ALL_LIBS) | obj/test
 	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/signal-wait-backend.o -Llib $(TESTPROG_LIBS)
 
--include obj/test/signal-wait-backend.d
+# Supply a controlled elapsed clock for the timeout-budget checks.
+ifeq ($(PLATFORM),nt)
+SELECT_SIGNAL_TEST_FLAGS = -DNtWaitForMultipleObjects=__fixture_wait_multiple
+endif
+obj/test/select-signal-backend.o: $(srcdir)/src/select/$(PLATFORM)/plat_select.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_now_100ns=__original_now_100ns $(SELECT_SIGNAL_TEST_FLAGS) -c -o $@ $<
+
+obj/test/posix-select-signal.exe: $(srcdir)/test/select-signal-fixture-src/main.c obj/test/signal-wait-backend.o obj/test/select-signal-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/signal-wait-backend.o obj/test/select-signal-backend.o -Llib $(TESTPROG_LIBS)
+
+# Let the AIO regression intercept the platform wait after registration.
+obj/test/aio-wait-backend.o: $(srcdir)/src/thread/$(PLATFORM)/plat_thread.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_wait_any=__original_wait_any -c -o $@ $<
+
+obj/test/posix-aio-signal.exe: $(srcdir)/test/aio-signal-fixture-src/main.c obj/test/aio-wait-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/aio-wait-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/signal-wait-backend.d obj/test/select-signal-backend.d obj/test/aio-wait-backend.d
 endif
 
 # test-exes: build every test PE, run none of them.  Same prerequisite

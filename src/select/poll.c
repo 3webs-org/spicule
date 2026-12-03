@@ -36,25 +36,28 @@
 #include "libc.h"
 #include "plat_select.h"
 
-#define POLL_INTERVAL_TICKS 200000LL  /* 20ms; see select.c's file banner */
-
 /* pfds is deliberately not nonnull: every dereference is inside the
  * `i < nfds` loop, so poll(NULL, 0, timeout) -- the portable "sleep"
  * idiom -- already works and must not be foreclosed. */
 int poll(struct pollfd *pfds, nfds_t nfds, int timeout) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
-	long long remaining;
+	long long deadline;
 	int infinite, total;
+	unsigned long caught = __sig_thread_caught_count();
 
 	infinite = timeout < 0;
-	remaining = infinite ? 0 : (long long)timeout * 10000LL;  /* ms -> 100ns ticks */
+	deadline = infinite ? 0 : __fd_wait_deadline((long long)timeout * 10000LL);
 
+	if (timeout) __sig_prepare_wait();
 	for (;;) {
 		__plat_handle_t console_h[FD_MAX];
 		int console_idx[FD_MAX];
 		int ncons = 0, have_poll = 0;
 		nfds_t i;
+		long long remaining;
 
+		__sig_drain_pending();
+		if (__sig_thread_caught_count() != caught) { errno = EINTR; return -1; }
 		total = 0;
 		for (i = 0; i < nfds; i++) {
 			struct pollfd *p = &pfds[i];
@@ -103,22 +106,10 @@ int poll(struct pollfd *pfds, nfds_t nfds, int timeout) // NOLINT(bugprone-easil
 		}
 
 		if (total > 0) break;
-		if (!infinite && remaining == 0) break;  /* timeout == 0: poll, nothing ready */
+		remaining = __fd_wait_remaining(deadline);
+		if (!infinite && !remaining) break;
 
-		{
-			long long wait_ticks;
-			int wait_infinite;
-
-			if (infinite) {
-				wait_infinite = !have_poll;
-				wait_ticks = have_poll ? POLL_INTERVAL_TICKS : 0;
-			} else {
-				wait_infinite = 0;
-				wait_ticks = have_poll && remaining > POLL_INTERVAL_TICKS ? POLL_INTERVAL_TICKS : remaining;
-			}
-			__fd_wait_or_delay(console_h, ncons, wait_ticks, wait_infinite);
-			if (!infinite) remaining -= wait_ticks;
-		}
+		__fd_wait_or_delay(console_h, ncons, remaining, infinite, have_poll);
 	}
 
 	return total;

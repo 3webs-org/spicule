@@ -70,5 +70,6 @@ void RtlReleasePebLock(void) { }
 void __pthread_run_specific_destructors(struct __pthread *self) { (void)self; }
 
 void __sig_current_mask_install(const sigset_t *mask) { (void)mask; }
+void __sig_wait_thread_exit(void) {}
 
 _Noreturn void __pthread_cancel_trampoline(void) { for (;;) ; }

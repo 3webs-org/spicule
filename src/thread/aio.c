@@ -582,8 +582,8 @@ int aio_suspend(const struct aiocb *const list[], int count,
 	long long start = 0, deadline = 0;
 	__plat_handle_t handles[2];
 	__plat_handle_t signal_event;
-	unsigned long caught = __sig_caught_count();
-	int any, handle_count;
+	unsigned long caught = __sig_thread_caught_count();
+	int any, handle_count, status = __PLAT_WAIT_INTR;
 	if (count < 0 || !list || !timeout_valid(timeout)) { errno = EINVAL; return -1; }
 	if (timeout) {
 		start = __plat_query_system_time();
@@ -603,6 +603,7 @@ int aio_suspend(const struct aiocb *const list[], int count,
 	waiter.list = list;
 	waiter.count = count;
 	waiter.triggered = 0;
+	__sig_prepare_wait();
 
 	/* The second state check and registration share the producer's lock. A
 	 * completion can therefore occur before the check or after registration,
@@ -625,20 +626,19 @@ int aio_suspend(const struct aiocb *const list[], int count,
 
 	handles[0] = waiter.event;
 	handle_count = 1;
-	signal_event = __sig_delivery_event();
+	signal_event = __sig_current_wait_event();
 	if (signal_event) handles[handle_count++] = signal_event;
 	for (;;) {
-		long long now;
-		int status;
-		if (timeout) {
-			now = __plat_query_system_time();
-			if (now >= deadline) status = __PLAT_WAIT_TIMEOUT;
-			else status = __plat_wait_any(handles, (unsigned)handle_count, 1,
-			                              1, -(deadline - now));
-		} else {
-			status = __plat_wait_any(handles, (unsigned)handle_count, 1, 0, 0);
-		}
+		long long remaining = 0;
+		int expired = 0;
+		int timed = timeout != NULL || !signal_event;
 
+		if (signal_event) {
+			/* POSIX wait-any can observe readiness without consuming
+			 * the event. Clear it before scanning pending signals. */
+			LARGE_INTEGER zero = 0;
+			__sig_wait_delivery(&zero);
+		}
 		__sig_drain_pending();
 		__sig_lock();
 		if (waiter.triggered || suspend_list_ready(list, count, &any) || !any) {
@@ -647,16 +647,28 @@ int aio_suspend(const struct aiocb *const list[], int count,
 			__plat_close(waiter.event);
 			return 0;
 		}
-		if (__sig_caught_count() != caught || status == __PLAT_WAIT_TIMEOUT ||
+		if (timeout) {
+			long long now = __plat_query_system_time();
+			expired = now >= deadline;
+			if (!expired) remaining = deadline - now;
+		}
+		if (__sig_thread_caught_count() != caught || expired ||
 		    status == __PLAT_WAIT_ERROR) {
-			int wait_error = status == __PLAT_WAIT_ERROR;
 			remove_waiter_locked(&waiter);
 			__sig_unlock();
 			__plat_close(waiter.event);
-			errno = status == __PLAT_WAIT_TIMEOUT ? EAGAIN : wait_error ? EINVAL : EINTR;
+			errno = expired ? EAGAIN : status == __PLAT_WAIT_ERROR ? EINVAL : EINTR;
 			return -1;
 		}
 		__sig_unlock();
+
+		/* If event allocation failed, keep checking process signals
+		 * without depending on another thread's shared wake. */
+		if (!signal_event && (!timeout || remaining > 1000000))
+			remaining = 1000000;
+		if (remaining > LLONG_MAX / 100) remaining = LLONG_MAX / 100;
+		status = __plat_wait_any(handles, (unsigned)handle_count, 1,
+		                         timed, -remaining);
 	}
 }
 
