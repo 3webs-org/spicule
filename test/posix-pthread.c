@@ -55,6 +55,7 @@
  * pthread_atfork (already named and reasoned about at test/exec.c:871).
  */
 
+#define _GNU_SOURCE
 #include <stdio.h>
 
 #include "test-policy.h"
@@ -1477,10 +1478,48 @@ static void test_rwlock_realtime_deadlines(void)
 }
 #endif
 
+#if !SPICULE_TEST_POLICY_PROBE
+#include <locale.h>
+
+static void *select_thread_locale(void *argument)
+{
+	locale_t selected = argument;
+	if (uselocale(NULL) != LC_GLOBAL_LOCALE ||
+	    uselocale(selected) != LC_GLOBAL_LOCALE ||
+	    uselocale(NULL) != selected)
+		return NULL;
+	uselocale(LC_GLOBAL_LOCALE);
+	return argument;
+}
+
+static void test_locale_is_thread_local(void)
+{
+	locale_t selected = newlocale(LC_ALL_MASK, "C", NULL);
+	locale_t previous;
+	pthread_t worker;
+	void *result = NULL;
+	int error;
+
+	CHECK(selected != NULL);
+	if (!selected) return;
+	previous = uselocale(selected);
+	error = pthread_create(&worker, NULL, select_thread_locale, selected);
+	CHECK(error == 0);
+	if (error == 0) {
+		CHECK(pthread_join(worker, &result) == 0);
+		CHECK(result == selected);
+		CHECK(uselocale(NULL) == selected);
+	}
+	uselocale(previous);
+	freelocale(selected);
+}
+#endif
+
 int main(void)
 {
 	/* tools/test-policy.py runs each fenced case separately. */
 #if !SPICULE_TEST_POLICY_PROBE
+	test_locale_is_thread_local();
 	test_mutex_realtime_deadline();
 	test_cond_deadline(CLOCK_REALTIME);
 	test_cond_deadline(CLOCK_MONOTONIC);
