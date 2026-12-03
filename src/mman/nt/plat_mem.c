@@ -14,19 +14,9 @@
 #include <errno.h>
 #include "libc.h"
 #include "plat_mem.h"
+#include "../mmap_address.h"
 
 #define MMAP_PAGE 4096u
-static size_t pground(size_t n) { return (n + MMAP_PAGE - 1) & ~(size_t)(MMAP_PAGE - 1); }
-
-/* NtQueryVirtualMemory() describes page/region boundaries in the process's
- * flat virtual address space. A reported BaseAddress can precede the C
- * allocation containing the query pointer, so these are intentionally
- * integer address operations rather than same-array pointer operations
- * C's relational/subtraction operators require. */
-static int addr_lt(const void *a, const void *b) { return (uintptr_t)a < (uintptr_t)b; }
-static int addr_le(const void *a, const void *b) { return (uintptr_t)a <= (uintptr_t)b; }
-static int addr_gt(const void *a, const void *b) { return (uintptr_t)a > (uintptr_t)b; }
-static size_t addr_diff(const void *a, const void *b) { return (size_t)((uintptr_t)a - (uintptr_t)b); }
 
 /* mmap.html "Protection Options" -> NT page protection.  PROT_WRITE
  * without PROT_READ has no NT spelling (there is no write-only page
@@ -339,7 +329,7 @@ int __plat_mem_map_file(__plat_handle_t fh, int prot, int flags, off_t off, // N
 	if (eof > off && (eof & (MMAP_PAGE - 1)) != 0 &&
 	    (unsigned long long)(eof - off) < viewbytes) {
 		size_t tail = (size_t)(eof - off);
-		size_t end = pground(tail);
+		size_t end = pground(tail, MMAP_PAGE);
 		size_t i;
 		if (end > viewbytes) end = viewbytes;
 		for (i = tail; i < end; i++) ((char *)base)[i] = 0;
