@@ -68,7 +68,11 @@ static void free_tokens(struct tokens *tokens consume(heap_allocated))
 	tokens->n = tokens->cap = 0;
 }
 
-struct buf { char *p withtok(heap_allocated) withtok(readable_span(len)) withtok(writable_span(cap)); size_t len, cap; };
+struct buf {
+	char *p withtok(heap_allocated)
+		withtok(readable_elements(len)) withtok(writable_elements(cap));
+	size_t len, cap;
+};
 
 static int buf_putc(struct buf *b, int ch) __attribute__((nonnull(1)));
 static int buf_putc(struct buf *b, int ch)
