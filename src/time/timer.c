@@ -29,14 +29,20 @@
 #include "unsafe_pointer.h"
 
 struct posix_timer {
-	int active;
-	clockid_t clock;
-	struct sigevent event;
-	pthread_attr_t thread_attr;
 	long long due;
 	long long interval;
+#ifdef _WIN32
+	long long final_cpu_ticks;
+#endif
+	int active;
+	clockid_t clock;
 	int overrun;
 	int notification_pending;
+#ifdef _WIN32
+	int owner_exited;
+#endif
+	struct sigevent event;
+	pthread_attr_t thread_attr;
 };
 
 struct timer_callback {
@@ -98,12 +104,72 @@ static void ticks_timespec(long long ticks, struct timespec *ts)
 	ts->tv_nsec = (long)(ticks % __TICKS_PER_SEC) * 100L;
 }
 
-static long long clock_ticks(clockid_t clock)
+static int timer_owner_exited(const struct posix_timer *timer)
+    __attribute__((nonnull(1), pure));
+static int timer_owner_exited(const struct posix_timer *timer)
+{
+#ifdef _WIN32
+	return timer->owner_exited;
+#else
+	(void)timer;
+	return 0;
+#endif
+}
+
+static long long timer_clock_ticks(const struct posix_timer *timer)
+    __attribute__((nonnull(1)));
+static long long timer_clock_ticks(const struct posix_timer *timer)
 {
 	struct timespec now;
-	if (clock_gettime(clock, &now) < 0) return 0;
+#ifdef _WIN32
+	if (timer->owner_exited) return timer->final_cpu_ticks;
+#endif
+	if (clock_gettime(timer->clock, &now) < 0)
+		return timer->clock < -1 ? -1 : 0;
 	return __duration_ticks(now.tv_sec, now.tv_nsec);
 }
+
+#ifdef _WIN32
+static void timer_clock_exit(clockid_t clock)
+{
+	int i, found = 0;
+	long long ticks = 0;
+
+	__sig_lock();
+	for (i = 0; i < TIMER_MAX; i++) {
+		if (!timers[i].active || timers[i].clock != clock) continue;
+		/* A clock ID retires after this hook. Sample it once while
+		 * still live, so a deadline crossed between polls is visible.
+		 * The timer IDs remain valid for queries and deletion. */
+		if (!found) ticks = timer_clock_ticks(&timers[i]);
+		found = 1;
+		timers[i].owner_exited = 1;
+		timers[i].final_cpu_ticks = ticks;
+	}
+	if (found && manager_wake) __plat_timer_wake(manager_wake);
+	__sig_unlock();
+}
+
+static int bind_thread_clock(clockid_t *clock) __attribute__((nonnull(1)));
+static int bind_thread_clock(clockid_t *clock)
+{
+	clockid_t owner_clock;
+	pthread_t owner;
+	int error;
+
+	if (*clock < -1 && clock_getres(*clock, 0) < 0) return -1;
+	owner = pthread_self();
+	if (!owner) { errno = EAGAIN; return -1; }
+	error = pthread_getcpuclockid(owner, &owner_clock);
+	if (error) { errno = error; return -1; }
+	if (*clock != CLOCK_THREAD_CPUTIME_ID && *clock != owner_clock) {
+		errno = ENOTSUP;
+		return -1;
+	}
+	*clock = owner_clock;
+	return 0;
+}
+#endif
 
 static struct posix_timer *timer_lookup(timer_t id)
 {
@@ -212,7 +278,12 @@ static void timer_manager(void)
 			struct posix_timer *timer = &timers[i];
 			long long now, left, expirations;
 			if (!timer->active || !timer->due) continue;
-			now = clock_ticks(timer->clock);
+			now = timer_clock_ticks(timer);
+			if (now < 0) {
+				if (timer_owner_exited(timer)) timer->due = 0;
+				else if (!nearest || nearest > 100000) nearest = 100000;
+				continue;
+			}
 			expirations = timer_expire(timer, now);
 			if (expirations && timer->event.sigev_notify == SIGEV_THREAD) {
 				struct timer_notification *notification = &notifications[count++];
@@ -223,15 +294,18 @@ static void timer_manager(void)
 			} else if (expirations) {
 				timer_signal(timer, expirations);
 			}
+			if (timer_owner_exited(timer)) timer->due = 0;
 			if (!timer->due) continue;
 			left = timer->due - now;
 			if (left < 0) left = 0;
-			/* A process-CPU clock has no wall-clock deadline to wait on: its
-			 * time advances only while a process thread runs. Keep that one
-			 * optional clock on a bounded probe while all wall clocks use their
-			 * exact next deadline. */
+			/* CPU clocks have no fixed wall-clock deadline. Sample them
+			 * periodically while giving wall clocks their exact deadline. */
 			if (timer->clock == CLOCK_PROCESS_CPUTIME_ID && left > 1000000)
-				left = 1000000; /* 1 ms of wall time */
+				left = 1000000; /* 100 ms */
+#ifdef _WIN32
+			if (timer->clock < -1 && left > 100000)
+				left = 100000; /* 10 ms */
+#endif
 			if (!nearest || left < nearest) nearest = left;
 		}
 		__sig_unlock();
@@ -287,6 +361,11 @@ int timer_create(clockid_t clock, struct sigevent *event, timer_t *id)
 	pthread_attr_t thread_attr;
 	int i;
 
+#ifdef _WIN32
+	if (clock == CLOCK_THREAD_CPUTIME_ID || clock < -1) {
+		if (bind_thread_clock(&clock) < 0) return -1;
+	} else
+#endif
 	if (!clock_supported(clock)) { errno = EINVAL; return -1; }
 	if (event && event->sigev_notify != SIGEV_SIGNAL &&
 	    event->sigev_notify != SIGEV_NONE && event->sigev_notify != SIGEV_THREAD) {
@@ -312,6 +391,9 @@ int timer_create(clockid_t clock, struct sigevent *event, timer_t *id)
 	memset(timer, 0, sizeof *timer);
 	timer->active = 1;
 	timer->clock = clock;
+#ifdef _WIN32
+	if (clock < -1) __pthread_clock_set_exit_hook(timer_clock_exit);
+#endif
 	if (event) {
 		timer->event = *event;
 		if (event->sigev_notify == SIGEV_THREAD) {
@@ -337,13 +419,30 @@ int timer_create(clockid_t clock, struct sigevent *event, timer_t *id)
  * guard) and timer_gettime()'s own `value` (itself forwarded from a
  * caller that never passes NULL, see below) -- always supply a real
  * object. */
-static void timer_value(struct posix_timer *timer, struct itimerspec *value)
+static int timer_value(struct posix_timer *timer, struct itimerspec *value)
     __attribute__((nonnull(1, 2)));
-static void timer_value(struct posix_timer *timer, struct itimerspec *value)
+static int timer_value(struct posix_timer *timer, struct itimerspec *value)
 {
-	long long left = timer->due ? timer->due - clock_ticks(timer->clock) : 0;
+	long long left = 0;
+
+	if (timer_owner_exited(timer)) {
+		memset(value, 0, sizeof *value);
+		return 0;
+	}
+	if (timer->due) {
+		long long now = timer_clock_ticks(timer);
+		if (now < 0) return -1;
+#ifdef _WIN32
+		/* SIGEV_NONE timers are evaluated on demand. Advance an
+		 * expired periodic thread timer to its next CPU deadline. */
+		if (timer->clock < -1 && timer->event.sigev_notify == SIGEV_NONE)
+			timer_expire(timer, now);
+#endif
+		if (timer->due) left = timer->due - now;
+	}
 	ticks_timespec(left, &value->it_value);
 	ticks_timespec(timer->interval, &value->it_interval);
+	return 0;
 }
 
 int timer_settime(timer_t id, int flags, const struct itimerspec *value,
@@ -362,9 +461,11 @@ int timer_settime(timer_t id, int flags, const struct itimerspec *value,
 	__sig_lock();
 	timer = timer_lookup(id);
 	if (!timer) { __sig_unlock(); errno = EINVAL; return -1; }
-	if (old) timer_value(timer, old);
+	if (timer_owner_exited(timer)) { __sig_unlock(); errno = ESRCH; return -1; }
+	if (old && timer_value(timer, old) < 0) { __sig_unlock(); return -1; }
 	if (first && !(flags & TIMER_ABSTIME)) {
-		now = clock_ticks(timer->clock);
+		now = timer_clock_ticks(timer);
+		if (now < 0) { __sig_unlock(); return -1; }
 		if (first > INT64_MAX - now) {
 			__sig_unlock();
 			errno = EOVERFLOW;
@@ -384,12 +485,14 @@ int timer_settime(timer_t id, int flags, const struct itimerspec *value,
 int timer_gettime(timer_t id, struct itimerspec *value)
 {
 	struct posix_timer *timer;
+	int result;
+
 	__sig_lock();
 	timer = timer_lookup(id);
 	if (!timer) { __sig_unlock(); errno = EINVAL; return -1; }
-	timer_value(timer, value);
+	result = timer_value(timer, value);
 	__sig_unlock();
-	return 0;
+	return result;
 }
 
 int timer_getoverrun(timer_t id)
@@ -403,9 +506,14 @@ int timer_getoverrun(timer_t id)
 	/* Account for sub-millisecond intervals even when the manager thread
 	 * has not yet received a scheduling slice.  Expirations are a clock
 	 * property, not a count of manager wakeups. */
-	if (timer->event.sigev_notify != SIGEV_THREAD) {
-		expirations = timer_expire(timer, clock_ticks(timer->clock));
-		if (expirations) timer_signal(timer, expirations);
+	if (timer->event.sigev_notify != SIGEV_THREAD && timer->due) {
+		long long now = timer_clock_ticks(timer);
+		if (now < 0 && !timer_owner_exited(timer)) { __sig_unlock(); return -1; }
+		if (now >= 0) {
+			expirations = timer_expire(timer, now);
+			if (expirations) timer_signal(timer, expirations);
+		}
+		if (timer_owner_exited(timer)) timer->due = 0;
 	}
 	result = timer->overrun;
 	timer->notification_pending = 0;
