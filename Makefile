@@ -1209,6 +1209,17 @@ obj/test/posix-sched-state.exe: $(srcdir)/test/sched-state-fixture-src/main.c ob
 -include obj/test/sched-state-backend.d
 endif
 
+# Run real timer operations against controlled realtime and monotonic clocks.
+TEST_EXES += obj/test/posix-timer-clock.exe
+
+obj/test/timer-clock-backend.o: $(srcdir)/src/time/timer.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -Dclock_gettime=timer_fixture_clock_gettime -c -o $@ $<
+
+obj/test/posix-timer-clock.exe: $(srcdir)/test/timer-clock-fixture-src/main.c obj/test/timer-clock-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/timer-clock-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/timer-clock-backend.d
+
 # The native console probe is launched in an isolated console by the
 # Windows diagnostic harness, not by the normal test runner.
 obj/test/console-native.exe: $(srcdir)/test/console-native-fixture-src/main.c $(ALL_LIBS) | obj/test
