@@ -21,9 +21,9 @@
  * number. Every descriptor is rewritten to {spicule's thunk, module,
  * offset into the module's template}. Each thread has a vector of block
  * pointers, word 0 its capacity and word key + 1 module key's block,
- * allocated on the thread's first access by __darwin_tlv_slow() and only
+ * allocated on the thread's first access by darwin_tlv_slow() and only
  * ever written by its own thread: the main thread's is
- * __darwin_tlv_main_vec (the thunk recognizes the main thread by its TSD
+ * darwin_tlv_main_vec (the thunk recognizes the main thread by its TSD
  * base, so nothing libpthread or dyld put in that TSD is read), every
  * spicule thread's is DW_TSD_SLOT_TLV of its own TSD array (darwin/
  * tsd.h). The module table only grows; a larger copy replaces it and the
@@ -85,8 +85,8 @@ static struct tlv_module *tlv_modules;
 static unsigned long tlv_nmodules, tlv_capacity;
 
 /* Read by the thunk (darwin/<arch>/tlv_thunk.S). */
-void **__darwin_tlv_main_tsd;
-void *__darwin_tlv_main_vec;
+void **darwin_tlv_main_tsd __asm__("___darwin_tlv_main_tsd");
+void *darwin_tlv_main_vec __asm__("___darwin_tlv_main_vec");
 
 static void tlv_fatal(const char *what) __attribute__((noreturn, nonnull(1)));
 static _Noreturn void tlv_fatal(const char *what)
@@ -108,7 +108,7 @@ static void *tlv_map(size_t bytes)
 static void **own_vec_slot(void)
 {
 	void **tsd = __darwin_tsd_self();
-	return tsd == __darwin_tlv_main_tsd ? &__darwin_tlv_main_vec : &tsd[DW_TSD_SLOT_TLV];
+	return tsd == darwin_tlv_main_tsd ? &darwin_tlv_main_vec : &tsd[DW_TSD_SLOT_TLV];
 }
 
 /* Append a module; -1 when memory runs out. Called with dlopen()'s
@@ -184,7 +184,7 @@ int __darwin_tlv_init(void)
 	uint32_t c;
 	struct tlv_vector *vec;
 
-	__darwin_tlv_main_tsd = __darwin_tsd_self();
+	darwin_tlv_main_tsd = __darwin_tsd_self();
 	for (c = 0; c < mh->ncmds; c++) {
 		const struct dw_load_command *cmd = (const struct dw_load_command *)lc;
 		if (cmd->cmd == DW_LC_SEGMENT_64) {
@@ -220,7 +220,7 @@ int __darwin_tlv_init(void)
 	if (!vec) tlv_fatal("out of memory for the main thread's blocks");
 	vec->capacity = 1;
 	vec->blocks[0] = unsafe_assume_valid_pointer((void *)block);
-	__darwin_tlv_main_vec = vec;
+	darwin_tlv_main_vec = vec;
 	for (i = 0; i < img.ndesc; i++) {
 		img.descs[i].key = 0;
 		img.descs[i].thunk = (void *(*)(struct tlv_descriptor *))__darwin_tlv_get_addr;
@@ -268,8 +268,9 @@ void __darwin_tlv_unregister(long key)
  * argument and vector register preserved: allocate this thread's block
  * for d's module, growing its vector to hold it, with signals blocked so
  * a handler's own thread-local access cannot see the vector half-built. */
-void *__darwin_tlv_slow(struct tlv_descriptor *d) __attribute__((nonnull(1)));
-void *__darwin_tlv_slow(struct tlv_descriptor *d)
+void *darwin_tlv_slow(struct tlv_descriptor *d)
+	__asm__("___darwin_tlv_slow") __attribute__((nonnull(1)));
+void *darwin_tlv_slow(struct tlv_descriptor *d)
 {
 	unsigned long key = d->key;
 	unsigned long n = __atomic_load_n(&tlv_nmodules, __ATOMIC_ACQUIRE);
@@ -315,7 +316,7 @@ void __darwin_tlv_thread_exit(void)
 	void **tsd = __darwin_tsd_self();
 	struct tlv_vector *vec;
 	unsigned long cap, k;
-	if (tsd == __darwin_tlv_main_tsd) return;
+	if (tsd == darwin_tlv_main_tsd) return;
 	vec = tsd[DW_TSD_SLOT_TLV];
 	if (!vec) return;
 	tsd[DW_TSD_SLOT_TLV] = 0;
