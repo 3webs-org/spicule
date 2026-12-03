@@ -1005,6 +1005,8 @@ int __raise_internal_info(int, const void *)
 #ifdef __linux__
 void __sig_dispatch_kernel(int, const void *)
     SPICULE_REQUIRES(__spicule_sig_lock_token);
+#endif
+#if defined(__linux__) || defined(__APPLE__)
 void __sig_sync_timer_delivery(int sig);
 #endif
 int __sig_queue_process_info(int, const void *);

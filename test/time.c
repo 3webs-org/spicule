@@ -1134,6 +1134,80 @@ int main(void)
 			CHECK(getitimer(999, &old) == -1 && errno == EINVAL);
 		}
 
+		/* An interval timer is not inherited across fork. All three
+		 * kinds must read as disarmed in the child. */
+		{
+			const struct itimerval armed = {{1, 0}, {60, 0}};
+			const struct itimerval disarmed = {0};
+			int kind, status = 0;
+			pid_t child;
+
+			for (kind = ITIMER_REAL; kind <= ITIMER_PROF; kind++)
+				CHECK(setitimer(kind, &armed, 0) == 0);
+			child = fork();
+			CHECK(child >= 0);
+			if (child == 0) {
+				for (kind = ITIMER_REAL; kind <= ITIMER_PROF; kind++) {
+					struct itimerval value;
+					if (getitimer(kind, &value) < 0 ||
+					    value.it_interval.tv_sec || value.it_interval.tv_usec ||
+					    value.it_value.tv_sec || value.it_value.tv_usec)
+						_exit(1);
+				}
+				_exit(0);
+			}
+			if (child > 0) {
+				CHECK(waitpid(child, &status, 0) == child);
+				CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+			}
+			for (kind = ITIMER_REAL; kind <= ITIMER_PROF; kind++)
+				CHECK(setitimer(kind, &disarmed, 0) == 0);
+		}
+
+#if defined(__APPLE__)
+		/* CPU-time timers interrupt computation without a blocking call. */
+		{
+			const int kinds[] = {ITIMER_VIRTUAL, ITIMER_PROF};
+			const int signals[] = {SIGVTALRM, SIGPROF};
+			const struct itimerval armed = {{0, 0}, {0, 30000}};
+			const struct itimerval disarmed = {0};
+			struct sigaction action = {0}, previous = {0};
+			struct timespec now = {0};
+			time_t deadline;
+
+			action.sa_handler = alarm_hit;
+			CHECK(sigemptyset(&action.sa_mask) == 0);
+			for (size_t kind = 0; kind < sizeof kinds / sizeof kinds[0]; kind++) {
+				CHECK(sigaction(signals[kind], &action, &previous) == 0);
+				alarm_hit_count = 0;
+				CHECK(setitimer(kinds[kind], &armed, 0) == 0);
+				CHECK(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
+				deadline = now.tv_sec + 4;
+				do {
+					for (volatile unsigned spin = 0; spin < 100000; spin++) {}
+					if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) break;
+				} while (!alarm_hit_count && now.tv_sec < deadline);
+				CHECK(alarm_hit_count == 1);
+				CHECK(setitimer(kinds[kind], &disarmed, 0) == 0);
+				CHECK(sigaction(signals[kind], &previous, 0) == 0);
+			}
+		}
+
+		/* alarm() and setitimer(ITIMER_REAL) address the same timer. */
+		{
+			const struct itimerval armed = {{0, 0}, {60, 0}};
+			struct itimerval value = {0};
+
+			CHECK(alarm(60) == 0);
+			CHECK(getitimer(ITIMER_REAL, &value) == 0);
+			CHECK(value.it_value.tv_sec > 0);
+			CHECK(setitimer(ITIMER_REAL, &armed, 0) == 0);
+			CHECK(alarm(0) > 0);
+			CHECK(getitimer(ITIMER_REAL, &value) == 0);
+			CHECK(value.it_value.tv_sec == 0 && value.it_value.tv_usec == 0);
+		}
+#endif
+
 		/* ualarm(): built directly on setitimer(ITIMER_REAL, ...) --
 		 * src/unistd/linux/plat_ualarm.c -- so this proves both its own
 		 * microsecond unit conversion and, again, real repeating

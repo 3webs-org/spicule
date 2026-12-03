@@ -331,6 +331,11 @@ struct dw_timeval {
 	int tv_usec;
 };
 
+struct dw_itimerval {
+	struct dw_timeval it_interval;
+	struct dw_timeval it_value;
+};
+
 struct dw_timespec {
 	long long tv_sec;
 	long tv_nsec;

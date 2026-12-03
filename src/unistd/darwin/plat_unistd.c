@@ -65,42 +65,6 @@ long long __plat_time_now(void)
 	return nt;
 }
 
-/* alarm() is the kernel's ITIMER_REAL: the kernel raises a real SIGALRM
- * at the due time, which reaches the library through the same real-signal
- * path as a kill() from another process (src/signal/darwin/plat_signal.c)
- * and so honours the emulated mask, the handler, or the default action.
- * `deliver` is the NT backend's APC route and is not needed here. A
- * forked child starts with no itimer, as fork() requires. */
-#define DW_ITIMER_REAL 0
-
-static int set_real_timer(long long ticks)
-{
-	struct dw_timeval it[2];
-	long long us = ticks > 0 ? (ticks + 9) / 10 : 0;
-	if (ticks > 0 && us == 0) us = 1;
-	it[0].tv_sec = 0;
-	it[0].tv_usec = 0;
-	it[1].tv_sec = us / 1000000LL;
-	it[1].tv_usec = (int)(us % 1000000LL);
-	return __k_setitimer(DW_ITIMER_REAL, it, 0) < 0 ? __darwin_fail() : 0;
-}
-
-int __plat_alarm_arm(long long due, unsigned long seq, __plat_alarm_fn deliver)
-{
-	long long left = due - __plat_time_now();
-	(void)seq; (void)deliver;
-	return set_real_timer(left > 0 ? left : 1);
-}
-
-void __plat_alarm_cancel(void)
-{
-	set_real_timer(0);
-}
-
-void __plat_alarm_reset_after_fork(void)
-{
-}
-
 pid_t __plat_getpid(void)
 {
 	return (pid_t)__k_getpid();
