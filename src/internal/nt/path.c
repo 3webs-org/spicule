@@ -95,16 +95,15 @@ static WCHAR *dos_from_posix(const char *path, size_t *wlen, int *trailing)
  * re-checks the object type with a handle-less attribute query. Only
  * rejects a trailing slash on something that positively exists and is
  * not a directory; leaves everything else to the real operation. */
-static int reject_if_not_dir(struct __ntpath *out)
+static int trailing_slash_error(const struct __ntpath *path)
+    __attribute__((nonnull(1)));
+static int trailing_slash_error(const struct __ntpath *path)
 {
+	OBJECT_ATTRIBUTES oa = path->oa;
 	FILE_BASIC_INFORMATION bi;
-	NTSTATUS st = NtQueryAttributesFile(&out->oa, &bi);
-	if (NT_SUCCESS(st) && !(bi.FileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-		__ntpath_free(out);
-		errno = ENOTDIR;
-		return -1;
-	}
-	return 0;
+	NTSTATUS status = NtQueryAttributesFile(&oa, &bi);
+	return NT_SUCCESS(status) && !(bi.FileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+		? ENOTDIR : 0;
 }
 
 /* Where __nt_prefix_error() may start truncating an NT path. A drive
@@ -131,7 +130,7 @@ static size_t nt_prefix_root(const UNICODE_STRING *nt)
  * there: the object manager answers both with STATUS_OBJECT_PATH_NOT_FOUND,
  * which maps to ENOENT (right for "not there", wrong for "exists but not
  * a directory"). So the prefix is checked here, the same way
- * reject_if_not_dir() checks the last component: a handle-less attribute
+ * trailing_slash_error() checks the last component: a handle-less attribute
  * query, verdict only when the answer is positive.
  *
  * The walk runs from the nearest ancestor outwards, so the first one that
@@ -160,21 +159,27 @@ static size_t nt_prefix_root(const UNICODE_STRING *nt)
  * reject openat(dirfd, "file/", ...) the way real NT does). The
  * dirfd-relative half of both checks is a real-Windows question, not a
  * Wine-testable one. */
-int __nt_prefix_error(const UNICODE_STRING *nt, HANDLE root)
+static int nt_prefix_error_span(const UNICODE_STRING *nt, HANDLE root,
+                                const unsigned char *buffer withtok(readable_span(bytes)),
+                                size_t bytes) __attribute__((nonnull(1, 3)));
+static int nt_prefix_error_span(const UNICODE_STRING *nt, HANDLE root,
+                                const unsigned char *buffer withtok(readable_span(bytes)),
+                                size_t bytes)
 {
 	FILE_BASIC_INFORMATION bi;
 	UNICODE_STRING cut = *nt;
 	OBJECT_ATTRIBUTES oa;
-	size_t floor = root ? 0 : nt_prefix_root(nt);
-	size_t i = nt->Length / sizeof(WCHAR);
-
-	if (i > 0xffffu / sizeof(WCHAR)) return 0;
+	size_t i = bytes;
+	size_t floor = root ? 0 : nt_prefix_root(nt) * sizeof(WCHAR);
 	InitializeObjectAttributes(&oa, &cut, OBJ_CASE_INSENSITIVE, root, 0);
-	while (i > floor) {
+	while (i > floor && i >= sizeof(WCHAR)) {
 		NTSTATUS st;
-		if (nt->Buffer[--i] != '\\') continue;
-		/* `i` starts at nt->Length / sizeof(WCHAR) and only decreases. */
-		cut.Length = (USHORT)(i * sizeof(WCHAR));
+
+		i -= sizeof(WCHAR);
+		if (i >= bytes || i + 1 >= bytes) return 0;
+		/* NT's WCHAR uses little-endian UTF-16 on all supported targets. */
+		if (buffer[i] != '\\' || buffer[i + 1] != 0) continue;
+		cut.Length = (USHORT)i;
 		st = NtQueryAttributesFile(&oa, &bi);
 		if (st == STATUS_REPARSE_POINT_NOT_RESOLVED) return ELOOP;
 		if (NT_SUCCESS(st)) {
@@ -200,22 +205,23 @@ int __nt_prefix_error(const UNICODE_STRING *nt, HANDLE root)
 	return 0;
 }
 
-/* The __ntpath-side wrapper: the same verdict, but freeing the path and
- * reporting it the way the rest of this file reports a failure. */
-static int reject_if_prefix_error(struct __ntpath *out, HANDLE root)
-    __attribute__((nonnull(1)));
-static int reject_if_prefix_error(struct __ntpath *out, HANDLE root)
+int __nt_prefix_error(const UNICODE_STRING *nt, HANDLE root)
 {
-	int error = __nt_prefix_error(&out->nt, root);
-	if (!error) return 0;
-	__ntpath_free(out);
-	errno = error;
-	return -1;
+	const unsigned char *buffer = (const unsigned char *)nt->Buffer;
+	size_t bytes = nt->Length;
+	if (!buffer || bytes > nt->MaximumLength || bytes % sizeof(WCHAR))
+		return 0;
+	/* A successful native conversion supplies a UNICODE_STRING whose
+	 * Length is the readable byte count, excluding the terminator.
+	 * Locally constructed paths set Length from their populated count. */
+	unsafe_assume_readable_span(buffer, bytes);
+	return nt_prefix_error_span(nt, root, buffer, bytes);
 }
 
 /* Defined below, next to normalize_rel(), which it uses. */
+out_on_success
 static int nt_path_over_max_path(const WCHAR *dos, size_t n, int *trailing,
-                                 struct __ntpath *out, ULONG attributes);
+                                 struct __ntpath *out out_only, ULONG attributes);
 
 /* NT can traverse directories even when their POSIX mode denies search
  * to all three permission classes. Apply that denial when a stored mode
@@ -260,9 +266,9 @@ int __nt_parent_denies_write(const struct __ntpath *path)
 	return prefix_denies_mode(&oa, DIRECTORY_WRITE_MODE);
 }
 
-static int reject_if_search_denied(struct __ntpath *out)
+static int reject_if_search_denied(const struct __ntpath *out)
     __attribute__((nonnull(1)));
-static int reject_if_search_denied(struct __ntpath *out)
+static int reject_if_search_denied(const struct __ntpath *out)
 {
 	UNICODE_STRING cut = out->nt;
 	OBJECT_ATTRIBUTES oa = out->oa;
@@ -280,9 +286,17 @@ static int reject_if_search_denied(struct __ntpath *out)
 	return 0;
 
 denied:
-	__ntpath_free(out);
-	errno = EACCES;
-	return -1;
+	return EACCES;
+}
+
+static int finished_path_error(const struct __ntpath *path, int overlay, int trailing)
+    __attribute__((nonnull(1)));
+static int finished_path_error(const struct __ntpath *path, int overlay, int trailing)
+{
+	int error = overlay ? reject_if_search_denied(path) : 0;
+	if (!error && trailing) error = trailing_slash_error(path);
+	if (!error) error = __nt_prefix_error(&path->nt, path->oa.RootDirectory);
+	return error;
 }
 
 static int directory_prefix_error(UNICODE_STRING *name, HANDLE root)
@@ -327,7 +341,8 @@ static int check_dos_directory(WCHAR *dos, size_t n)
 		    nt_path_over_max_path(dos, n, &trailing, &prefix, OBJ_CASE_INSENSITIVE) < 0)
 			return __set_errno_status(status);
 	}
-	result = directory_prefix_error(&prefix.nt, 0);
+	UNICODE_STRING name = prefix.nt;
+	result = directory_prefix_error(&name, 0);
 	__ntpath_free(&prefix);
 	if (result == ENOENT) {
 		/* A synthetic directory remains traversable when the native
@@ -368,10 +383,12 @@ static int check_dos_dot_prefixes(WCHAR *dos, size_t n)
 	return 0;
 }
 
-static int ntpath_impl(const char *path, struct __ntpath *out, ULONG attributes,
+out_on_success
+static int ntpath_impl(const char *path, struct __ntpath *out out_only, ULONG attributes,
 	int overlay)
 	__attribute__((nonnull(2)));
-static int ntpath_impl(const char *path, struct __ntpath *out, ULONG attributes, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+out_on_success
+static int ntpath_impl(const char *path, struct __ntpath *out out_only, ULONG attributes, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
                        int overlay)
 {
 	int vfs;
@@ -421,18 +438,19 @@ static int ntpath_impl(const char *path, struct __ntpath *out, ULONG attributes,
 			st == STATUS_NAME_TOO_LONG ? ENAMETOOLONG : ENOENT;
 		return -1;
 	}
-	if (overlay && reject_if_search_denied(out)) return -1;
-	if (trailing && reject_if_not_dir(out)) return -1;
-	if (reject_if_prefix_error(out, 0)) return -1;
+	int error = finished_path_error(out, overlay, trailing);
+	if (error) { __ntpath_free(out); errno = error; return -1; }
 	return 0;
 }
 
-int __ntpath(const char *path, struct __ntpath *out, ULONG attributes)
+out_on_success
+int __ntpath(const char *path, struct __ntpath *out out_only, ULONG attributes)
 {
 	return ntpath_impl(path, out, attributes, 1);
 }
 
-int __ntpath_native(const char *path, struct __ntpath *out, ULONG attributes)
+out_on_success
+int __ntpath_native(const char *path, struct __ntpath *out out_only, ULONG attributes)
 {
 	return ntpath_impl(path, out, attributes, 0);
 }
@@ -549,8 +567,9 @@ static int normalize_rel(WCHAR *w, size_t *np, int *trailing, HANDLE root)
  * Returns 0 with *out built (and *trailing possibly updated), or -1
  * without touching errno meaningfully -- the caller reports the Rtl's own
  * verdict in that case. */
+out_on_success
 static int nt_path_over_max_path(const WCHAR *dos, size_t n, int *trailing,
-                                 struct __ntpath *out, ULONG attributes)
+                                 struct __ntpath *out out_only, ULONG attributes)
 {
 	WCHAR cur[4096];
 	WCHAR *w = 0, *joined = 0;
@@ -638,10 +657,12 @@ static int nt_path_over_max_path(const WCHAR *dos, size_t n, int *trailing,
 	return 0;
 }
 
-static int ntpath_at_impl(int dirfd, const char *path, struct __ntpath *out,
+out_on_success
+static int ntpath_at_impl(int dirfd, const char *path, struct __ntpath *out out_only,
                           ULONG attributes, int overlay)
     __attribute__((nonnull(3)));
-static int ntpath_at_impl(int dirfd, const char *path, struct __ntpath *out,
+out_on_success
+static int ntpath_at_impl(int dirfd, const char *path, struct __ntpath *out out_only,
                           ULONG attributes, int overlay)
 {
 	int absolute;
@@ -746,30 +767,32 @@ static int ntpath_at_impl(int dirfd, const char *path, struct __ntpath *out,
 		out->buf = 0;      /* w is freed as dos */
 		out->dos = w;
 		InitializeObjectAttributes(&out->oa, &out->nt, attributes, f->h, 0);
-		if (overlay && reject_if_search_denied(out)) return -1;
-		if (trailing && reject_if_not_dir(out)) return -1;
-		/* Relative to RootDirectory: every component of this name is a
-		 * path prefix component, so the walk may truncate anywhere. */
-		if (reject_if_prefix_error(out, f->h)) return -1;
+		int error = finished_path_error(out, overlay, trailing);
+		if (error) { __ntpath_free(out); errno = error; return -1; }
 		return 0;
 	}
 }
 
-int __ntpath_at(int dirfd, const char *path, struct __ntpath *out, ULONG attributes)
+out_on_success
+int __ntpath_at(int dirfd, const char *path, struct __ntpath *out out_only, ULONG attributes)
 {
 	return ntpath_at_impl(dirfd, path, out, attributes, 1);
 }
 
-int __ntpath_at_native(int dirfd, const char *path, struct __ntpath *out, ULONG attributes)
+out_on_success
+int __ntpath_at_native(int dirfd, const char *path, struct __ntpath *out out_only, ULONG attributes)
 {
 	return ntpath_at_impl(dirfd, path, out, attributes, 0);
 }
 
-void __ntpath_free(struct __ntpath *p)
+void __ntpath_free(struct __ntpath *p consume(internal_heap_allocated))
 {
-	if (p->buf) RtlFreeHeap(__process_heap(), 0, p->buf);
-	if (p->dos) __free(p->dos);
-	p->buf = 0; p->dos = 0;
+	void *buf = p->buf;
+	WCHAR *dos = p->dos;
+	p->buf = 0;
+	p->dos = 0;
+	if (buf) RtlFreeHeap(__process_heap(), 0, buf);
+	if (dos) __free(dos);
 }
 
 // NOLINTEND(misc-include-cleaner)

@@ -177,7 +177,7 @@ unsigned __unicode_to_lower(unsigned cp) __attribute__((__pure__));
 struct __ntpath {
 	UNICODE_STRING nt;
 	OBJECT_ATTRIBUTES oa;
-	WCHAR *dos;            /* the DOS (Win32) form, for RtlDosSearchPath etc. */
+	WCHAR *dos withtok(internal_heap_allocated);            /* the DOS (Win32) form, for RtlDosSearchPath etc. */
 	void *buf;             /* RtlDosPathNameToNtPathName_U's allocation */
 };
 /* Translate a POSIX-ish path into NT form.  Forward slashes become
@@ -190,17 +190,22 @@ struct __ntpath {
  * UNICODE_STRING, calls it directly.  See src/internal/path.c for why
  * this is NOT the whole-path __US_MAX_WCHARS bound next to it. */
 int __name_too_long(const char *path);
-int __ntpath(const char *path, struct __ntpath *out, ULONG attributes)
+out_on_success
+int __ntpath(const char *path, struct __ntpath *out out_only, ULONG attributes)
     __attribute__((nonnull(2)));
-int __ntpath_native(const char *path, struct __ntpath *out, ULONG attributes)
+out_on_success
+int __ntpath_native(const char *path, struct __ntpath *out out_only, ULONG attributes)
     __attribute__((nonnull(2)));
 /* Like __ntpath but the path is relative to the directory handle dirfd
  * refers to (AT_FDCWD for the current directory). */
-int __ntpath_at(int dirfd, const char *path, struct __ntpath *out, ULONG attributes)
+out_on_success
+int __ntpath_at(int dirfd, const char *path, struct __ntpath *out out_only, ULONG attributes)
     __attribute__((nonnull(3)));
-int __ntpath_at_native(int dirfd, const char *path, struct __ntpath *out, ULONG attributes)
+out_on_success
+int __ntpath_at_native(int dirfd, const char *path, struct __ntpath *out out_only, ULONG attributes)
     __attribute__((nonnull(3)));
-void __ntpath_free(struct __ntpath *);
+void __ntpath_free(struct __ntpath *p consume(internal_heap_allocated))
+    __attribute__((nonnull(1)));
 /* Inspect an NT pathname's directory prefixes. A positively identified
  * non-directory or symlink loop returns ENOTDIR or ELOOP, respectively.
  * Return zero if the normal open should decide. This does not set errno. */
