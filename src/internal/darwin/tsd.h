@@ -41,9 +41,17 @@
 /* A value unique to the calling thread; for a thread spicule created, the
  * address of its TSD array. arm64 reads the array address itself
  * (TPIDRRO_EL0, CPU number in the low three bits), x86_64 reads slot 0. */
+#if defined(SPICULE_LINT)
+/* Model the unknown value written through the register output operand. */
+extern uintptr_t darwin_tsd_register_value(void);
+#endif
 static inline void **__darwin_tsd_self(void)
 {
+#if defined(SPICULE_LINT)
+	uintptr_t v = darwin_tsd_register_value();
+#else
 	uintptr_t v;
+#endif
 #if defined(__aarch64__)
 	__asm__ volatile("mrs %0, TPIDRRO_EL0" : "=r"(v));
 	v &= ~(uintptr_t)7;
