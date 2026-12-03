@@ -14,6 +14,28 @@
 #ifdef _WIN32
 static pthread_t clock_threads;
 static clockid_t last_clock_id = -1;
+static void (*clock_exit_hook)(clockid_t id);
+
+void __pthread_clock_set_exit_hook(void (*hook)(clockid_t))
+{
+	__plat_fast_lock();
+	clock_exit_hook = hook;
+	__plat_fast_unlock();
+}
+
+void __pthread_clock_finish(pthread_t thread)
+{
+	void (*hook)(clockid_t);
+	clockid_t id;
+
+	__plat_fast_lock();
+	id = thread->cpu_clock_id;
+	hook = clock_exit_hook;
+	__plat_fast_unlock();
+	/* The timer manager takes the signal lock before the registry lock. */
+	if (id && hook) hook(id);
+}
+
 
 void __pthread_clock_register(pthread_t thread)
 {

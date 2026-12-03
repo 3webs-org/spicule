@@ -988,6 +988,172 @@ static void test_posix_realtime_timer_thread_notification(void)
 	CHECK(timer_delete(timer) == 0);
 }
 
+#ifdef _WIN32
+static int timer_callback_seen(void)
+{
+	int value;
+
+	pthread_mutex_lock(&timer_callback_lock);
+	value = timer_callback_value;
+	pthread_mutex_unlock(&timer_callback_lock);
+	return value;
+}
+
+static long long elapsed_ns(const struct timespec *start, const struct timespec *now)
+{
+	return (now->tv_sec - start->tv_sec) * 1000000000LL +
+	       now->tv_nsec - start->tv_nsec;
+}
+
+static int burn_thread_cpu(long long nanoseconds)
+{
+	struct timespec cpu_start, cpu_now, wall_start, wall_now;
+
+	if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_start) ||
+	    clock_gettime(CLOCK_MONOTONIC, &wall_start)) return -1;
+	do {
+		for (volatile unsigned spin = 0; spin < 100000; spin++) {}
+		if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_now) ||
+		    clock_gettime(CLOCK_MONOTONIC, &wall_now)) return -1;
+		if (elapsed_ns(&cpu_start, &cpu_now) >= nanoseconds) return 0;
+	} while (elapsed_ns(&wall_start, &wall_now) < 4000000000LL);
+	return -1;
+}
+
+static void *burn_other_thread_cpu(void *argument)
+{
+	int *result = argument;
+	*result = burn_thread_cpu(150000000L);
+	return NULL;
+}
+
+static void test_thread_cpu_timer(void)
+{
+	struct sigevent event = {0};
+	const struct itimerspec schedule = {{0, 0}, {0, 100000000L}};
+	const struct timespec nap = {0, 250000000L}, wait = {0, 10000000L};
+	struct itimerspec remaining = {0};
+	timer_t timer;
+	pthread_t other;
+	int result, attempt, other_result = -1;
+
+	pthread_mutex_lock(&timer_callback_lock);
+	timer_callback_value = 0;
+	pthread_mutex_unlock(&timer_callback_lock);
+	event.sigev_notify = SIGEV_THREAD;
+	event.sigev_notify_function = record_timer_callback;
+	event.sigev_value.sival_int = 73;
+	result = timer_create(CLOCK_THREAD_CPUTIME_ID, &event, &timer);
+	CHECK(result == 0);
+	if (result) return;
+
+	CHECK(timer_settime(timer, 0, &schedule, 0) == 0);
+	CHECK(nanosleep(&nap, 0) == 0);
+	CHECK(timer_callback_seen() == 0);
+	result = pthread_create(&other, 0, burn_other_thread_cpu, &other_result);
+	CHECK(result == 0);
+	if (!result) {
+		CHECK(pthread_join(other, 0) == 0);
+		CHECK(other_result == 0);
+	}
+	CHECK(timer_callback_seen() == 0);
+	CHECK(timer_gettime(timer, &remaining) == 0);
+	CHECK(remaining.it_value.tv_sec == 0 && remaining.it_value.tv_nsec > 0);
+	CHECK(burn_thread_cpu(150000000L) == 0);
+	for (attempt = 0; attempt < 200 && !timer_callback_seen(); attempt++)
+		nanosleep(&wait, 0);
+
+	CHECK(timer_callback_seen() == 73);
+	CHECK(timer_gettime(timer, &remaining) == 0);
+	CHECK(remaining.it_value.tv_sec == 0 && remaining.it_value.tv_nsec == 0);
+	CHECK(timer_delete(timer) == 0);
+}
+
+struct exiting_timer {
+	timer_t id;
+	int result, signal;
+};
+
+static void *arm_cpu_timer_and_exit(void *argument)
+{
+	struct exiting_timer *timer = argument;
+	struct itimerspec schedule = {{1, 0}, {2, 0}};
+	struct sigevent event = {0};
+	clockid_t clock;
+
+	event.sigev_notify = SIGEV_NONE;
+	if (timer->signal) {
+		event.sigev_notify = SIGEV_SIGNAL;
+		event.sigev_signo = timer->signal;
+		event.sigev_value.sival_int = 79;
+		schedule = (struct itimerspec){{0, 0}, {0, 100000000L}};
+	}
+	timer->result = pthread_getcpuclockid(pthread_self(), &clock);
+	if (timer->result) return NULL;
+	timer->result = timer_create(clock, &event, &timer->id);
+	if (timer->result) return NULL;
+	timer->result = timer_settime(timer->id, 0, &schedule, 0);
+	if (!timer->result && timer->signal)
+		timer->result = burn_thread_cpu(150000000L);
+	if (timer->result) timer_delete(timer->id);
+	return NULL;
+}
+
+static void test_thread_cpu_timer_after_exit(void)
+{
+	const struct itimerspec schedule = {{0, 0}, {1, 0}};
+	struct itimerspec remaining = {0};
+	struct exiting_timer timer = {0};
+	pthread_t owner;
+	int result;
+
+	result = pthread_create(&owner, 0, arm_cpu_timer_and_exit, &timer);
+	CHECK(result == 0);
+	if (result) return;
+	result = pthread_join(owner, 0);
+	CHECK(result == 0);
+	CHECK(timer.result == 0);
+	if (result || timer.result) return;
+
+	CHECK(timer_gettime(timer.id, &remaining) == 0);
+	CHECK(remaining.it_interval.tv_sec == 0 && remaining.it_interval.tv_nsec == 0);
+	CHECK(remaining.it_value.tv_sec == 0 && remaining.it_value.tv_nsec == 0);
+	errno = 0;
+	CHECK(timer_settime(timer.id, 0, &schedule, 0) == -1 && errno == ESRCH);
+	errno = 0;
+	CHECK(timer_settime(timer.id, TIMER_ABSTIME, &schedule, 0) == -1 && errno == ESRCH);
+	CHECK(timer_delete(timer.id) == 0);
+}
+
+static void test_thread_cpu_timer_signal(void)
+{
+	const struct timespec timeout = {2, 0};
+	struct exiting_timer timer = {.signal = SIGUSR2};
+	sigset_t mask, previous;
+	siginfo_t signal = {0};
+	pthread_t owner;
+	int result;
+
+	CHECK(sigemptyset(&mask) == 0);
+	CHECK(sigaddset(&mask, timer.signal) == 0);
+	result = pthread_sigmask(SIG_BLOCK, &mask, &previous);
+	CHECK(result == 0);
+	if (result) return;
+	result = pthread_create(&owner, 0, arm_cpu_timer_and_exit, &timer);
+	CHECK(result == 0);
+	if (!result) {
+		CHECK(pthread_join(owner, 0) == 0);
+		CHECK(timer.result == 0);
+		if (!timer.result) {
+			CHECK(sigtimedwait(&mask, &signal, &timeout) == timer.signal);
+			CHECK(signal.si_code == SI_TIMER && signal.si_value.sival_int == 79);
+			CHECK(timer_delete(timer.id) == 0);
+		}
+	}
+	CHECK(pthread_sigmask(SIG_SETMASK, &previous, 0) == 0);
+}
+#endif
+
 /* ==================================================================
  * The missing half of <sched.h> -- .../functions/sched_getparam.html,
  * sched_getscheduler.html, sched_get_priority_max.html,
@@ -1065,7 +1231,14 @@ int main(void)
 	/* tools/test-policy.py --pedantic re-decides every case.  When a
 	 * missing interface arrives, its probe stops agreeing and the fence
 	 * has to be re-adjudicated against real behaviour. */
-	if (!SPICULE_TEST_POLICY_PROBE) test_posix_realtime_timer_thread_notification();
+	if (!SPICULE_TEST_POLICY_PROBE) {
+		test_posix_realtime_timer_thread_notification();
+#ifdef _WIN32
+		test_thread_cpu_timer();
+		test_thread_cpu_timer_after_exit();
+		test_thread_cpu_timer_signal();
+#endif
+	}
 	if (!fails) printf("posix-realtime: all tests passed\n");
 	return fails != 0;
 }

@@ -126,6 +126,9 @@ static void finish(struct __pthread *self, void *result)
 		cleanup->__routine(cleanup->__argument);
 	}
 	__pthread_run_specific_destructors(self);
+#ifdef _WIN32
+	__pthread_clock_finish(self);
+#endif
 	__plat_fast_lock();
 	self->result = result;
 	self->exited = 1;

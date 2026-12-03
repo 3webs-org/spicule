@@ -81,6 +81,7 @@ extern void (*__pthread_raise_early_signals)(struct __pthread *);
 /* The caller holds __plat_fast_lock() around registry updates. */
 void __pthread_clock_register(struct __pthread *) __attribute__((nonnull(1)));
 void __pthread_clock_retire(struct __pthread *) __attribute__((nonnull(1)));
+void __pthread_clock_finish(struct __pthread *) __attribute__((nonnull(1)));
 void __pthread_clock_reset_after_fork(struct __pthread *);
 #endif
 

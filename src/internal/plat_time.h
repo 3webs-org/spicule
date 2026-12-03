@@ -81,6 +81,8 @@ int __plat_process_cpu_ticks(long long *kernel, long long *user)
 /* Query the current or a registered live pthread's CPU time in 100ns ticks. */
 int __pthread_clock_cpu_ticks(clockid_t id, long long *kernel, long long *user)
     __attribute__((nonnull(2, 3)));
+/* Let the timer manager sample an exiting thread before its clock retires. */
+void __pthread_clock_set_exit_hook(void (*hook)(clockid_t id));
 #endif
 
 /* Start timer.c's per-process manager thread, which runs `loop` (a
