@@ -149,8 +149,8 @@ FILES="
 #   - src/malloc/crt_alloc.c: __malloc()/__free() -- linux_build_environ()
 #   - src/math/fenv.c: __fenv_init() -- crt1.c's own call
 #   - src/signal/signal.c + src/signal/linux/{plat_signal.c,sigdelivery.c}
-#     + src/signal/aarch64/altstack.S + arch/aarch64/src/
-#     sigreturn_trampoline.S: __signal_init() -- crt1.c's own call, and
+#     + src/signal/aarch64/altstack.S + the Linux signal restorer:
+#     __signal_init() -- crt1.c's own call, and
 #     its real Linux/aarch64 Tier-2 fault-handler/cross-process-delivery
 #     dependency closure (SA_ONSTACK's altstack switch, the rt_sigaction
 #     SA_RESTORER trampoline)
