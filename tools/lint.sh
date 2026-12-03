@@ -151,6 +151,7 @@
 # Usage:
 #   tools/lint.sh                 run every stage
 #   tools/lint.sh warn analyze    run only the named stages
+#   tools/lint.sh --check-source-census  check default backend selection
 #
 # Tool versions matter, and have caught this project out three times: a
 # green local run is not a green CI run if the versions differ.  CI (see
@@ -2482,6 +2483,29 @@ stage_loopcond() {
 	[ "$analyzed" -gt 0 ] || return 1
 	return $any
 }
+
+# Exercise the same default targets and source selector used by the lint
+# stages without starting an analyzer. Each supported target should see
+# only its own platform's thread backend.
+if [ "${1:-}" = --check-source-census ]; then
+	for target_platform in aarch64:linux i386:nt x86_64:nt \
+	                       aarch64-darwin:darwin x86_64-darwin:darwin; do
+		target=${target_platform%:*}
+		platform=${target_platform#*:}
+		case " $LINT_ARCHS " in
+		*" $target "*) ;;
+		*) note "source census: missing lint target $target"; exit 1 ;;
+		esac
+		expected=src/thread/$platform/plat_thread.c
+		actual=$(sources_for "$target" | grep '^src/thread/[^/]*/plat_thread[.]c$')
+		if [ "$actual" != "$expected" ]; then
+			note "source census: $target expected $expected, found ${actual:-no backend}"
+			exit 1
+		fi
+	done
+	note "source census: all five lint targets select their platform backend"
+	exit 0
+fi
 
 requested_stages=${*:-warn analyze cppcheck shell fallible locks lockset reentrancy variadic signals abizeroinit initproof errno purity ownership undefined unreferenced widthmod loopcond}
 stages=
