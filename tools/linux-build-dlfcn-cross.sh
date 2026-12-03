@@ -129,6 +129,7 @@ FILES="
 	src/unistd/ids.c
 	src/unistd/linux/plat_unistd.c
 	src/signal/signal.c
+	fuzz/linux_pilot_timer_stub.c
 	src/signal/linux/sigdelivery.c
 	src/signal/linux/plat_signal.c
 	src/signal/$arch/altstack.S
