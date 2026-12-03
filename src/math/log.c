@@ -7,8 +7,16 @@
 #include <math.h>
 #include "ldbl_math.h"
 
+#if defined(__riscv)
+/* The binary64 implementation needs binary64 constants. Narrowing a
+ * binary128 constant at runtime through RV64 libgcc raises FE_INEXACT,
+ * even for inputs that should raise only FE_DIVBYZERO. */
+static const double ln2 = 0x1.62e42fefa39efp-1;
+static const double lg2 = 0x1.34413509f79ffp-2;
+#else
 static const long double ln2 = 0.69314718055994530941723212145818L;
 static const long double lg2 = 0.30102999566398119521373889472449L;
+#endif
 
 long double logl(long double x)
 {
