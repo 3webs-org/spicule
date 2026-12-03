@@ -1154,6 +1154,26 @@ static int pending_timer_index(int timerid)
 	return -1;
 }
 
+#ifdef _WIN32
+void __sig_queue_itimer_alarm(void)
+{
+	siginfo_t info = {0};
+	if (sigismember(&process_pending.set, SIGALRM)) return;
+	if (process_pending.ordinary_count < SIGQUEUE_MAX) {
+		info.si_signo = SIGALRM;
+		info.si_code = SI_KERNEL;
+		append_pending_to(&process_pending, &info, 0);
+	} else {
+		/* A standard alarm still becomes pending when the sigqueue
+		 * payload budget is full. The bit-only fallback is consumed
+		 * by take_pending_signal_from(). */
+		sigaddset(&process_pending.set, SIGALRM);
+		notify_signal_waiters();
+		__sig_notify_delivery();
+	}
+}
+#endif
+
 void __sig_queue_timer_signal(const void *data)
 {
 	const siginfo_t *si = data;

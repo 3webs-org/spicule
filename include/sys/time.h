@@ -27,14 +27,10 @@ struct itimerval {
 	struct timeval it_value;
 };
 
-int getitimer (int, struct itimerval *);  /* undefined-ok: an interval timer
-	is defined by its repeat, and SIGALRM on NT arrives through an APC that
-	only runs while the thread is in an alertable wait, so expiries a
-	computing thread missed coalesce instead of queueing.
-	ITIMER_VIRTUAL/ITIMER_PROF need CPU-time signals this platform has no
-	scheduler tick to generate either. Linux and Darwin define these over
-	their kernel interval timers. */
-int setitimer (int, const struct itimerval *__restrict, struct itimerval *__restrict);  /* undefined-ok: see getitimer */
+/* Linux and Darwin use the kernel interval timers. NT implements the
+ * process-wide ITIMER_REAL timer; CPU-time interval timers return ENOTSUP. */
+int getitimer (int, struct itimerval *);
+int setitimer (int, const struct itimerval *__restrict, struct itimerval *__restrict);
 int utimes (const char *, const struct timeval [2]);
 
 #if defined(_GNU_SOURCE) || defined(_BSD_SOURCE)

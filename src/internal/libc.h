@@ -1175,6 +1175,9 @@ int __sig_disposition_is_default(int sig)
 int __sig_consume_child_stop(int pid);
 void __sigchld_job_control(struct __child *, int sig);
 void __sig_pending_reset_after_fork(void);
+#ifdef _WIN32
+void __sig_queue_itimer_alarm(void) SPICULE_REQUIRES(__spicule_sig_lock_token);
+#endif
 void __sig_queue_timer_signal(const void *info) __attribute__((nonnull(1)))
     SPICULE_REQUIRES(__spicule_sig_lock_token);
 void __sig_discard_timer_signal(int timerid)

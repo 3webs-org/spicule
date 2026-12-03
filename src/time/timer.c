@@ -17,6 +17,11 @@
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
 #include <time.h>
+#ifdef _WIN32
+#include <sys/time.h>
+#include <unistd.h>
+#include "plat_unistd.h"
+#endif
 #include <signal.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -57,6 +62,16 @@ struct timer_notification {
 static struct posix_timer timers[TIMER_MAX] SPICULE_GUARDED_BY(__spicule_sig_lock_token);
 static int manager_started SPICULE_GUARDED_BY(__spicule_sig_lock_token);
 static __plat_handle_t manager_wake SPICULE_GUARDED_BY(__spicule_sig_lock_token);
+
+#ifdef _WIN32
+/* alarm() and ITIMER_REAL share one schedule. Preserve alarm()'s APC
+ * wake of alertable waits, including waits not registered for the
+ * process queue. setitimer()/ualarm() use the signal manager. */
+static struct posix_timer real_timer SPICULE_GUARDED_BY(__spicule_sig_lock_token) =
+    { .clock = CLOCK_MONOTONIC };
+static int real_timer_apc SPICULE_GUARDED_BY(__spicule_sig_lock_token);
+static unsigned long real_timer_generation SPICULE_GUARDED_BY(__spicule_sig_lock_token);
+#endif
 
 static int clock_supported(clockid_t clock)
 {
@@ -218,6 +233,25 @@ static long long timer_expire(struct posix_timer *timer, long long now)
 	return expirations;
 }
 
+#ifdef _WIN32
+static void real_timer_expire(long long now) SPICULE_REQUIRES(__spicule_sig_lock_token);
+static void real_timer_expire(long long now)
+{
+	if (timer_expire(&real_timer, now)) __sig_queue_itimer_alarm();
+}
+
+static void real_alarm_apc(unsigned long generation)
+{
+	__sig_lock();
+	/* NtSetTimer can queue an APC that cannot be withdrawn by cancel. */
+	if (real_timer_apc && real_timer.due && generation == real_timer_generation) {
+		real_timer.due = 0;
+		__raise_internal(SIGALRM);
+	}
+	__sig_unlock();
+}
+#endif
+
 /* Called under the signal lock before a wait or handler accepts the
  * notification. Include expirations the manager has not yet polled. */
 int __timer_accept_signal(int timerid, int signo, int overrun)
@@ -302,6 +336,15 @@ static void timer_manager(void)
 #endif
 			if (!nearest || left < nearest) nearest = left;
 		}
+#ifdef _WIN32
+		if (!real_timer_apc && real_timer.due) {
+			long long now = timer_clock_ticks(&real_timer);
+			long long left;
+			real_timer_expire(now);
+			left = real_timer.due ? real_timer.due - now : 0;
+			if (left && (!nearest || left < nearest)) nearest = left;
+		}
+#endif
 		wake = manager_wake;
 		__sig_unlock();
 		/* Creating a pthread can acquire the signal lock. Recheck deadlines
@@ -521,6 +564,139 @@ int timer_delete(timer_t id)
 	return 0;
 }
 
+#ifdef _WIN32
+static int real_timer_kind(int which)
+{
+	if (which == ITIMER_REAL) return 1;
+	errno = which == ITIMER_VIRTUAL || which == ITIMER_PROF ? ENOTSUP : EINVAL;
+	return 0;
+}
+
+static int timevals_valid(const struct timeval *value)
+{
+	return value->tv_sec >= 0 && value->tv_usec >= 0 && value->tv_usec < 1000000;
+}
+
+static int timeval_ticks(const struct timeval *value, long long *ticks)
+{
+	long long subsecond = value->tv_usec * 10;
+	if (value->tv_sec > (INT64_MAX - subsecond) / __TICKS_PER_SEC) return 0;
+	*ticks = value->tv_sec * __TICKS_PER_SEC + subsecond;
+	return 1;
+}
+
+static void ticks_timeval(long long ticks, struct timeval *value)
+{
+	long long us = ticks / 10 + (ticks % 10 != 0);
+	value->tv_sec = us / 1000000;
+	value->tv_usec = us % 1000000;
+}
+
+static long long real_timer_now(void) SPICULE_REQUIRES(__spicule_sig_lock_token);
+static long long real_timer_now(void)
+{
+	return real_timer_apc ? __plat_time_now() : timer_clock_ticks(&real_timer);
+}
+
+static long long real_timer_remaining(long long now)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+static long long real_timer_remaining(long long now)
+{
+	return real_timer.due > now ? real_timer.due - now : 0;
+}
+
+static void real_timer_value(long long now, struct itimerval *out)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+static void real_timer_value(long long now, struct itimerval *out)
+{
+	ticks_timeval(real_timer_remaining(now), &out->it_value);
+	ticks_timeval(real_timer.interval, &out->it_interval);
+}
+
+int getitimer(int which, struct itimerval *value)
+{
+	long long now;
+	if (!real_timer_kind(which)) return -1;
+	if (!value) { errno = EFAULT; return -1; }
+	__sig_lock();
+	now = real_timer_now();
+	if (!real_timer_apc) real_timer_expire(now);
+	real_timer_value(now, value);
+	__sig_unlock();
+	return 0;
+}
+
+int setitimer(int which, const struct itimerval *restrict value,
+              struct itimerval *restrict old)
+{
+	long long now, old_now, first, interval;
+	if (!real_timer_kind(which)) return -1;
+	if (!value) { errno = EFAULT; return -1; }
+	if (!timevals_valid(&value->it_value) || !timevals_valid(&value->it_interval)) {
+		errno = EINVAL;
+		return -1;
+	}
+	if (!timeval_ticks(&value->it_value, &first) ||
+	    !timeval_ticks(&value->it_interval, &interval)) {
+		errno = EOVERFLOW;
+		return -1;
+	}
+
+	__sig_lock();
+	now = timer_clock_ticks(&real_timer);
+	if (first > INT64_MAX - now) {
+		__sig_unlock();
+		errno = EOVERFLOW;
+		return -1;
+	}
+	if (first && start_manager() < 0) { __sig_unlock(); return -1; }
+
+	/* Once the replacement is viable, account for any expiration that
+	 * occurred before the change and publish the new schedule atomically. */
+	old_now = real_timer_apc ? __plat_time_now() : now;
+	real_timer_expire(old_now);
+	if (old) real_timer_value(old_now, old);
+	if (real_timer_apc) __plat_alarm_cancel();
+	++real_timer_generation;
+	real_timer_apc = 0;
+	real_timer.interval = interval;
+	real_timer.due = first ? now + first : 0;
+	if (manager_wake) __plat_timer_wake(manager_wake);
+	__sig_unlock();
+	return 0;
+}
+
+unsigned alarm(unsigned seconds)
+{
+	long long now, old_now, old_seconds, remaining;
+	unsigned long generation;
+
+	__sig_lock();
+	old_now = real_timer_now();
+	real_timer_expire(old_now);
+	remaining = real_timer_remaining(old_now);
+	old_seconds = remaining / __TICKS_PER_SEC + (remaining % __TICKS_PER_SEC != 0);
+	generation = real_timer_generation + 1;
+	if (seconds) {
+		now = __plat_time_now() + (long long)seconds * __TICKS_PER_SEC;
+		if (__plat_alarm_arm(now, generation, real_alarm_apc) < 0) {
+			__sig_unlock();
+			return old_seconds > UINT_MAX ? UINT_MAX : (unsigned)old_seconds;
+		}
+	} else {
+		if (real_timer_apc) __plat_alarm_cancel();
+		now = 0;
+	}
+	real_timer_generation = generation;
+	real_timer_apc = seconds != 0;
+	real_timer.interval = 0;
+	real_timer.due = now;
+	if (manager_wake) __plat_timer_wake(manager_wake);
+	__sig_unlock();
+	return old_seconds > UINT_MAX ? UINT_MAX : (unsigned)old_seconds;
+}
+#endif
+
 /* Only the calling thread survived the fork, and the child has not
  * initialized its new signal lock or started any service thread. */
 void __timer_reinit_after_fork(void) SPICULE_NO_THREAD_SAFETY_ANALYSIS;
@@ -529,6 +705,12 @@ void __timer_reinit_after_fork(void)
 	memset(timers, 0, sizeof timers);
 	manager_started = 0;
 	manager_wake = __PLAT_HANDLE_NULL;
+#ifdef _WIN32
+	real_timer = (struct posix_timer){ .clock = CLOCK_MONOTONIC };
+	real_timer_apc = 0;
+	++real_timer_generation;
+	__plat_alarm_reset_after_fork();
+#endif
 }
 
 // NOLINTEND(misc-include-cleaner)

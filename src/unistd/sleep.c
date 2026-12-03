@@ -3,10 +3,9 @@
  *
  * Sleeping, and the one alarm clock.
  *
- * alarm() is a real NT waitable timer (NtCreateTimer/NtSetTimer/
- * NtCancelTimer); expiry queues a user APC that calls
- * __raise_internal(SIGALRM), the same in-process delivery path raise()
- * and abort() use.
+ * On NT, timer.c's shared ITIMER_REAL state lets alarm() arm a native
+ * waitable timer. Its expiry queues a user APC that calls
+ * __raise_internal(SIGALRM), the same delivery path raise() uses.
  *
  * NT only runs a queued APC when the target thread is in an *alertable*
  * wait -- there's no way to interrupt a running thread. sleep(),
@@ -38,7 +37,7 @@
 #include "libc.h"
 #include "plat_unistd.h"
 
-#if !defined(__APPLE__) || defined(_SPICULE_NATIVE_BUILD)
+#if defined(__linux__) || defined(_SPICULE_NATIVE_BUILD)
 /* Absolute time (see __plat_time_now()) the pending SIGALRM is due; 0
  * means no request. */
 static long long alarm_due;
@@ -131,7 +130,7 @@ void __alarm_reset_after_fork(void)
 #else
 void __alarm_reset_after_fork(void)
 {
-	/* Darwin resets its kernel interval timers on fork. */
+	/* Darwin's kernel or the NT timer service resets interval timers. */
 }
 #endif
 
