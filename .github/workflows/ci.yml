@@ -155,11 +155,11 @@ jobs:
       - name: Configure
         if: matrix.arch == 'aarch64'
         run: >-
-          nix develop --command ./configure --platform=linux CC=clang
+          nix develop --fallback --command ./configure --platform=linux CC=clang
           CFLAGS="-fno-stack-protector -mno-outline-atomics"
       - name: Build library and CRT
         if: matrix.arch == 'aarch64'
-        run: nix develop --command make -j"$(nproc)"
+        run: nix develop --fallback --command make -j"$(nproc)"
       - name: Run native Linux build suites
         if: matrix.arch == 'aarch64'
         env:
@@ -175,14 +175,14 @@ jobs:
             case "$script" in
               *-cross.sh) continue ;;
             esac
-            nix develop --command "$script"
+            nix develop --fallback --command "$script"
           done
       - name: Run Linux backend integration tests
         if: matrix.arch == 'aarch64'
         run: |
-          nix develop --command make -j"$(nproc)" obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe \
+          nix develop --fallback --command make -j"$(nproc)" obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe \
             obj/test/posix-signal-thread-wait.exe obj/test/posix-select-signal.exe
-          nix develop --command python3 tools/run-tests.py --runner env --timeout 120 --profile runtime=linux --profile target_arch=aarch64 \
+          nix develop --fallback --command python3 tools/run-tests.py --runner env --timeout 120 --profile runtime=linux --profile target_arch=aarch64 \
             obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe \
             obj/test/posix-signal-thread-wait.exe obj/test/posix-select-signal.exe
       - name: Build and run the x86 CRT
@@ -190,7 +190,7 @@ jobs:
         env:
           SPICULE_QEMU_X86_64: env
           SPICULE_QEMU_I386: env
-        run: nix develop --command tools/linux-build-crt-cross.sh ${{ matrix.arch }}
+        run: nix develop --fallback --command tools/linux-build-crt-cross.sh ${{ matrix.arch }}
       - name: Run x86 Linux signal waiter and select integration tests
         if: matrix.arch != 'aarch64'
         env:
@@ -211,7 +211,7 @@ jobs:
         if: matrix.arch == 'x86_64'
         env:
           SPICULE_QEMU_X86_64: env
-        run: nix develop --command tools/linux-build-dlfcn-cross.sh x86_64
+        run: nix develop --fallback --command tools/linux-build-dlfcn-cross.sh x86_64
 
   # Every row produces the exact PE files consumed by its matching native
   # Windows runner below, including arm64 rather than treating that row as a
@@ -553,7 +553,7 @@ jobs:
       # under test) still comes from the pinned setup-tinycc action
       # above either way.
       - name: Link every declared symbol
-        run: nix develop --command make -j"$(nproc)" linkcheck
+        run: nix develop --fallback --command make -j"$(nproc)" linkcheck
 
   # hdr-hygiene.sh sweeps both arches itself; the $(GENH) prerequisite just
   # needs *a* configured arch to exist.
@@ -769,7 +769,7 @@ jobs:
         # difference between a stated intent and a lucky one.
         env:
           TEST_PROFILE: capability.overcommit=yes
-        run: nix develop --command make ARCH=x86_64 asan
+        run: nix develop --fallback --command make ARCH=x86_64 asan
       - name: Upload failing test output
         if: failure()
         uses: actions/upload-artifact@v7
