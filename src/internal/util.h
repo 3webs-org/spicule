@@ -74,6 +74,7 @@ withtok(null_terminated)
 static inline const char *__util_str_from(const char *s withtok(null_terminated),
                                           size_t k)
     __attribute__((nonnull(1), returns_nonnull));
+withtok(null_terminated)
 static inline const char *__util_str_from(const char *s withtok(null_terminated),
                                           size_t k)
 {

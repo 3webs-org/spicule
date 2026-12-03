@@ -750,6 +750,7 @@ failed:
 withtok(heap_allocated)
 static char *dup_rest_of_line(struct parser *ps)
 	__attribute__((nonnull(1)));
+withtok(heap_allocated)
 static char *dup_rest_of_line(struct parser *ps)
 {
 	const char *start;
@@ -775,6 +776,7 @@ static char *dup_rest_of_line(struct parser *ps)
 withtok(heap_allocated)
 static char *dup_label(struct parser *ps)
 	__attribute__((nonnull(1)));
+withtok(heap_allocated)
 static char *dup_label(struct parser *ps)
 {
 	const char *start;
