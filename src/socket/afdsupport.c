@@ -94,7 +94,8 @@ void __afd_build_open_ea_for(int shape, int socktype, void *buf)
 {
 	FILE_FULL_EA_INFORMATION *ea = (FILE_FULL_EA_INFORMATION *)buf;
 	unsigned long hdr = afd_shape_header(shape);
-	const WCHAR *transport = afd_transport_for(socktype);
+	/* The source is an immutable static name, separate from the packet. */
+	const WCHAR *restrict transport = afd_transport_for(socktype);
 	void *value;
 
 	unsafe_assume_writable_span(buf, __afd_open_ea_size_for(shape));

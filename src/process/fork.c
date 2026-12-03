@@ -173,15 +173,6 @@ static pid_t fork_impl(int run_handlers)
 #endif
 	if (run_handlers) __stdio_fork_prepare();
 	rc = __plat_process_fork(&r);
-	if (rc != __PLAT_FORK_CHILD) {
-		int saved_errno = errno;
-		if (run_handlers) __stdio_fork_parent();
-#if defined(__linux__)
-		__sig_unlock();
-#endif
-		errno = saved_errno;
-	}
-
 	if (rc == __PLAT_FORK_CHILD) {
 		/* The child: this call is returning a second time, in a thread
 		 * the kernel built by copying the one that called it. Almost
@@ -238,6 +229,15 @@ static pid_t fork_impl(int run_handlers)
 #endif
 		if (run_handlers) __pthread_atfork_child();
 		return 0;
+	}
+
+	{
+		int saved_errno = errno;
+		if (run_handlers) __stdio_fork_parent();
+#if defined(__linux__)
+		__sig_unlock();
+#endif
+		errno = saved_errno;
 	}
 
 	mark_children_inheritable(0);

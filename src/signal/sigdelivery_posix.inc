@@ -132,6 +132,9 @@ void __sig_delivery_init(void)
 }
 
 void __sig_delivery_reinit_after_fork(void)
+#ifdef __linux__
+    SPICULE_NO_THREAD_SAFETY_ANALYSIS /* replaces the raw semaphore */
+#endif
 {
 	wake_event = __PLAT_HANDLE_NULL;
 	lock_sem = __PLAT_HANDLE_NULL;

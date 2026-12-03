@@ -59,9 +59,10 @@ int __dirstream_next(DIR *dp, struct __dirent_raw *out)
 	}
 }
 
-static int make_real(DIR *dp, const struct __dirent_raw *r, struct dirent *out)
+/* The raw entry is a local in fill(), separate from the output. */
+static int make_real(DIR *dp, const struct __dirent_raw *r, struct dirent *restrict out)
     __attribute__((nonnull(1, 2, 3)));
-static int make_real(DIR *dp, const struct __dirent_raw *r, struct dirent *out)
+static int make_real(DIR *dp, const struct __dirent_raw *r, struct dirent *restrict out)
 {
 	memset(out, 0, sizeof *out);
 	out->d_ino = r->ino;

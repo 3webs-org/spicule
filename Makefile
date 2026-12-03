@@ -1171,6 +1171,17 @@ test-exes: $(TEST_EXES)
 
 .PHONY: test-exes
 
+ifeq ($(PLATFORM),darwin)
+obj/controls/stdio-lock: $(srcdir)/tools/stdio-lock-control.c $(srcdir)/src/stdio/stdio_impl.h $(ALL_LIBS)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS_C99FSE) $(CFLAGS_AUTO) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(PROG_CRT) $< -Llib $(PROG_LIBS)
+
+check-stdio-lock-safety: obj/controls/stdio-lock
+	./obj/controls/stdio-lock
+
+.PHONY: check-stdio-lock-safety
+endif
+
 .PHONY: print-policy-test-sources
 print-policy-test-sources:
 	@printf '%s\n' $(TEST_SRCS)
@@ -1182,10 +1193,13 @@ endif
 ifneq ($(DELAY_ALL),yes)
 	@echo "NA delayall.exe (this \$$(CC) has no -Wl,--delay-all support -- see configure's probe)"
 endif
-	@$(srcdir)/tools/test-policy.py check --profile runtime=wine $(foreach profile,$(TEST_PROFILE),--profile $(profile))
-	@$(srcdir)/tools/run-tests.py --runner "$(WINE)" \
-		--profile runtime=wine --profile target_arch=$(ARCH) \
-		--profile kernel32=$(KERNEL32) $(TEST_RUN)
+	@status=0; \
+		$(srcdir)/tools/test-policy.py check --profile runtime=wine \
+			$(foreach profile,$(TEST_PROFILE),--profile $(profile)) || status=1; \
+		$(srcdir)/tools/run-tests.py --runner "$(WINE)" \
+			--profile runtime=wine --profile target_arch=$(ARCH) \
+			--profile kernel32=$(KERNEL32) $(TEST_RUN) || status=1; \
+		exit $$status
 
 # Probe every source-level disposition independently.  Pedantic validates
 # that BUG still compiles and fails and that UNIMPL still fails to link;

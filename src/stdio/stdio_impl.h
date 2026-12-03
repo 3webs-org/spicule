@@ -169,6 +169,11 @@ void __stdio_unlock(void *stream);
 	return result; \
 } while (0)
 
+static inline int flush_stream(FILE *f)
+{
+	STDIO_LOCKED_RETURN(int, f, __fflush_locked(f) < 0 ? EOF : 0);
+}
+
 /* Register a dynamic stream once all fields needed by fflush are ready. */
 void __stdio_register(FILE *f);
 int __stdio_flush_all(int include_stdin);

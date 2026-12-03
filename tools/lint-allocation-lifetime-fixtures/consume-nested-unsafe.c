@@ -11,3 +11,16 @@ void macro_free_forgets_body(struct macro *m consume(heap_allocated))
 	free(m->name);
 	m->name = 0;
 } /* allocation-lifetime-expect: nested owning field body.v neither released nor nulled */
+
+/* Releasing the field does not discharge the struct's own allocation. */
+tokdef leaked_record_allocated
+	dynamic_storage
+	implemented_by(heap_allocated);
+struct leaked_record { void *field withtok(heap_allocated); };
+void leaked_record_free(struct leaked_record *record
+	consume(leaked_record_allocated) consume_allocation)
+{
+	if (!record) return;
+	free(record->field);
+	record->field = 0;
+} /* allocation-lifetime-expect: struct allocation was not released */

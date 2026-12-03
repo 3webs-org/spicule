@@ -97,3 +97,22 @@ void *ternary_dereference_is_not_multiplication(size_t *out_size)
 {
 	return malloc(*out_size ? *out_size : 1);
 }
+
+int __util_array_capacity(size_t, size_t, size_t, size_t, size_t, size_t *);
+int __util_size_add(size_t, size_t, size_t *);
+void *xrealloc(void *, size_t);
+
+int checked_capacity_input(size_t n, size_t *out)
+{
+	size_t with_terminator;
+	if (!__util_size_add(n, 1, &with_terminator)) return 0;
+	return __util_array_capacity(16, 0, with_terminator, 16, 1, out);
+}
+
+void *checked_wrapper_input(void *p, size_t used, size_t extra)
+{
+	size_t bytes;
+	if (!__util_size_add(used, extra, &bytes) ||
+	    !__util_size_add(bytes, 1, &bytes)) return 0;
+	return xrealloc(p, bytes);
+}
