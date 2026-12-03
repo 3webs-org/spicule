@@ -369,6 +369,11 @@ jobs:
     needs: [build-toolchain, build-wine]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [1, 2, 3, 4]
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
     # comment on the `linux-builds` job above.
@@ -391,6 +396,9 @@ jobs:
       - name: Check runner invariants
         run: ./tools/posix-opts.py selftest
       - name: Run buildable Open POSIX Test Suite cases
+        env:
+          OPTSRUN_SHARD_INDEX: ${{ matrix.shard }}
+          OPTSRUN_SHARD_COUNT: "4"
         run: make posix-optsrun-pedantic
 
   windows-test:

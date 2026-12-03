@@ -355,6 +355,12 @@ def accepted(mode: str, result: CaseResult) -> bool:
     return policy_accepts(mode, result.disposition, result.built, observation)
 
 
+def shard_cases(cases: list[str], index: int, count: int) -> list[str]:
+    if not 1 <= index <= count <= len(cases):
+        raise RuntimeError(f"invalid shard {index}/{count} for {len(cases)} cases")
+    return cases[index - 1::count]
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", nargs="?", default="normal",
@@ -375,6 +381,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--attempts", type=int,
                         default=int(os.environ.get("OPTSRUN_ATTEMPTS", "3")))
     parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument("--shard", nargs=2, type=int, metavar=("INDEX", "COUNT"),
+                        default=(os.environ.get("OPTSRUN_SHARD_INDEX", "1"),
+                                 os.environ.get("OPTSRUN_SHARD_COUNT", "1")),
+                        help="run a one-based shard of the full case list")
     return parser.parse_args()
 
 
@@ -476,6 +486,11 @@ def main() -> int:
     if args.runtime not in ("windows", "linux") and not runner:
         raise RuntimeError("no runner configured")
 
+    index, count = map(int, args.shard)
+    cases = shard_cases(discovered, index, count)
+    if count > 1:
+        progress(f"posix-opts: shard {index}/{count}, {len(cases)} of {len(discovered)} cases")
+
     started = time.monotonic()
     results: dict[str, CaseResult] = {}
     with tempfile.TemporaryDirectory(prefix="spicule-posix-opts.") as name:
@@ -483,7 +498,7 @@ def main() -> int:
         (work / "exe").mkdir()
         (work / "run").mkdir()
         selected: list[tuple[str, str]] = []
-        for case in discovered:
+        for case in cases:
             disposition, reason = policy[case]
             if disposition == "NA" or (
                 args.mode == "normal" and disposition in {"BUG", "UNIMPL"}
@@ -551,7 +566,7 @@ def main() -> int:
             for result in clock:
                 run_and_emit(result)
 
-    ordered = [results[case] for case in discovered]
+    ordered = [results[case] for case in cases]
     failures = [result for result in ordered if not accepted(args.mode, result)]
     # No end-of-run dump: every case was reported by emit() at the moment it
     # was decided. Repeating all 1610 here would only be useful to a reader
