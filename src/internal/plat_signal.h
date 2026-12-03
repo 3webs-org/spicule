@@ -66,6 +66,8 @@ int __sig_try_deliver_remote_info(int pid, int sig, const siginfo_t *);
  * returns the handle directly rather than through an out-param, and
  * takes an initial-signal-state flag thread's does not need). */
 __plat_handle_t __plat_sigevent_create(int initially_signalled);
+__plat_handle_t __plat_sigwait_event_create(void);
+void __plat_sigwait_event_close(__plat_handle_t event);
 
 /* Signal `ev`.  0/-1(errno) via return. */
 int __plat_event_set(__plat_handle_t ev);
