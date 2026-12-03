@@ -794,6 +794,12 @@ int __plat_thread_stack_extent(__plat_handle_t h, void **base, size_t *size)
 	return 0;
 }
 
+static void terminate_thread_port(__dw_mach_port_t port) __attribute__((noreturn));
+static void terminate_thread_port(__dw_mach_port_t port)
+{
+	for (;;) __k_thread_terminate(port);
+}
+
 /* The port named in the thread's own TSD is the reference thread_main()
  * took; it stays valid (as a dead name) until thread_free() drops it. */
 _Noreturn void __plat_thread_terminate_self(void)
@@ -806,10 +812,8 @@ _Noreturn void __plat_thread_terminate_self(void)
 	 * thread-local block and TSD. */
 	__k_pthread_sigmask(DW_SIG_SETMASK, &all, 0);
 	__darwin_tlv_thread_exit();
-	if (!t || t->state == THREAD_MAIN) {
-		self_port = __k_mach_thread_self();
-		for (;;) __k_thread_terminate(self_port);
-	}
+	if (!t || t->state == THREAD_MAIN)
+		terminate_thread_port(__k_mach_thread_self());
 	self_port = t->port;
 	if (__atomic_compare_exchange_n(&t->state, &expect, THREAD_EXITING, 0,
 	                                __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -820,7 +824,7 @@ _Noreturn void __plat_thread_terminate_self(void)
 		                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
 			;
 	}
-	for (;;) __k_thread_terminate(self_port);
+	terminate_thread_port(self_port);
 }
 
 /* The same diagnostic and outcome as the NT backend: the message on
