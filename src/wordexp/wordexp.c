@@ -1670,12 +1670,12 @@ static int expand_impl(const char *words, wordexp_t *pwordexp, int flags, int sh
 
 	{
 		size_t offs = (flags & WRDE_DOOFFS) ? pwordexp->we_offs : 0;
-		size_t words = out.n;
+		size_t word_count = out.n;
 		char **v = pv_pack(&out, offs);
 		if (!v) { rc = WRDE_NOSPACE; pack_failed = 1; goto fail; }
 		if (flags & WRDE_APPEND) __free((void *)pwordexp->we_wordv);
 		pwordexp->we_wordv = v;
-		pwordexp->we_wordc = words;
+		pwordexp->we_wordc = word_count;
 		if (!(flags & WRDE_DOOFFS) && !(flags & WRDE_APPEND)) pwordexp->we_offs = offs;
 	}
 	return 0;
@@ -1686,12 +1686,12 @@ fail:
 		/* RETURN VALUE: on WRDE_NOSPACE, we_wordc/we_wordv are updated
 		 * to reflect the words successfully expanded so far. */
 		size_t offs = (flags & WRDE_DOOFFS) ? pwordexp->we_offs : 0;
-		size_t words = out.n;
+		size_t word_count = out.n;
 		char **v = pack_failed ? 0 : pv_pack(&out, offs);
 		if (v) {
 			if (flags & WRDE_APPEND) __free((void *)pwordexp->we_wordv);
 			pwordexp->we_wordv = v;
-			pwordexp->we_wordc = words;
+			pwordexp->we_wordc = word_count;
 		} else {
 			/* Couldn't even allocate room to report partial success:
 			 * leave pwordexp as it was, freeing only what this call added. */
