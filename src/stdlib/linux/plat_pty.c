@@ -72,7 +72,7 @@
 /* Linux syscall number -- aarch64 confirmed against this host's own
  * <sys/syscall.h>; x86_64/i386 confirmed against this host's own
  * /nix/store linux-headers asm/unistd_64.h / asm/unistd_32.h. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_ioctl 29
 #elif defined(__x86_64__)
 #define SYS_ioctl 16
@@ -112,6 +112,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {

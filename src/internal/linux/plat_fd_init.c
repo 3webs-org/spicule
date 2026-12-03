@@ -52,7 +52,7 @@
 #include "unsafe_pointer.h"
 #include "syscall_result.h"
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_statx 291
 #define SYS_fcntl 25
 #elif defined(__x86_64__)
@@ -99,6 +99,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 	                 : "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {

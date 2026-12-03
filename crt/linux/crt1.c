@@ -69,6 +69,10 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 }
 #define SYS_mmap 222
 #define SYS_write 64
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
+#define SYS_mmap 222
+#define SYS_write 64
 #elif defined(__x86_64__)
 /* System V AMD64 syscall convention: rax = number, rdi/rsi/rdx/r10/r8/
  * r9 = up to 6 arguments (r10, not rcx -- `syscall` itself clobbers
@@ -225,7 +229,7 @@ static struct elf_phdr *find_tls_phdr(long *auxv, unsigned long *load_bias_out)
 	return tls;
 }
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 /* aarch64's TLS layout (AAELF64 ABI "variant I"): TPIDR_EL0 addresses a
  * fixed 2-pointer TCB header (dtv slot, reserved), and the module's TLS
  * data begins right after it at tp + 16, rounded up to alignment. The
@@ -270,9 +274,13 @@ static void linux_setup_tls(long *auxv)
 	__spicule_linux_tls_layout.align = tls ? tls->p_align : 0;
 
 	tp = __spicule_linux_tls_block_create();
-	if (!tp) return; /* bootstrap alloc failed -- leave TPIDR_EL0 unset */
+	if (!tp) return; /* bootstrap allocation failed */
 
+#if defined(__riscv)
+	__asm__ volatile("mv tp, %0" : : "r"(tp) : "memory");
+#else
 	__asm__ volatile("msr tpidr_el0, %0" : : "r"(tp) : "memory");
+#endif
 }
 #elif defined(__x86_64__) || defined(__i386__)
 /* x86_64/i386's TLS layout ("variant II", contrasted with aarch64's

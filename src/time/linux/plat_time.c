@@ -86,7 +86,7 @@
  * tv_sec`/`suseconds_t tv_usec` in its embedded timevals) that
  * mismatches the raw i386 ABI here, the same shape of gap as
  * clock_gettime's, addressed the same way (see __lx_rusage32 below). */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_clock_gettime 113
 #define SYS_clock_settime 112
 #define SYS_getrusage     165
@@ -169,6 +169,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {

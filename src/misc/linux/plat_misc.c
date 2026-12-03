@@ -41,7 +41,7 @@
 
 /* aarch64 Linux syscall numbers, confirmed against this host's own
  * <sys/syscall.h>. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_uname                   160
 #define SYS_sched_yield             124
 #define SYS_kill                    129
@@ -146,6 +146,11 @@ static long syscall(long number, ...)
 	                 : "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
+#define LINUX_SYSCALL_ARGS(a, b, c, d, e, f, ...) (long)(a), (long)(b), (long)(c), (long)(d), (long)(e), (long)(f)
+#define syscall(number, ...) \
+	raw_syscall(number, LINUX_SYSCALL_ARGS(__VA_ARGS__, 0L, 0L, 0L, 0L, 0L, 0L))
 #elif defined(__x86_64__)
 /* Same variadic-capture trick as the aarch64 version above, just this
  * arch's own `syscall` register convention. */
@@ -255,7 +260,7 @@ static int probe_pid(pid_t pid)
 
 void __plat_yield(void)
 {
-	syscall(SYS_sched_yield);
+	syscall(SYS_sched_yield, 0L);
 }
 
 /* Common to both open functions: probe (when `checked`), then

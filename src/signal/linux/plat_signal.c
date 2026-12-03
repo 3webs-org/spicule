@@ -55,7 +55,7 @@
  * unistd_64.h/unistd_32.h, genuinely different tables from aarch64's
  * (e.g. SYS_read is 63 on aarch64, 0 on x86_64) rather than a fixed
  * offset. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_eventfd2          19
 #define SYS_fcntl             25
 #define SYS_ppoll             73
@@ -138,6 +138,8 @@ static long raw_syscall(long number, long a1, long a2, long a3,
 	                 : "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long number, long a1, long a2, long a3,
                         long a4, long a5, long a6)
@@ -462,7 +464,9 @@ struct kernel_sigaction {
 struct kernel_sigaction {
 	void (*k_handler)(int);
 	unsigned long k_flags;
+#if !defined(__riscv)
 	void (*k_restorer)(void);
+#endif
 	unsigned long k_mask;
 };
 #endif
@@ -513,7 +517,9 @@ void __plat_sig_sync_kernel(int sig, int ignore)
 	struct kernel_sigaction act;
 	act.k_handler = ignore ? SIG_IGN : SIG_DFL;
 	act.k_flags = 0;
+#if !defined(__riscv)
 	act.k_restorer = 0;
+#endif
 	kernel_sigaction_zero_mask(&act);
 	raw_syscall(SYS_rt_sigaction, (long)sig, (long)&act, 0L, (long)RT_SIGSETSIZE, 0L, 0L);
 }
@@ -563,7 +569,9 @@ void __plat_sig_default_terminate(int sig)
 
 	act.k_handler = SIG_DFL;
 	act.k_flags = 0;
+#if !defined(__riscv)
 	act.k_restorer = 0;
+#endif
 	kernel_sigaction_zero_mask(&act);
 	raw_syscall(SYS_rt_sigaction, (long)sig, (long)&act, 0L, (long)RT_SIGSETSIZE, 0L, 0L);
 
@@ -624,8 +632,12 @@ void __plat_sig_install_real_handler(int sig)
 	struct kernel_sigaction act;
 
 	act.k_handler = (void (*)(int))(void *)real_dispatch; // NOLINT(bugprone-casting-through-void) -- same sigaction union-slot recovery signal.c's own SA_SIGINFO cast documents
-	act.k_flags = SA_SIGINFO | SA_RESTORER;
+	act.k_flags = SA_SIGINFO;
+	/* RISC-V's kernel installs its own vDSO signal return entry. */
+#if !defined(__riscv)
+	act.k_flags |= SA_RESTORER;
 	act.k_restorer = __spicule_sigreturn_trampoline;
+#endif
 	kernel_sigaction_zero_mask(&act);
 	raw_syscall(SYS_rt_sigaction, (long)sig, (long)&act, 0L, (long)RT_SIGSETSIZE, 0L, 0L);
 }
@@ -673,7 +685,7 @@ int __plat_sig_deliverable_to_other_process(void)
  * construction (signal.c's own stop_event_name() builds them from a
  * fixed prefix plus hex digits), so narrowing byte-by-byte is exact,
  * not an approximation. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_openat_ps    56
 #define SYS_ftruncate_ps 46
 #elif defined(__x86_64__)

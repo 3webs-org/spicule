@@ -54,7 +54,7 @@
  * identical (flags, stack, ptid, ctid, tls) shape on all three arches,
  * so __plat_process_fork()/__plat_process_spawn() share one
  * clone(SIGCHLD, 0, 0, 0, 0) call across all of them instead. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_clone      220
 #define SYS_execve     221
 #define SYS_wait4      260
@@ -145,6 +145,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {
@@ -211,7 +213,7 @@ static int unbox_pid(__plat_handle_t h) { return (int)(long)h; }
  * nlink), landing st_mode at offset 8. Whole-struct sizes: 128
  * (aarch64), 144 (x86_64), 64 (i386 -- the old non-LFS fstat(2); moot
  * here since only st_mode is read). */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 struct raw_stat_prefix {
 	unsigned long st_dev;
 	unsigned long st_ino;

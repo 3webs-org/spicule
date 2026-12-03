@@ -24,7 +24,7 @@
  * against arch/x86/entry/syscalls/syscall_{64,32}.tbl for x86_64/i386
  * (aarch64's own number predates this and came from a throwaway host
  * program printing SYS_exit_group from <sys/syscall.h>). */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_exit_group 94
 #elif defined(__x86_64__)
 #define SYS_exit_group 231
@@ -54,6 +54,13 @@ static long raw_syscall(long nr, long a1) // NOLINT(bugprone-easily-swappable-pa
 	__asm__ volatile("svc #0" : "+r"(x0) : "r"(x8) : "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
+static long raw_exit_syscall(long number, long status)
+{
+	return raw_syscall(number, status, 0, 0, 0, 0, 0);
+}
+#define raw_syscall raw_exit_syscall
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1)
 {

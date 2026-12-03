@@ -336,6 +336,11 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #define SYS_mmap     222
 #define SYS_munmap   215
 #define SYS_mprotect 226
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
+#define SYS_mmap     222
+#define SYS_munmap   215
+#define SYS_mprotect 226
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {
@@ -1808,7 +1813,11 @@ static struct dlobj *load_object(const char *file withtok(null_terminated), int 
 		errno = ENOEXEC;
 		goto fail;
 	}
-#if defined(__aarch64__)
+#if defined(__riscv) && __riscv_xlen == 64
+	seterr("dlopen: RISC-V shared object loading is unsupported");
+	errno = ENOSYS;
+	goto fail;
+#elif defined(__aarch64__)
 	if (eh.e_machine != EM_AARCH64) {
 		seterr("dlopen: %s: wrong machine type (this build only supports EM_AARCH64=%d, see this file's own banner)", file, EM_AARCH64);
 		errno = ENOEXEC;

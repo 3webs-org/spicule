@@ -304,7 +304,9 @@ int feholdexcept(fenv_t *envp)
 	return 0;
 }
 
-#else /* aarch64 and any other non-x86 arch: FPCR/FPSR, no memory image */
+#elif defined(__riscv)
+#include "riscv64_fenv.h"
+#else /* AArch64: FPCR/FPSR, no memory image */
 
 /* FE_* (include/fenv.h: 0x01/0x04/0x08/0x10/0x20, the x87 status-word
  * bit positions) do not match FPSR's own numbering (bit 0 invalid, 1

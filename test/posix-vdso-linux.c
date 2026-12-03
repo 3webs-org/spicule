@@ -11,7 +11,7 @@
  * in this test process. Both public clocks must still work through the vDSO. */
 int main(void)
 {
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 	const long prctl_nr = 167;
 	enum { clock_nr = 113 };
 #elif defined(__x86_64__)

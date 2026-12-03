@@ -57,7 +57,7 @@
 
 /* Use the time64 syscall variants on i386. Their native timespec has
  * two 64-bit fields on every supported architecture. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_ioctl            29
 #define SYS_ppoll            73
 #define SYS_clock_gettime   113

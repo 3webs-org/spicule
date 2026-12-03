@@ -23,6 +23,7 @@ and nothing above it. One source tree covers all three.
 | Linux | aarch64 | clang | full: libc, CRT, shell, the whole utility set below; CI builds and runs the library's own per-subsystem native suites (`tools/linux-build-*.sh`) |
 | Linux | x86_64 | clang | partial: CRT builds and runs, plus the ELF loader (`dlopen`/`dlsym`, `src/dlfcn/linux/plat_dlfcn.c`) under a native proof |
 | Linux | i386 | clang | partial: CRT builds and runs |
+| Linux | riscv64 (RV64 LP64D) | clang with target libgcc | preliminary static libc and CRT, including process startup, file I/O, signals, TLS, and pthreads. Tested in QEMU. Shared object loading is unsupported. |
 | macOS | aarch64 | clang (Xcode) | full: libc, CRT, shell, the whole utility set below, and a Mach-O loader for `dlopen` (`src/dlfcn/darwin/plat_dlfcn.c`); the native test suite runs (`tools/run-tests.py --runner env --profile runtime=darwin`) |
 | macOS | x86_64 | clang (Xcode) | full, the same set; measured so far under Rosetta on Apple silicon, where the suite passes apart from what Rosetta itself emulates differently from the CPU (x87 `fprem1`, floating-point exception traps, `msync` file times); CI's Intel runner leg is the real-hardware run |
 

@@ -1003,9 +1003,9 @@ endif
 # all (NtTerminateProcess already tears every thread down together
 # there, so there is nothing this test could observe leaking).
 # The vDSO clock and exec mask probes also require the Linux kernel.
-TEST_SRCS := $(filter-out $(srcdir)/test/posix-realtime-linux.c $(srcdir)/test/posix-vdso-linux.c $(srcdir)/test/posix-exec-sigmask-linux.c,$(TEST_SRCS))
+TEST_SRCS := $(filter-out $(srcdir)/test/posix-realtime-linux.c $(srcdir)/test/posix-vdso-linux.c $(srcdir)/test/posix-exec-sigmask-linux.c $(srcdir)/test/posix-linux-abi.c,$(TEST_SRCS))
 ifeq ($(PLATFORM),linux)
-TEST_SRCS += $(srcdir)/test/posix-realtime-linux.c $(srcdir)/test/posix-vdso-linux.c $(srcdir)/test/posix-exec-sigmask-linux.c
+TEST_SRCS += $(srcdir)/test/posix-realtime-linux.c $(srcdir)/test/posix-vdso-linux.c $(srcdir)/test/posix-exec-sigmask-linux.c $(srcdir)/test/posix-linux-abi.c
 TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 
 # test/aio-leak-helper-src/aio-leak-helper.c: the standalone helper

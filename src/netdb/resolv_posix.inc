@@ -41,7 +41,7 @@
  * own resolv_udp_*() before including this file (src/netdb/darwin/
  * resolv.c). Each returns -1 (open) or a negative errno on failure. */
 #ifndef SPICULE_RESOLV_TRANSPORT
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_close      57
 #define SYS_socket     198
 #define SYS_connect    203
@@ -86,6 +86,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {
