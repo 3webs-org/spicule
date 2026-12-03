@@ -2064,13 +2064,14 @@ stage_lockset() {
 	# shellcheck disable=SC2086
 	unsafe_out=$(clang-18 -fsyntax-only $lockset_flags tools/lint-lockset-fixtures/unsafe.c 2>&1)
 	printf '%s\n' "$unsafe_out" >> "$fixture_log"
-	if ! printf '%s' "$unsafe_out" | grep -q 'thread-safety'; then
-		note "lockset: FAILED -- tools/lint-lockset-fixtures/unsafe.c is a clear violation"
-		note "  (an unguarded write to a guarded_by global) and produced no"
-		note "  -Wthread-safety diagnostic at all; the fixture pair cannot tell"
-		note "  a working checker from a silently disabled one."
-		any=1
-	fi
+	for expected in "writing variable 'g_counter' requires holding mutex" \
+	                "reading variable 'timer_wake' requires holding mutex" \
+	                "calling function 'timer_snapshot' requires holding mutex"; do
+		if ! printf '%s\n' "$unsafe_out" | grep -Fq "$expected"; then
+			note "lockset: FAILED -- missing fixture diagnostic: $expected"
+			any=1
+		fi
+	done
 	[ "$any" -eq 0 ] && note "lockset: fixtures ok -> $fixture_log"
 	analyzed=0
 	for arch in $LINT_ARCHS; do
