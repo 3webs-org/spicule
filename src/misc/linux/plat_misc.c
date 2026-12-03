@@ -37,6 +37,7 @@
 #include "plat_fd.h"
 #include "unsafe_pointer.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* aarch64 Linux syscall numbers, confirmed against this host's own
  * <sys/syscall.h>. */
@@ -207,7 +208,6 @@ static long syscall(long number, ...)
 }
 #endif
 
-static int unbox_fd(__plat_handle_t h) { return (int)((long)h - 1); }
 /* __plat_handle_t is an opaque one-word carrier shared with the NT
  * backend; the real payload here is the plain fd number, boxed +1 so 0
  * stays free for __PLAT_HANDLE_NULL, never dereferenced. */
@@ -285,7 +285,7 @@ int __plat_process_open_checked(pid_t pid, __plat_handle_t *out)
 
 void __plat_process_open_release(__plat_handle_t h)
 {
-	int fd = unbox_fd(h);
+	int fd = linux_unbox_fd(h);
 	int i;
 	for (i = 0; i < PIDFD_TABLE_MAX; i++)
 		if (pidfd_pid_table[i].used && pidfd_pid_table[i].pidfd == fd) pidfd_pid_table[i].used = 0;
@@ -310,7 +310,7 @@ int __plat_process_alive(__plat_handle_t h)
 	 * means "does this pid still name something in the process table",
 	 * which a zombie still does. pidfd_send_signal (not kill(pid, 0)) is
 	 * immune to the original pid having been recycled meanwhile. */
-	long ret = syscall(SYS_pidfd_send_signal, (long)unbox_fd(h), 0L, 0L, 0L);
+	long ret = syscall(SYS_pidfd_send_signal, (long)linux_unbox_fd(h), 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = ESRCH; return 0; }
 	return 1;
 }
@@ -341,7 +341,7 @@ int __plat_priority_get(__plat_handle_t h, int *nice_out)
 	 * no base-priority-class mapping; it just needs a bare pid, not this
 	 * handle's own pidfd, hence the side-table lookup. */
 	long ret;
-	pid_t pid = pid_for_pidfd(unbox_fd(h));
+	pid_t pid = pid_for_pidfd(linux_unbox_fd(h));
 	if (pid < 0) { errno = ESRCH; return -1; }
 	ret = syscall(SYS_getpriority, (long)0 /* PRIO_PROCESS */, (long)pid);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
@@ -357,7 +357,7 @@ int __plat_priority_set(__plat_handle_t h, int foreground, int nice_value) // NO
 	 * with no Linux nice-value analog; src/misc/resource.c always passes
 	 * 0 anyway, so there is nothing to translate. */
 	(void)foreground;
-	pid = pid_for_pidfd(unbox_fd(h));
+	pid = pid_for_pidfd(linux_unbox_fd(h));
 	if (pid < 0) { errno = ESRCH; return -1; }
 	ret = syscall(SYS_setpriority, (long)0 /* PRIO_PROCESS */, (long)pid, (long)nice_value);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }

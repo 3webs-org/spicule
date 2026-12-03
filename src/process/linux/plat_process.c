@@ -43,6 +43,7 @@
 #include "plat_thread.h"
 #include "unsafe_pointer.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
  * <sys/syscall.h>; x86_64/i386 confirmed against a real x86_64-linux-gnu
@@ -193,7 +194,6 @@ static int unbox_pid(__plat_handle_t h) { return (int)(long)h; }
 /* std[0..2]'s three slots are NOT this file's own process-handle domain:
  * they come from the fd table, boxed fd+1 the way plat_fd.c encodes them.
  * Unboxing them here reads that convention, not this file's own. */
-static int unbox_fd(__plat_handle_t h) { return (int)((long)h - 1); }
 
 /* ---- find_program.c: is this file something Linux's loader/kernel --- */
 /* ---- can start directly? ---------------------------------------------- */
@@ -560,11 +560,11 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 		max_target = 2;
 		for (i = 0; i < 3; i++) {
 			fm[i].target = i;
-			fm[i].orig = std[i] ? unbox_fd(std[i]) : -1;
+			fm[i].orig = std[i] ? linux_unbox_fd(std[i]) : -1;
 		}
 		for (i = 0; i < extra_n; i++) {
 			fm[3 + i].target = extra[i].fd;
-			fm[3 + i].orig = unbox_fd(extra[i].h);
+			fm[3 + i].orig = linux_unbox_fd(extra[i].h);
 			if (extra[i].fd > max_target) max_target = extra[i].fd;
 		}
 

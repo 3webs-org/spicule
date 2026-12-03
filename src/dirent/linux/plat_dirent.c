@@ -45,6 +45,7 @@
 #include "plat_dirent.h"
 #include "ownership_stubs.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
  * asm-generic/unistd.h; x86_64/i386 confirmed against a real
@@ -129,14 +130,10 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #error "plat_dirent.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
 
-static int unbox(__plat_handle_t h)
-{
-	return (int)((long)h - 1);
-}
 
 ssize_t __plat_dir_read(__plat_handle_t h, void *buf, size_t bufsize, int restart) // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; parameter names distinguish roles
 {
-	int fd = unbox(h);
+	int fd = linux_unbox_fd(h);
 	long ret;
 
 	if (restart) {

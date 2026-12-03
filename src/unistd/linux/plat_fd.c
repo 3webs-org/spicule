@@ -26,6 +26,7 @@
 #include "plat_fd.h"
 #include "unsafe_pointer.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Linux syscall numbers, confirmed against arch/x86/entry/syscalls/
  * syscall_{64,32}.tbl (x86_64/i386) and this host's own headers
@@ -140,21 +141,17 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 }
 #endif
 
-static int unbox(__plat_handle_t h)
-{
-	return (int)((long)h - 1);
-}
 
 int __plat_close(__plat_handle_t h)
 {
-	long ret = raw_syscall(SYS_close, (long)unbox(h), 0L, 0L, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_close, (long)linux_unbox_fd(h), 0L, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
 
 ssize_t __plat_read(__plat_handle_t h, void *buf, size_t count)
 {
-	long ret = raw_syscall(SYS_read, (long)unbox(h), (long)buf, (long)count, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_read, (long)linux_unbox_fd(h), (long)buf, (long)count, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return (ssize_t)ret;
 }
@@ -168,11 +165,11 @@ ssize_t __plat_pread(__plat_handle_t h, void *buf, size_t count, off_t off)
 	 * alone would silently truncate off_t (always 64-bit) to its low
 	 * 32 bits. */
 	unsigned long long uoff = (unsigned long long)off;
-	ret = raw_syscall(SYS_pread64, (long)unbox(h), (long)buf, (long)count,
+	ret = raw_syscall(SYS_pread64, (long)linux_unbox_fd(h), (long)buf, (long)count,
 	                  (long)(unsigned long)(uoff & 0xffffffffu),
 	                  (long)(unsigned long)(uoff >> 32), 0L);
 #else
-	ret = raw_syscall(SYS_pread64, (long)unbox(h), (long)buf, (long)count, (long)off, 0L, 0L);
+	ret = raw_syscall(SYS_pread64, (long)linux_unbox_fd(h), (long)buf, (long)count, (long)off, 0L, 0L);
 #endif
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return (ssize_t)ret;
@@ -185,7 +182,7 @@ ssize_t __plat_write(__plat_handle_t h, const void *buf, size_t count, int appen
 	 * file's current end is decided by the fd's own O_APPEND bit, not by
 	 * any per-call argument the way NT's FILE_WRITE_TO_END_OF_FILE needs. */
 	(void)append;
-	ret = raw_syscall(SYS_write, (long)unbox(h), (long)buf, (long)count, 0L, 0L, 0L);
+	ret = raw_syscall(SYS_write, (long)linux_unbox_fd(h), (long)buf, (long)count, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return (ssize_t)ret;
 }
@@ -196,11 +193,11 @@ ssize_t __plat_pwrite(__plat_handle_t h, const void *buf, size_t count, off_t of
 #if defined(__i386__)
 	/* See __plat_pread()'s identical comment just above -- same split. */
 	unsigned long long uoff = (unsigned long long)off;
-	ret = raw_syscall(SYS_pwrite64, (long)unbox(h), (long)buf, (long)count,
+	ret = raw_syscall(SYS_pwrite64, (long)linux_unbox_fd(h), (long)buf, (long)count,
 	                  (long)(unsigned long)(uoff & 0xffffffffu),
 	                  (long)(unsigned long)(uoff >> 32), 0L);
 #else
-	ret = raw_syscall(SYS_pwrite64, (long)unbox(h), (long)buf, (long)count, (long)off, 0L, 0L);
+	ret = raw_syscall(SYS_pwrite64, (long)linux_unbox_fd(h), (long)buf, (long)count, (long)off, 0L, 0L);
 #endif
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return (ssize_t)ret;
@@ -208,7 +205,7 @@ ssize_t __plat_pwrite(__plat_handle_t h, const void *buf, size_t count, off_t of
 
 long long __plat_seek_query(__plat_handle_t h, int at_eof)
 {
-	int fd = unbox(h);
+	int fd = linux_unbox_fd(h);
 	long cur, ret;
 
 	if (!at_eof) {
@@ -233,14 +230,14 @@ long long __plat_seek_query(__plat_handle_t h, int at_eof)
 
 int __plat_seek_set(__plat_handle_t h, long long target)
 {
-	long ret = raw_syscall(SYS_lseek, (long)unbox(h), (long)target, 0L /* SEEK_SET */, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_lseek, (long)linux_unbox_fd(h), (long)target, 0L /* SEEK_SET */, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
 
 int __plat_dup(__plat_handle_t h, int inheritable, __plat_handle_t *out)
 {
-	long newfd = raw_syscall(SYS_dup, (long)unbox(h), 0L, 0L, 0L, 0L, 0L);
+	long newfd = raw_syscall(SYS_dup, (long)linux_unbox_fd(h), 0L, 0L, 0L, 0L, 0L);
 	if (is_sys_error(newfd)) { errno = (int)-newfd; return -1; }
 	if (!inheritable) {
 		/* dup(2) never sets O_CLOEXEC on the new descriptor (matching
@@ -261,7 +258,7 @@ int __plat_dup(__plat_handle_t h, int inheritable, __plat_handle_t *out)
 
 int __plat_dup_to(__plat_handle_t h, int newfd, __plat_handle_t old, int inheritable, __plat_handle_t *out)
 {
-	int oldfd = unbox(h);
+	int oldfd = linux_unbox_fd(h);
 	long ret;
 
 	/* `old` needs no handling of its own here on purpose: dup3(2) below
@@ -307,7 +304,7 @@ void __plat_set_cloexec(__plat_handle_t h, int cloexec)
 	 * changes which real fd number `h` names. Failure is not reported:
 	 * F_SETFD on a fd this process still has open does not fail in
 	 * practice. */
-	raw_syscall(SYS_fcntl, (long)unbox(h), (long)F_SETFD_LX,
+	raw_syscall(SYS_fcntl, (long)linux_unbox_fd(h), (long)F_SETFD_LX,
 	           cloexec ? (long)FD_CLOEXEC_LX : 0L, 0L, 0L, 0L);
 }
 

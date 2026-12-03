@@ -37,6 +37,7 @@
 #include <errno.h>
 #include "plat_flock.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Linux syscall number -- aarch64 confirmed against this host's own
  * <sys/syscall.h> (arch/arm64/include/uapi/asm/unistd.h, via the
@@ -123,22 +124,18 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #error "plat_flock.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
 
-static int unbox(__plat_handle_t h)
-{
-	return (int)((long)h - 1);
-}
 
 int __plat_flock_lock(__plat_handle_t h, int nb, int exclusive)
 {
 	int op = (exclusive ? LOCK_EX : LOCK_SH) | (nb ? LOCK_NB : 0);
-	long ret = raw_syscall(SYS_flock, (long)unbox(h), (long)op, 0L, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_flock, (long)linux_unbox_fd(h), (long)op, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }
 
 int __plat_flock_unlock(__plat_handle_t h)
 {
-	long ret = raw_syscall(SYS_flock, (long)unbox(h), (long)LOCK_UN, 0L, 0L, 0L, 0L);
+	long ret = raw_syscall(SYS_flock, (long)linux_unbox_fd(h), (long)LOCK_UN, 0L, 0L, 0L, 0L);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	return 0;
 }

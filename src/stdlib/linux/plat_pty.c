@@ -51,7 +51,7 @@
  * in this tree already follows for its own syscalls, is the smaller
  * and more honest change. `raw_fd()` below reaches into the fd table
  * the same way src/unistd/linux/plat_unistd.c's resolve_dirfd() and
- * src/ioctl/linux/plat_ioctl.c's unbox() both already do, for the same
+ * src/ioctl/linux/plat_ioctl.c's linux_unbox_fd() both already do, for the same
  * fd+1 encoding (src/unistd/linux/plat_fd.c's own banner).
  */
 
@@ -67,6 +67,7 @@
 #include <stdio.h>
 #include "libc.h"
 #include "syscall_result.h"
+#include "linux/fd_handle.h"
 
 /* Linux syscall number -- aarch64 confirmed against this host's own
  * <sys/syscall.h>; x86_64/i386 confirmed against this host's own
@@ -153,10 +154,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #error "plat_pty.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
 
-static int unbox(__plat_handle_t h)
-{
-	return (int)((long)h - 1);
-}
 
 /* -1 with errno=EBADF (from __fd_get()) for an fd this process never
  * opened; spicule's own fd+1 boxing otherwise unwrapped into the raw
@@ -165,7 +162,7 @@ static int raw_fd(int fd)
 {
 	struct __fd *f = __fd_get(fd);
 	if (!f) return -1;
-	return unbox(f->h);
+	return linux_unbox_fd(f->h);
 }
 
 int posix_openpt(int oflag)
