@@ -613,7 +613,7 @@ int __raise_internal_info(int sig, const void *data)
 	return 0;
 }
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 void __sig_sync_timer_delivery(int sig)
 {
 	__sig_lock();
@@ -621,6 +621,9 @@ void __sig_sync_timer_delivery(int sig)
 	__sig_unlock();
 }
 
+#endif
+
+#ifdef __linux__
 void __sig_dispatch_kernel(int sig, const void *data)
 {
 	const siginfo_t *info = data;

@@ -53,6 +53,7 @@ struct dw_timespec;
 struct dw_pollfd;
 struct dw_kevent;
 struct dw_timeval;
+struct dw_itimerval;
 struct dw_sigaction_in;
 struct dw_sigaction_out;
 
@@ -166,7 +167,8 @@ struct dw_sigaction_out;
 	K(int, setrlimit, "_setrlimit", (int, const unsigned long long *)) \
 	K(int, settimeofday, "___settimeofday", (const struct dw_timeval *, const void *)) \
 	K(int, adjtime, "_adjtime", (const struct dw_timeval *, struct dw_timeval *)) \
-	K(int, setitimer, "_setitimer", (int, const struct dw_timeval *, struct dw_timeval *)) \
+	K(int, getitimer, "_getitimer", (int, struct dw_itimerval *)) \
+	K(int, setitimer, "_setitimer", (int, const struct dw_itimerval *, struct dw_itimerval *)) \
 	K(uint64_t, mach_continuous_time, "_mach_continuous_time", (void)) \
 	K(__dw_kern_return_t, mach_timebase_info, "_mach_timebase_info", (unsigned *)) \
 	K(int, kill, "_kill", (int, int)) \

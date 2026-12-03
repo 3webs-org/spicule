@@ -38,6 +38,7 @@
 #include "libc.h"
 #include "plat_unistd.h"
 
+#if !defined(__APPLE__) || defined(_SPICULE_NATIVE_BUILD)
 /* Absolute time (see __plat_time_now()) the pending SIGALRM is due; 0
  * means no request. */
 static long long alarm_due;
@@ -126,6 +127,13 @@ void __alarm_reset_after_fork(void)
 	__plat_alarm_reset_after_fork();
 	alarm_seq++;
 }
+
+#else
+void __alarm_reset_after_fork(void)
+{
+	/* Darwin resets its kernel interval timers on fork. */
+}
+#endif
 
 /* Wait out `ticks` 100ns units, alertable, so an alarm APC can be
  * delivered mid-wait (see header comment).
