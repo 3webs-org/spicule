@@ -48,6 +48,7 @@
  * public-header contract; transitive ABI declarations are intentional,
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
+#include <stddef.h>
 #include <string.h>
 #include "unsafe_pointer.h"
 #include "darwin/kern.h"
@@ -69,6 +70,15 @@ struct tlv_module {
 	int live;
 };
 
+struct tlv_vector {
+	unsigned long capacity;
+	void *blocks[];
+};
+
+_Static_assert(sizeof(unsigned long) == 8 && sizeof(void *) == 8 &&
+               offsetof(struct tlv_vector, blocks) == 8,
+               "Darwin TLV thunks use an eight-byte capacity and block stride");
+
 _Static_assert(DW_TSD_SLOT_TLV == 767, "darwin/<arch>/tlv_thunk.S hard-codes this slot");
 
 static struct tlv_module *tlv_modules;
@@ -76,9 +86,9 @@ static unsigned long tlv_nmodules, tlv_capacity;
 
 /* Read by the thunk (darwin/<arch>/tlv_thunk.S). */
 void **__darwin_tlv_main_tsd;
-void **__darwin_tlv_main_vec;
+void *__darwin_tlv_main_vec;
 
-static _Noreturn void tlv_fatal(const char *what) __attribute__((nonnull(1)));
+static void tlv_fatal(const char *what) __attribute__((noreturn, nonnull(1)));
 static _Noreturn void tlv_fatal(const char *what)
 {
 	static const char prefix[] = "spicule: thread-local setup failed: ";
@@ -95,10 +105,10 @@ static void *tlv_map(size_t bytes)
 	return p == DW_MAP_FAILED ? 0 : unsafe_assume_valid_pointer(p);
 }
 
-static void ***own_vec(void)
+static void **own_vec_slot(void)
 {
 	void **tsd = __darwin_tsd_self();
-	return tsd == __darwin_tlv_main_tsd ? &__darwin_tlv_main_vec : (void ***)&tsd[DW_TSD_SLOT_TLV];
+	return tsd == __darwin_tlv_main_tsd ? &__darwin_tlv_main_vec : &tsd[DW_TSD_SLOT_TLV];
 }
 
 /* Append a module; -1 when memory runs out. Called with dlopen()'s
@@ -172,7 +182,7 @@ int __darwin_tlv_init(void)
 	const unsigned char *tmpl;
 	size_t size, init_size, i;
 	uint32_t c;
-	void **vec;
+	struct tlv_vector *vec;
 
 	__darwin_tlv_main_tsd = __darwin_tsd_self();
 	for (c = 0; c < mh->ncmds; c++) {
@@ -206,10 +216,10 @@ int __darwin_tlv_init(void)
 		tlv_fatal("main-thread block does not match the template");
 
 	if (add_module(tmpl, init_size, size) != 0) tlv_fatal("out of memory for the module table");
-	vec = tlv_map(2 * sizeof *vec);
+	vec = tlv_map(sizeof *vec + sizeof vec->blocks[0]);
 	if (!vec) tlv_fatal("out of memory for the main thread's blocks");
-	vec[0] = (void *)1;
-	vec[1] = unsafe_assume_valid_pointer((void *)block);
+	vec->capacity = 1;
+	vec->blocks[0] = unsafe_assume_valid_pointer((void *)block);
 	__darwin_tlv_main_vec = vec;
 	for (i = 0; i < img.ndesc; i++) {
 		img.descs[i].key = 0;
@@ -244,13 +254,13 @@ int __darwin_tlv_register(const struct dw_mach_header_64 *mh, unsigned long slid
 
 void __darwin_tlv_unregister(long key)
 {
-	void **vec;
+	struct tlv_vector *vec;
 	if (key < 0 || (unsigned long)key >= tlv_nmodules) return;
 	tlv_modules[key].live = 0;
-	vec = *own_vec();
-	if (vec && (unsigned long)key < (unsigned long)vec[0] && vec[key + 1]) {
-		__k_munmap(vec[key + 1], tlv_modules[key].size);
-		vec[key + 1] = 0;
+	vec = *own_vec_slot();
+	if (vec && (unsigned long)key < vec->capacity && vec->blocks[key]) {
+		__k_munmap(vec->blocks[key], tlv_modules[key].size);
+		vec->blocks[key] = 0;
 	}
 }
 
@@ -265,35 +275,36 @@ void *__darwin_tlv_slow(struct tlv_descriptor *d)
 	unsigned long n = __atomic_load_n(&tlv_nmodules, __ATOMIC_ACQUIRE);
 	struct tlv_module *mods = __atomic_load_n(&tlv_modules, __ATOMIC_ACQUIRE);
 	unsigned all = ~0u, old = 0;
-	void ***vp, **vec;
+	void **vp;
+	struct tlv_vector *vec;
 	unsigned long cap;
 	unsigned char *b;
 
 	if (key >= n || !mods[key].live) tlv_fatal("access to an unloaded image's thread-local");
 	__k_pthread_sigmask(DW_SIG_BLOCK, &all, &old);
-	vp = own_vec();
+	vp = own_vec_slot();
 	vec = *vp;
-	cap = vec ? (unsigned long)vec[0] : 0;
+	cap = vec ? vec->capacity : 0;
 	if (key >= cap) {
 		unsigned long ncap = cap ? cap * 2 : 4;
-		void **nv;
+		struct tlv_vector *nv;
 		if (ncap <= key) ncap = key + 1;
-		nv = tlv_map((ncap + 1) * sizeof *nv);
+		nv = tlv_map(sizeof *nv + ncap * sizeof nv->blocks[0]);
 		if (!nv) tlv_fatal("out of memory for a thread's block vector");
 		if (vec) {
-			memcpy(nv + 1, vec + 1, cap * sizeof *nv);
-			__k_munmap(vec, (cap + 1) * sizeof *vec);
+			memcpy(nv->blocks, vec->blocks, cap * sizeof nv->blocks[0]);
+			__k_munmap(vec, sizeof *vec + cap * sizeof vec->blocks[0]);
 		}
-		nv[0] = (void *)ncap;
+		nv->capacity = ncap;
 		*vp = nv;
 		vec = nv;
 	}
-	b = vec[key + 1];
+	b = vec->blocks[key];
 	if (!b) {
 		b = tlv_map(mods[key].size);
 		if (!b) tlv_fatal("out of memory for a thread's block");
 		memcpy(b, mods[key].tmpl, mods[key].init_size);
-		vec[key + 1] = b;
+		vec->blocks[key] = b;
 	}
 	__k_pthread_sigmask(DW_SIG_SETMASK, &old, 0);
 	return b + d->offset;
@@ -302,16 +313,16 @@ void *__darwin_tlv_slow(struct tlv_descriptor *d)
 void __darwin_tlv_thread_exit(void)
 {
 	void **tsd = __darwin_tsd_self();
-	void **vec;
+	struct tlv_vector *vec;
 	unsigned long cap, k;
 	if (tsd == __darwin_tlv_main_tsd) return;
 	vec = tsd[DW_TSD_SLOT_TLV];
 	if (!vec) return;
 	tsd[DW_TSD_SLOT_TLV] = 0;
-	cap = (unsigned long)vec[0];
+	cap = vec->capacity;
 	for (k = 0; k < cap; k++)
-		if (vec[k + 1]) __k_munmap(vec[k + 1], tlv_modules[k].size);
-	__k_munmap(vec, (cap + 1) * sizeof *vec);
+		if (vec->blocks[k]) __k_munmap(vec->blocks[k], tlv_modules[k].size);
+	__k_munmap(vec, sizeof *vec + cap * sizeof vec->blocks[0]);
 }
 
 // NOLINTEND(misc-include-cleaner)
