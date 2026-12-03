@@ -17,7 +17,7 @@
 #include <errno.h>
 #include "stdio_impl.h"
 
-int fseeko(FILE *f, off_t off, int whence)
+static int fseeko_unlocked(FILE *f, off_t off, int whence)
 {
 	long long r;
 	if (f->wpos && __fflush_locked(f) < 0) return -1;
@@ -46,9 +46,14 @@ int fseeko(FILE *f, off_t off, int whence)
 	return 0;
 }
 
+int fseeko(FILE *f, off_t off, int whence)
+{
+	STDIO_LOCKED_RETURN(int, f, fseeko_unlocked(f, off, whence));
+}
+
 int fseek(FILE *f, long off, int whence) { return fseeko(f, (off_t)off, whence); }
 
-off_t ftello(FILE *f)
+static off_t ftello_unlocked(FILE *f)
 {
 	long long pos = __file_seek(f, 0, SEEK_CUR);
 	size_t unread;
@@ -75,6 +80,11 @@ off_t ftello(FILE *f)
 	return (off_t)pos;
 }
 
+off_t ftello(FILE *f)
+{
+	STDIO_LOCKED_RETURN(off_t, f, ftello_unlocked(f));
+}
+
 long ftell(FILE *f)
 {
 	off_t o = ftello(f);
@@ -83,8 +93,10 @@ long ftell(FILE *f)
 
 void rewind(FILE *f)
 {
-	fseeko(f, 0, SEEK_SET);
+	STDIO_LOCKED_BEGIN(f);
+	fseeko_unlocked(f, 0, SEEK_SET);
 	f->err = 0;
+	STDIO_LOCKED_END();
 }
 
 int fgetpos(FILE *__restrict f, fpos_t *__restrict pos)

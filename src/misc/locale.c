@@ -170,14 +170,14 @@ locale_t duplocale(locale_t l)
  * test_uselocale_install_and_uninstall() asserts.  One word of state
  * satisfies both that and the "nothing installed yet" case.
  *
- * The state is a plain static rather than thread-local because this
- * library has no threads to make it local to; if that changes, this is
- * the declaration that has to change with it. */
-static locale_t current_locale = LC_GLOBAL_LOCALE;
+ * A fresh thread starts with no locale installed, represented by zero
+ * in the TLS template. A thread's explicit global selection is likewise
+ * reported as LC_GLOBAL_LOCALE. */
+static __thread locale_t current_locale;
 
 locale_t uselocale(locale_t l)
 {
-	locale_t prev = current_locale;
+	locale_t prev = current_locale ? current_locale : LC_GLOBAL_LOCALE;
 	/* "If the newloc argument is (locale_t)0, the current locale shall
 	 * not be changed" -- a pure query. */
 	if (l) current_locale = l;

@@ -27,6 +27,7 @@
 #include <errno.h>
 #include <sys/mman.h>
 #include <signal.h>
+#include <time.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -757,6 +758,30 @@ static void test_sigsuspend_wait(void)
 	CHECK(memcmp(&before, &after, sizeof before) == 0);
 	alarm(0);
 	CHECK(sigaction(SIGALRM, &old, NULL) == 0);
+}
+
+static void test_clock_nanosleep_errno(void)
+{
+	struct sigaction sa = {0}, old;
+	const struct timespec delay = {3, 0};
+	struct timespec remaining;
+	int result, saved;
+
+	sa.sa_handler = sigsuspend_alarm_handler;
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGALRM, &sa, &old) != 0) {
+		CHECK(0 && "could not install the clock_nanosleep alarm handler");
+		return;
+	}
+	sigsuspend_alarm_caught = 0;
+	alarm(1);
+	errno = EDOM;
+	result = clock_nanosleep(CLOCK_MONOTONIC, 0, &delay, &remaining);
+	saved = errno;
+	alarm(0);
+	CHECK(sigaction(SIGALRM, &old, NULL) == 0);
+	CHECK(sigsuspend_alarm_caught == 1);
+	CHECK(result == EINTR && saved == EDOM);
 }
 
 /* ================================================================== *
@@ -2047,6 +2072,7 @@ int main(int argc, char **argv)
 	test_new_thread_pending_empty();
 	test_realtime_signal_queue();
 	test_sigsuspend_wait();
+	test_clock_nanosleep_errno();
 	test_abort_overrides(argv[0]);
 	if (flush_probe_channel_works(argv[0])) {
 		test_terminating_signal_does_not_flush_stdio(argv[0]);

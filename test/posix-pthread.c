@@ -55,6 +55,7 @@
  * pthread_atfork (already named and reasoned about at test/exec.c:871).
  */
 
+#define _GNU_SOURCE
 #include <stdio.h>
 
 #include "test-policy.h"
@@ -149,6 +150,21 @@ static void test_pthread_detach_join_esrch(void)
 #include <limits.h>
 #include <errno.h>
 
+#ifdef __APPLE__
+static void *read_worker_stack_size(void *argument)
+{
+	pthread_attr_t attr;
+	int ret = pthread_getattr_np(pthread_self(), &attr);
+
+	CHECK(ret == 0);
+	if (!ret) {
+		CHECK(pthread_attr_getstacksize(&attr, argument) == 0);
+		CHECK(pthread_attr_destroy(&attr) == 0);
+	}
+	return NULL;
+}
+#endif
+
 static void test_pthread_attr_roundtrip(void)
 {
 	static unsigned char stack_area[PTHREAD_STACK_MIN];
@@ -234,6 +250,22 @@ static void test_pthread_attr_roundtrip(void)
 	 * pthread_attr_init()." */
 	CHECK(pthread_attr_destroy(&attr) == 0);
 	CHECK(pthread_attr_init(&attr) == 0);
+#ifdef __APPLE__
+	{
+		const size_t requested = (size_t)PTHREAD_STACK_MIN * 4 + 1;
+		size_t observed = 0;
+		pthread_t thread;
+		int ret;
+
+		CHECK(pthread_attr_setstacksize(&attr, requested) == 0);
+		ret = pthread_create(&thread, &attr, read_worker_stack_size, &observed);
+		CHECK(ret == 0);
+		if (!ret) {
+			CHECK(pthread_join(thread, NULL) == 0);
+			CHECK(observed >= requested);
+		}
+	}
+#endif
 	CHECK(pthread_attr_destroy(&attr) == 0);
 }
 #endif
@@ -1444,6 +1476,9 @@ static void test_cond_deadline(clockid_t clock)
 	CHECK(pthread_mutex_destroy(&mutex) == 0);
 }
 
+/* Native sanitizer builds link an NT shim without NtCreateThreadEx.
+ * The Linux, Darwin, Wine and Windows test runners create real workers. */
+#ifndef _SPICULE_NATIVE_BUILD
 static void *check_rwlock_deadlines(void *argument)
 {
 	pthread_rwlock_t *lock = argument;
@@ -1475,16 +1510,129 @@ static void test_rwlock_realtime_deadlines(void)
 	CHECK(pthread_rwlock_unlock(&lock) == 0);
 	CHECK(pthread_rwlock_destroy(&lock) == 0);
 }
+
+#include <locale.h>
+
+static void *select_thread_locale(void *argument)
+{
+	locale_t selected = argument;
+	if (uselocale(NULL) != LC_GLOBAL_LOCALE ||
+	    uselocale(selected) != LC_GLOBAL_LOCALE ||
+	    uselocale(NULL) != selected)
+		return NULL;
+	uselocale(LC_GLOBAL_LOCALE);
+	return argument;
+}
+
+static void test_locale_is_thread_local(void)
+{
+	locale_t selected = newlocale(LC_ALL_MASK, "C", NULL);
+	locale_t previous;
+	pthread_t worker;
+	void *result = NULL;
+	int error;
+
+	CHECK(selected != NULL);
+	if (!selected) return;
+	previous = uselocale(selected);
+	error = pthread_create(&worker, NULL, select_thread_locale, selected);
+	CHECK(error == 0);
+	if (error == 0) {
+		CHECK(pthread_join(worker, &result) == 0);
+		CHECK(result == selected);
+		CHECK(uselocale(NULL) == selected);
+	}
+	uselocale(previous);
+	freelocale(selected);
+}
+
+#include <semaphore.h>
+
+struct stream_contender {
+	FILE *stream;
+	sem_t attempted;
+	int competing_try;
+	int formatted;
+};
+
+static void *write_contended_stream(void *arg)
+{
+	struct stream_contender *test = arg;
+	test->competing_try = ftrylockfile(test->stream);
+	if (!test->competing_try) funlockfile(test->stream);
+	if (sem_post(&test->attempted) != 0) return arg;
+	test->formatted = fprintf(test->stream, "%s:%d\n", "worker", 23);
+	return NULL;
+}
+
+static void test_stdio_stream_lock(void)
+{
+	char *text = NULL;
+	size_t size = 0;
+	struct stream_contender test;
+	pthread_t worker;
+	void *result = NULL;
+	int started;
+
+	test.stream = open_memstream(&text, &size);
+	test.formatted = -1;
+	CHECK(test.stream != NULL);
+	if (!test.stream) return;
+	if (sem_init(&test.attempted, 0, 0) != 0) {
+		CHECK(0);
+		CHECK(fclose(test.stream) == 0);
+		free(text);
+		return;
+	}
+
+	flockfile(test.stream);
+	CHECK(ftrylockfile(test.stream) == 0);
+	funlockfile(test.stream);
+	started = pthread_create(&worker, NULL, write_contended_stream, &test);
+	CHECK(started == 0);
+	if (started == 0) {
+		struct timespec deadline;
+		int waited;
+		waited = clock_gettime(CLOCK_REALTIME, &deadline);
+		if (!waited) {
+			deadline.tv_sec += 3;
+			do {
+				waited = sem_timedwait(&test.attempted, &deadline);
+			} while (waited && errno == EINTR);
+		}
+		CHECK(waited == 0);
+		if (waited == 0) CHECK(test.competing_try != 0);
+		CHECK(fprintf(test.stream, "%s:%d\n", "owner", 42) == 9);
+	}
+	funlockfile(test.stream);
+	if (started == 0) {
+		CHECK(pthread_join(worker, &result) == 0);
+		CHECK(result == NULL);
+		CHECK(test.formatted == 10);
+	}
+	CHECK(sem_destroy(&test.attempted) == 0);
+	CHECK(fclose(test.stream) == 0);
+	if (started == 0) {
+		CHECK(size == 19);
+		CHECK(text && strcmp(text, "owner:42\nworker:23\n") == 0);
+	}
+	free(text);
+}
+#endif
 #endif
 
 int main(void)
 {
 	/* tools/test-policy.py runs each fenced case separately. */
 #if !SPICULE_TEST_POLICY_PROBE
+#ifndef _SPICULE_NATIVE_BUILD
+	test_stdio_stream_lock();
+	test_locale_is_thread_local();
+	test_rwlock_realtime_deadlines();
+#endif
 	test_mutex_realtime_deadline();
 	test_cond_deadline(CLOCK_REALTIME);
 	test_cond_deadline(CLOCK_MONOTONIC);
-	test_rwlock_realtime_deadlines();
 #endif
 #ifdef _WIN32
 	if (!SPICULE_TEST_POLICY_PROBE) test_other_thread_cpu_clock();

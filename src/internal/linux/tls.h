@@ -7,14 +7,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The process's PT_TLS layout, plus the block builder that turns it into
- * a real per-thread aarch64 TCB -- promoted out of crt/linux/crt1.c
+ * a real per-thread TCB -- promoted out of crt/linux/crt1.c
  * (where the whole thing started as a private, file-scoped routine for
  * the INITIAL thread only) so src/thread/linux/plat_thread.c's
  * __plat_thread_spawn() can give every CLONE_SETTLS'd thread the exact
  * same real, independent TLS block rather than reimplementing (and
  * risking silently diverging from) the same ABI-critical layout a
- * second time. See src/internal/linux/tls_setup.c for the
- * implementation and the full derivation of the block shape.
+ * second time. The AArch64 builder lives in tls_setup.c. The
+ * x86 variant II builder lives in the Linux CRT.
  *
  * __spicule_linux_tls_layout is written exactly once, by crt1.c's
  * linux_setup_tls() during process startup (before any thread but the
@@ -26,7 +26,6 @@
 #ifndef _SPICULE_LINUX_TLS_H
 #define _SPICULE_LINUX_TLS_H
 
-#if defined(__aarch64__)
 struct spicule_linux_tls_layout {
 	unsigned long vaddr;
 	unsigned long filesz;
@@ -35,14 +34,27 @@ struct spicule_linux_tls_layout {
 };
 extern struct spicule_linux_tls_layout __spicule_linux_tls_layout;
 
-/* Builds one fresh TCB (see tls_setup.c for the exact shape) and
- * returns the new thread pointer (TPIDR_EL0 value) it should be
- * created with, or 0 if the bootstrap mmap() failed -- a caller MUST
- * treat 0 as a hard allocation failure, never as "run with no TLS": an
- * aarch64 `__thread` access always dereferences tp + 16 + offset
- * unconditionally, so a thread actually started with TPIDR_EL0 == 0
- * would fault on its first such access. */
+/* Build a fresh TCB from the process's initial TLS template. A null
+ * result means allocation failed and the caller cannot start a thread. */
 void *__spicule_linux_tls_block_create(void);
+
+#if defined(__i386__)
+struct spicule_linux_tls_descriptor {
+	unsigned int entry_number;
+	unsigned int base_addr;
+	unsigned int limit;
+	unsigned int flags;
+};
+
+static inline struct spicule_linux_tls_descriptor
+__spicule_linux_tls_descriptor(void *tp, unsigned int entry)
+{
+	/* 32-bit writable data, page-granular limit, usable. */
+	struct spicule_linux_tls_descriptor desc = {
+		entry, (unsigned int)(unsigned long)tp, 0xfffff, 0x51
+	};
+	return desc;
+}
 #endif
 
 #endif

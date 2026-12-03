@@ -65,10 +65,17 @@ static __thread sigset_t blocked;
  * record per generation, in FIFO order within a signal number.  Selection
  * scans signal numbers first, which gives POSIX's lowest-real-time-signal
  * priority without disturbing that FIFO. */
+struct pending_signal {
+	siginfo_t info;
+	int timer;
+};
+
 struct pending_state {
 	sigset_t set;
-	siginfo_t info[SIGQUEUE_MAX];
+	/* Keep one slot per POSIX timer outside the ordinary queue quota. */
+	struct pending_signal entries[SIGQUEUE_MAX + TIMER_MAX];
 	int count;
+	int ordinary_count;
 };
 /* The process-wide queue, guarded the same way handlers[] above is; the
  * per-thread one right below it is TLS and needs no lock at all. */
@@ -126,6 +133,18 @@ static void make_siginfo(siginfo_t *si, int sig)
 	}
 }
 
+static void append_pending_to(struct pending_state *state, const siginfo_t *si, int timer)
+    __attribute__((nonnull(1, 2)));
+static void append_pending_to(struct pending_state *state, const siginfo_t *si, int timer)
+{
+	struct pending_signal *pending = &state->entries[state->count++];
+	pending->info = *si;
+	pending->timer = timer;
+	if (!timer) state->ordinary_count++;
+	sigaddset(&state->set, si->si_signo);
+	__sig_notify_delivery();
+}
+
 static int queue_pending_to(struct pending_state *state, int sig,
 			    const siginfo_t *si)
     __attribute__((nonnull(1, 3)));
@@ -134,10 +153,8 @@ static int queue_pending_to(struct pending_state *state, int sig,
 {
 	int realtime = sig >= SIGRTMIN && sig <= SIGRTMAX;
 	if (!realtime && sigismember(&state->set, sig)) return 0;
-	if (state->count >= SIGQUEUE_MAX) { errno = EAGAIN; return -1; }
-	state->info[state->count++] = *si;
-	sigaddset(&state->set, sig);
-	__sig_notify_delivery();
+	if (state->ordinary_count >= SIGQUEUE_MAX) { errno = EAGAIN; return -1; }
+	append_pending_to(state, si, 0);
 	return 0;
 }
 
@@ -149,6 +166,30 @@ static int queue_pending(int sig, const siginfo_t *si)
 	                        sig, si);
 }
 
+static void remove_pending_at(struct pending_state *state, int index)
+    __attribute__((nonnull(1)));
+static void remove_pending_at(struct pending_state *state, int index)
+{
+	int sig = state->entries[index].info.si_signo;
+	int i;
+	if (!state->entries[index].timer) state->ordinary_count--;
+	state->count--;
+	for (i = index; i < state->count; i++) state->entries[i] = state->entries[i + 1];
+	for (i = 0; i < state->count; i++)
+		if (state->entries[i].info.si_signo == sig) return;
+	sigdelset(&state->set, sig);
+}
+
+static void discard_pending_signo(struct pending_state *state, int sig)
+    __attribute__((nonnull(1)));
+static void discard_pending_signo(struct pending_state *state, int sig)
+{
+	int i;
+	for (i = state->count - 1; i >= 0; i--)
+		if (state->entries[i].info.si_signo == sig) remove_pending_at(state, i);
+	sigdelset(&state->set, sig);
+}
+
 static int take_pending_signal_from(struct pending_state *state, int sig,
 				    siginfo_t *si)
     __attribute__((nonnull(1)));
@@ -157,13 +198,13 @@ static int take_pending_signal_from(struct pending_state *state, int sig,
 {
 	int i;
 	for (i = 0; i < state->count; i++) {
-		if (state->info[i].si_signo != sig) continue;
-		if (si) *si = state->info[i];
-		state->count--;
-		for (; i < state->count; i++) state->info[i] = state->info[i + 1];
-		for (i = 0; i < state->count; i++)
-			if (state->info[i].si_signo == sig) return 1;
-		sigdelset(&state->set, sig);
+		struct pending_signal *pending = &state->entries[i];
+		if (pending->info.si_signo != sig) continue;
+		if (pending->timer)
+			pending->info.si_overrun = __timer_accept_signal(pending->info.si_timerid, sig,
+			                                                 pending->info.si_overrun);
+		if (si) *si = pending->info;
+		remove_pending_at(state, i);
 		return 1;
 	}
 	/* Accommodate pending state copied from an older process image or
@@ -203,12 +244,9 @@ static int take_pending_from_set(const sigset_t *set, siginfo_t *si)
 	return 0;
 }
 
-/* Entry count for signal-catching functions, read via __sig_caught_count()
- * by sleep()/nanosleep() to distinguish "handler ran" (ends the wait with
- * EINTR) from "signal ignored" (interval keeps running) -- a counter, not
- * a flag, so a caller can diff against a value taken before the wait.
- * Separate process/thread counters keep one thread's handler from
- * spuriously interrupting another thread's wait. */
+/* Handler entry counts let an alertable wait distinguish a caught signal
+ * from a wake with no handler. Use the calling thread's counter for waits
+ * interrupted by a handler on that thread. */
 static unsigned long caught_count;
 static __thread unsigned long thread_caught_count;
 static __thread unsigned long thread_restart_count;
@@ -266,8 +304,8 @@ void (*signal(int sig, void (*h)(int)))(int)
 	if (h != SIG_IGN && h != SIG_DFL) __plat_sig_install_real_handler(sig);
 #endif
 	if (h == SIG_IGN || (h == SIG_DFL && !default_action(sig))) {
-		sigdelset(&process_pending.set, sig);
-		sigdelset(&thread_pending.set, sig);
+		discard_pending_signo(&process_pending, sig);
+		discard_pending_signo(&thread_pending, sig);
 	}
 	__sig_unlock();
 	return old;
@@ -303,8 +341,8 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old)
 #endif
 		if (act->sa_handler == SIG_IGN ||
 		    (act->sa_handler == SIG_DFL && !default_action(sig))) {
-			sigdelset(&process_pending.set, sig);
-			sigdelset(&thread_pending.set, sig);
+			discard_pending_signo(&process_pending, sig);
+			discard_pending_signo(&thread_pending, sig);
 		}
 		act_mask[sig] = act->sa_mask;
 		/* SA_RESTART only matters to select()/pselect() (see select.c);
@@ -520,9 +558,9 @@ int __raise_internal_info(int sig, const void *data)
 		 * the useful choice: src/exit/abort.c reaches this path, and
 		 * a program dying on a failed assertion having silently
 		 * dropped its diagnostics is worse to debug for no
-		 * conformance gain. See src/stdio/file.c's __stdio_exit() for
-		 * why the flush there is guarded against re-entrancy. */
-		if (sig == SIGABRT) __stdio_exit();
+		 * conformance gain. __stdio_abort() skips held stream locks
+		 * and guards against re-entrant termination. */
+		if (sig == SIGABRT) __stdio_abort();
 		__exit_internal(__ENCODE_SIGNAL_EXIT(sig));
 	}
 	/* else, not fallthrough: cppcheck doesn't know __exit_internal is
@@ -1009,7 +1047,35 @@ int sigpending(sigset_t *s)
 	return 0;
 }
 
-int __sig_pending_member(int sig) { return pending_member(sig); }
+static int pending_timer_index(int timerid)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+static int pending_timer_index(int timerid)
+{
+	int i;
+	for (i = 0; i < process_pending.count; i++)
+		if (process_pending.entries[i].timer &&
+		    process_pending.entries[i].info.si_timerid == timerid) return i;
+	return -1;
+}
+
+void __sig_queue_timer_signal(const void *data)
+{
+	const siginfo_t *si = data;
+	int index = pending_timer_index(si->si_timerid);
+	if (index >= 0) {
+		siginfo_t *pending = &process_pending.entries[index].info;
+		long long overrun = (long long)pending->si_overrun + si->si_overrun + 1;
+		pending->si_overrun = overrun > INT_MAX ? INT_MAX : (int)overrun;
+	} else {
+		append_pending_to(&process_pending, si, 1);
+	}
+}
+
+void __sig_discard_timer_signal(int timerid)
+{
+	int index = pending_timer_index(timerid);
+	if (index >= 0) remove_pending_at(&process_pending, index);
+}
 
 int sigsuspend(const sigset_t *s)
 {
@@ -1023,7 +1089,7 @@ int sigsuspend(const sigset_t *s)
 	 * would leave this wait asleep after its signal already ran. */
 	__sig_lock();
 	old = blocked;
-	caught = caught_count;
+	caught = __sig_thread_caught_count();
 	blocked = *s;
 	sigdelset(&blocked, SIGKILL);
 	sigdelset(&blocked, SIGSTOP);
@@ -1031,12 +1097,12 @@ int sigsuspend(const sigset_t *s)
 	__sig_unlock();
 
 	/* Drain on this application thread so its temporary mask, not the
-	 * listener thread's TLS mask, decides which signals are eligible. The
-	 * delivery event retains a wake that lands after the state check, so no
-	 * bounded polling interval is needed. */
-	while (__sig_caught_count() == caught) {
+	 * listener thread's TLS mask, decides which signals are eligible. A
+	 * handler on another thread can set the shared delivery event, so only
+	 * an entry counted on this thread completes the wait. */
+	while (__sig_thread_caught_count() == caught) {
 		__sig_drain_pending();
-		if (__sig_caught_count() != caught) break;
+		if (__sig_thread_caught_count() != caught) break;
 		__sig_wait_delivery(0);
 	}
 

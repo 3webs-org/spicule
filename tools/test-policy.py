@@ -379,9 +379,9 @@ def probe(mode: str, fences: list[Fence]) -> int:
         # spawn legitimately succeeds -- a false STALE, not a real
         # posix_spawn() bug. A separate run directory keeps the probe's
         # working directory from ever coinciding with the directory an
-        # executable was built into.
-        run_dir = tmp / "run"
-        run_dir.mkdir()
+        # executable was built into. Give each probe its own directory
+        # so files or directories left after one failure cannot affect
+        # another probe's result.
         for number, group in enumerate(groups(fences), 1):
             disposition = group[0].disposition
             label = group[0].case_name or ",".join(f.ident for f in group)
@@ -408,6 +408,8 @@ def probe(mode: str, fences: list[Fence]) -> int:
                     print(f"         {line}")
                 failures += 1
                 continue
+            run_dir = tmp / f"run-{number}"
+            run_dir.mkdir()
             outcome, output = run_probe(executable, cfg, run_dir, label)
             if disposition == "PASS" and outcome == "PASS":
                 print(f"PASS     {label}")

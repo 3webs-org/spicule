@@ -667,7 +667,7 @@ static void test_nftw_chdir(void)
  * failing silently. */
 static void test_nftw_symlinks(void)
 {
-	int i;
+	int i, rc;
 
 	unlink("tailtree/link");
 	if (symlink("f1", "tailtree/link") < 0) {
@@ -700,7 +700,9 @@ static void test_nftw_symlinks(void)
 	 * existing file.  (This condition shall only occur if the FTW_PHYS
 	 * flag is not included in flags.)" */
 	unlink("tailtree/dangling");
-	if (symlink("no-such-target", "tailtree/dangling") == 0) {
+	rc = symlink("no-such-target", "tailtree/dangling");
+	CHECK(rc == 0);
+	if (rc == 0) {
 		reset_walk();
 		CHECK(nftw("tailtree", fn4, 5, 0) == 0);
 		i = find_ent("tailtree/dangling");

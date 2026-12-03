@@ -67,6 +67,11 @@
 #include <sys/stat.h>
 #include <sys/resource.h>
 
+#if defined(__APPLE__)
+#include <pthread.h>
+#include "../src/internal/libc.h"
+#endif
+
 extern char **environ;
 
 static int fails;
@@ -1387,6 +1392,46 @@ static void test_resetids(void)
 
 /* ---------------------------------------------------------------- */
 
+#if defined(__APPLE__)
+static void *spawn_without_other_thread_actions(void *arg)
+{
+	int *result = arg;
+	char *args[] = {(char *)self, (char *)"noop", NULL};
+	pid_t child;
+	int status;
+
+	*result = posix_spawn(&child, self, NULL, NULL, args, environ);
+	if (*result == 0 &&
+	    (waitpid(child, &status, 0) != child ||
+	     !WIFEXITED(status) || WEXITSTATUS(status) != 0))
+		*result = EIO;
+	return NULL;
+}
+
+static void test_pending_dup2_isolation(void)
+{
+	/* Hold an action list in this thread while a different thread
+	 * actually spawns a child. Darwin rejects a list larger than 64
+	 * before attempting any descriptor moves. This makes cross-thread
+	 * leakage observable without depending on descriptor allocation. */
+	const struct __spawn_dup2_target list[65] = {{0}};
+	pthread_t thread;
+	int rc, result = -1, count;
+
+	__spawn_set_pending_dup2s(list, sizeof list / sizeof list[0]);
+	rc = pthread_create(&thread, NULL, spawn_without_other_thread_actions,
+	                    &result);
+	CHECK(rc == 0);
+	if (rc == 0) {
+		CHECK(pthread_join(thread, NULL) == 0);
+		CHECK(result == 0);
+		CHECK(__spawn_pending_dup2s(&count) == list);
+		CHECK(count == (int)(sizeof list / sizeof list[0]));
+	}
+	__spawn_clear_pending_dup2s();
+}
+#endif
+
 int main(int argc, char **argv)
 {
 	pid_t probe = -1;
@@ -1478,6 +1523,9 @@ int main(int argc, char **argv)
 	test_spawnp_path_search();
 	test_enoent_and_errno();
 	test_null_actions_and_argv();
+#if defined(__APPLE__)
+	if (!SPICULE_TEST_POLICY_PROBE) test_pending_dup2_isolation();
+#endif
 
 	if (fails) { printf("posix-spawn: failures: %d\n", fails); return 1; }
 	if (unverified) {

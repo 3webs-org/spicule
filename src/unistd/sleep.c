@@ -17,8 +17,8 @@
  * recorded in test/POSIX-GAP-ACCOUNTING.md.
  *
  * POSIX timers use a dedicated manager thread (src/time/timer.c) that
- * signals a delivery event when it queues or catches a signal, waking
- * __alertable_delay() below and turning a caught handler into EINTR.
+ * queues a process signal and sets the delivery event. The waiting
+ * thread drains pending signals and returns EINTR if it runs a handler.
  *
  * The deadline is kept as an absolute NT system time -- the same clock
  * time()/clock_gettime(CLOCK_REALTIME) read and NtSetTimer's absolute
@@ -141,7 +141,7 @@ void __alarm_reset_after_fork(void)
  * Returns 0 if the whole interval elapsed. Returns -1/EINTR with *left
  * set to the ticks still owed if a signal-catching function ran first --
  * an *ignored* SIGALRM must leave the interval running, which is what
- * the __sig_caught_count() comparison distinguishes (it only changes for
+ * the __sig_thread_caught_count() comparison distinguishes (it only changes for
  * caught signals, not ignored ones).
  *
  * Elapsed time is measured on __plat_time_now(), not the performance
@@ -149,7 +149,7 @@ void __alarm_reset_after_fork(void)
  * across a clock step. */
 int __alertable_delay(long long ticks, long long *left, const char *operation)
 {
-	unsigned long caught = __sig_caught_count();
+	unsigned long caught = __sig_thread_caught_count();
 	long long start, now, t;
 
 	/* No unsafe/defer region needed: the only shared state here is reached
@@ -162,7 +162,7 @@ int __alertable_delay(long long ticks, long long *left, const char *operation)
 	start = __plat_time_now();
 	__pthread_testcancel();
 	__sig_drain_pending();
-	if (__sig_caught_count() != caught) {
+	if (__sig_thread_caught_count() != caught) {
 		if (left) *left = ticks;
 		errno = EINTR;
 		return -1;
@@ -184,7 +184,7 @@ int __alertable_delay(long long ticks, long long *left, const char *operation)
 		now = __plat_time_now();
 		ticks -= now - start;
 		start = now;
-		if (__sig_caught_count() != caught) {
+		if (__sig_thread_caught_count() != caught) {
 			if (left) *left = ticks > 0 ? ticks : 0;
 			errno = EINTR;
 			return -1;
@@ -234,15 +234,15 @@ int usleep(unsigned us)
 
 int pause(void)
 {
-	unsigned long caught = __sig_caught_count();
+	unsigned long caught = __sig_thread_caught_count();
 	/* pause.html: waits for a signal that is caught or terminates,
 	 * then EINTR. Alertable, so an alarm() APC ends it; an ignored
 	 * signal changes no counter and leaves pause() waiting, as POSIX
 	 * requires. No unsafe/defer region: see __alertable_delay() above. */
-	while (__sig_caught_count() == caught) {
+	while (__sig_thread_caught_count() == caught) {
 		__pthread_testcancel();
 		__sig_drain_pending();
-		if (__sig_caught_count() != caught) break;
+		if (__sig_thread_caught_count() != caught) break;
 		__sig_wait_delivery(0);
 	}
 	errno = EINTR;

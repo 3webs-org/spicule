@@ -939,6 +939,10 @@ static inline long long __duration_ticks(long long seconds, long nseconds)
 int __alertable_delay(long long ticks, long long *left, const char *operation);
 
 /* ---- stdio internals --------------------------------------------------- */
+void __stdio_fork_prepare(void);
+void __stdio_fork_parent(void);
+void __stdio_fork_child(int parent_tid);
+void __stdio_abort(void);
 void __stdio_exit(void);                     /* flush everything at exit */
 
 /* ---- exit -------------------------------------------------------------- */
@@ -1015,12 +1019,9 @@ void __sig_dispatch_kernel(int, const void *)
 void __sig_sync_timer_delivery(int sig);
 #endif
 int __sig_queue_process_info(int, const void *);
-/* How many times a signal-catching function has been entered.  Compared
- * across an alertable wait by src/unistd/sleep.c to tell a caught signal
- * (the wait ends, [EINTR]) from an ignored one (it does not) -- see the
- * comment on caught_count in src/signal/signal.c. */
+/* How many times a signal-catching function has been entered process-wide. */
 unsigned long __sig_caught_count(void);
-/* Same count, restricted to handlers entered by the calling thread. */
+/* Handler entries on the calling thread, used by alertable waits to detect EINTR. */
 unsigned long __sig_thread_caught_count(void);
 /* Subset of that count whose installed action requested SA_RESTART. */
 unsigned long __sig_thread_restart_count(void);
@@ -1103,16 +1104,12 @@ struct __spawn_dup2_target {
 	int fd;
 	__plat_handle_t h;
 };
-/* `list` is not copied: it must stay valid (spawn_common()'s own `extra`
- * array, a local) for as long as it takes __spawn() to return, exactly
- * like __spawn_set_pending_sigmask()'s own `mask` argument. */
+/* The list is borrowed by the calling thread until its __spawn()
+ * returns. Other callers cannot access or clear it. */
 void __spawn_set_pending_dup2s(const struct __spawn_dup2_target *list, int n)
     __attribute__((nonnull(1)));
 void __spawn_clear_pending_dup2s(void);
-/* *out_n set to the pending count (0 if none pending) and the list
- * pointer returned; NULL iff *out_n is 0. out_n required: the one real
- * call site (src/process/linux/plat_process.c) always passes the
- * address of its own local, never NULL. */
+/* Return this thread's list and write its count to *out_n. */
 const struct __spawn_dup2_target *__spawn_pending_dup2s(int *out_n)
     __attribute__((nonnull(1)));
 
@@ -1130,6 +1127,9 @@ void __alarm_reset_after_fork(void);
 void __pthread_testcancel(void);
 void __pthread_cancel_unsafe_enter(const char *);
 void __pthread_cancel_unsafe_leave(void);
+struct __pthread_cleanup;
+void __pthread_cleanup_push_current(struct __pthread_cleanup *);
+void __pthread_cleanup_pop_current(struct __pthread_cleanup *);
 void __pthread_cancel_defer_enter(void);
 void __pthread_cancel_defer_leave(void);
 
@@ -1171,7 +1171,11 @@ int __sig_disposition_is_default(int sig)
 int __sig_consume_child_stop(int pid);
 void __sigchld_job_control(struct __child *, int sig);
 void __sig_pending_reset_after_fork(void);
-int __sig_pending_member(int sig);
+void __sig_queue_timer_signal(const void *info) __attribute__((nonnull(1)))
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+void __sig_discard_timer_signal(int timerid)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+int __timer_accept_signal(int timerid, int signo, int overrun);
 void __timer_reinit_after_fork(void);
 void __mman_reset_after_fork(void);
 int __mman_fault_is_object_error(const void *);

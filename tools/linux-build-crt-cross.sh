@@ -77,6 +77,7 @@ FILES="
 	src/malloc/malloc.c
 	src/math/fenv.c
 	src/signal/signal.c
+	fuzz/linux_pilot_timer_stub.c
 	src/signal/linux/sigdelivery.c
 	src/signal/linux/plat_signal.c
 	src/process/children.c
@@ -87,6 +88,7 @@ FILES="
 	src/thread/pthread_cancel.c
 	src/thread/pthread_tsd.c
 	src/thread/linux/plat_thread.c
+	src/thread/linux/$arch/clone.S
 	src/misc/resource.c
 	src/unistd/getpid.c
 	src/unistd/ids.c

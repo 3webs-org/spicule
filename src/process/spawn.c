@@ -79,13 +79,11 @@ int __spawn_pending_priority(int *out)
 	return 1;
 }
 
-/* posix_spawn_file_actions_adddup2() targets above 2, for Linux's own
- * __plat_process_spawn() (src/process/linux/plat_process.c) alone -- see
- * struct __spawn_dup2_target's own comment (libc.h) for why this is the
- * mirror image of pending_priority above: NT never reads it back, Linux
- * is the only backend that needs a channel here at all. */
-static const struct __spawn_dup2_target *pending_dup2s;
-static int pending_dup2s_n;
+/* Linux and Darwin remap these targets after cloning. The list belongs
+ * to the thread that prepared it, just like the pending priority. An
+ * unrelated spawn must neither see the list nor clear it. */
+static __thread const struct __spawn_dup2_target *pending_dup2s;
+static __thread int pending_dup2s_n;
 
 void __spawn_set_pending_dup2s(const struct __spawn_dup2_target *list, int n)
 {
