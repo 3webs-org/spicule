@@ -256,6 +256,12 @@ original behavior and accepts the corrected behavior. Compliance tests cover
 the specified behavior. Use a separate control for a memory or thread safety
 property that the compliance test cannot establish.
 
+Prefer TokAlg for static safety checks. When a safety invariant needs more
+expressive power, extend TokAlg's algebra before creating a special-purpose
+checker. Specify and test the new transitions, including their behavior on
+unknown state, and check that existing diagnostics and safety guarantees hold
+before migrating a checker.
+
 When a temporary probe establishes an assumption the implementation relies on,
 turn it into a permanent fixture. Assert the expected behavior, including its
 applicable platforms and capabilities. Derive the expectation from the contract
