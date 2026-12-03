@@ -297,7 +297,7 @@ struct __fd {
 	 * has already moved past it by then). dbuf is lazily __malloc()'d
 	 * on this fd's first getdents() call, NULL until then; freed by
 	 * __fd_release_dynamic() before this slot is ever repurposed. */
-	unsigned char *dbuf;
+	unsigned char *dbuf withtok(internal_heap_allocated);
 	size_t dbufpos;         /* byte offset in dbuf of the next undecoded record */
 	size_t dbuflen;         /* bytes of dbuf holding real records; 0 = empty */
 	unsigned flags;        /* O_ACCMODE, O_APPEND, O_NONBLOCK, O_CLOEXEC as given
@@ -354,7 +354,7 @@ struct __fd *__fd_get(int fd);               /* NULL with errno=EBADF */
  * been installed into at all. f is required: every call site below
  * already holds a real &__fds[i] (an array element's address is never
  * NULL) or an already-__fd_get()-checked pointer. */
-void __fd_release_dynamic(struct __fd *f) __attribute__((nonnull(1)));
+void __fd_release_dynamic(struct __fd *f consume(internal_heap_allocated)) __attribute__((nonnull(1)));
 HANDLE __fd_handle(int fd);                  /* NULL with errno=EBADF */
 /* pos is required: both real bodies (src/internal/nt/fdpos.c's
  * `*pos = pi.CurrentByteOffset;` on the NT_SUCCESS path,

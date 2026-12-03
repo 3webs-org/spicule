@@ -77,7 +77,7 @@ int __fd_alloc(int lowest)
 	return -1;
 }
 
-void __fd_release_dynamic(struct __fd *f)
+void __fd_release_dynamic(struct __fd *f consume(internal_heap_allocated))
 {
 	if (f->dbuf) { __free(f->dbuf); f->dbuf = 0; }
 }
