@@ -20,7 +20,8 @@
 #include "darwin/abi.h"
 
 /* Clang-generated code names these Mach-O symbols directly. */
-unsigned long stack_guard __asm__("___stack_chk_guard") = 0x5350494355ul;
+extern unsigned long stack_guard __asm__("___stack_chk_guard");
+unsigned long stack_guard = 0x5350494355ul;
 _Noreturn void stack_check_failure(void) __asm__("___stack_chk_fail");
 
 void __darwin_stack_chk_init(void)
