@@ -9,13 +9,15 @@ parentheses, and examines the actual size argument of the allocators used by
 this tree.  Every site found is reported live, every run.
 
 Integer casts are handled separately by the Clang path-sensitive checker;
-this lexer does not guess from type, variable, or limit names.  Checked
-arithmetic should normally be expressed through src/internal/libc.h's
+this lexer does not guess from type, variable, or limit names. Allocation
+helper inputs are checked as written, without looking through variables or
+expanding macros. Arithmetic should normally be expressed through src/internal/libc.h's
 __size_* and __array_next_capacity helpers.  Escape comments are rejected.
 """
 
 from __future__ import annotations
 
+import argparse
 import collections
 import os
 import pathlib
@@ -35,6 +37,14 @@ ALLOC_SIZE_ARGS = {
     "reallocarray": (1, 2),
     "RtlAllocateHeap": (2,),
     "RtlReAllocateHeap": (3,),
+}
+# These helpers check the operands they receive. Arithmetic evaluated before
+# the call can wrap before that check has a chance to run.
+HELPER_SIZE_ARGS = {
+    "__array_next_capacity": (0, 1, 2, 3, 4),
+    "__util_array_capacity": (0, 1, 2, 3, 4),
+    "xrealloc": (1,),
+    "xreallocarray": (1, 2),
 }
 TOKEN = re.compile(
     r"[A-Za-z_]\w*|0[xX][0-9A-Fa-f]+|\d+|<<=|>>=|\*=|\+=|-=|"
@@ -181,6 +191,8 @@ def has_arithmetic(toks: list[Tok], begin: int, end: int, ignored: set[int]) -> 
                 have_operand = True
             continue
         text = toks[i].text
+        if text in ("++", "--"):
+            return True
         if text in ("+", "-", "*", "<<", ">>"):
             if have_operand:
                 return True
@@ -241,7 +253,7 @@ def growth_guarded(toks: list[Tok], variable: int, factor: str, operation: int,
     return False
 
 
-def scan(path: pathlib.Path) -> list[Site]:
+def scan(path: pathlib.Path, helper_inputs_only: bool = False) -> list[Site]:
     source = path.read_text(encoding="utf-8")
     lines = source.splitlines()
     toks = lex(mask_noncode(source))
@@ -257,7 +269,11 @@ def scan(path: pathlib.Path) -> list[Site]:
             sites.append(Site("forbidden-escape", rel, number, line.strip()))
 
     for i, tok in enumerate(toks[:-1]):
-        argnos = ALLOC_SIZE_ARGS.get(tok.text)
+        argnos = HELPER_SIZE_ARGS.get(tok.text)
+        rule = "helper-input-arithmetic"
+        if argnos is None and not helper_inputs_only:
+            argnos = ALLOC_SIZE_ARGS.get(tok.text)
+            rule = "allocation-arithmetic"
         if argnos is None or toks[i + 1].text != "(" or i + 1 not in parens:
             continue
         close = parens[i + 1]
@@ -270,9 +286,12 @@ def scan(path: pathlib.Path) -> list[Site]:
         if not bad:
             continue
         line = tok.line
-        sites.append(Site("allocation-arithmetic", rel, line,
+        sites.append(Site(rule, rel, line,
                           normalise(source, tok.start, toks[close].end)))
         allocation_spans.append((i, close))
+
+    if helper_inputs_only:
+        return sites
 
     def inside_allocation(index: int) -> bool:
         return any(a <= index <= b for a, b in allocation_spans)
@@ -320,7 +339,7 @@ def scan(path: pathlib.Path) -> list[Site]:
     return list(dict.fromkeys(sites))
 
 
-def fixture_test() -> None:
+def fixture_test(helper_inputs_only: bool) -> None:
     expected: collections.Counter[tuple[str, str, int]] = collections.Counter()
     actual: collections.Counter[tuple[str, str, int]] = collections.Counter()
     files = sorted(FIXTURES.glob("*.c"))
@@ -329,9 +348,10 @@ def fixture_test() -> None:
     for path in files:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             match = re.search(r"sizearith-expect:\s*([a-z-]+)", line)
-            if match:
+            if match and (not helper_inputs_only or
+                          match.group(1) in {"helper-input-arithmetic", "forbidden-escape"}):
                 expected[(path.name, match.group(1), number)] += 1
-        for site in scan(path):
+        for site in scan(path, helper_inputs_only):
             actual[(path.name, site.rule, site.line)] += 1
     if actual != expected:
         print("lint-sizearith: fixture self-test failed", file=sys.stderr)
@@ -354,19 +374,23 @@ def source_files(arguments: list[str]) -> list[pathlib.Path]:
 
 
 def main() -> int:
-    fixture_test()
-    arguments = sys.argv[1:]
-    files = source_files(arguments)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--helper-inputs", action="store_true",
+                        help="check arithmetic passed directly into allocation helpers")
+    parser.add_argument("paths", nargs="*")
+    args = parser.parse_args()
+    fixture_test(args.helper_inputs)
+    files = source_files(args.paths)
     if not files:
         print("lint-sizearith: FAILED -- no .c files scanned", file=sys.stderr)
         return 1
-    sites = [site for path in files for site in scan(path)]
+    sites = [site for path in files for site in scan(path, args.helper_inputs)]
     for site in sites:
         print(f"{site.path}:{site.line}: {site.rule}: {site.snippet}")
         print("  use checked size/growth conversion or a mechanically visible bound")
     if sites:
         print(f"lint-sizearith: {len(sites)} finding(s) in {len(files)} file(s)")
-        if os.environ.get("LINT_STRICT", "1") != "0":
+        if args.helper_inputs or os.environ.get("LINT_STRICT", "1") != "0":
             return 1
         return 0
     print(f"lint-sizearith: no findings ({len(files)} file(s) scanned; fixtures passed)")

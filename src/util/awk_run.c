@@ -159,6 +159,13 @@ static void *xrealloc(void *p, size_t n)
 	return r;
 }
 
+static void *xreallocarray(void *p, size_t count, size_t width)
+{
+	void *r = __util_reallocarray(p, count, width);
+	if (!r) oom();
+	return r;
+}
+
 static char *dupn_local(const char *s, size_t n)
     __attribute__((nonnull(1)));
 withtok(null_terminated)
@@ -656,13 +663,26 @@ static void fields_reserve(struct awk_interp *ip, int n)
 	if (n <= ip->fcap) return;
 	{
 		size_t newcap = ip->fcap ? (size_t)ip->fcap : 16;
-		if (ip->fcap && !__util_size_mul((size_t)ip->fcap, 2, &newcap)) oom();
 		while (newcap < (size_t)n) {
+			if (newcap > (size_t)INT_MAX / 2) {
+				newcap = (size_t)n;
+				break;
+			}
 			if (!__util_size_mul(newcap, 2, &newcap)) oom();
 		}
-		ip->flds = xrealloc(ip->flds, newcap * sizeof *ip->flds);
+		ip->flds = xreallocarray(ip->flds, newcap, sizeof *ip->flds);
 		ip->fcap = (int)newcap;
 	}
+}
+
+static char **append_split_field(char **fields, int *count, const char *text, size_t len)
+{
+	size_t next;
+	if (*count == INT_MAX || !__util_size_add((size_t)*count, 1, &next))
+		oom();
+	fields = xreallocarray(fields, next, sizeof *fields);
+	fields[(*count)++] = dupn_local(text, len);
+	return fields;
 }
 
 /* Splits `s` (length len) per `fs`'s XCU-defined field-splitting rules
@@ -690,8 +710,7 @@ static void split_into(const char *s, size_t len, const char *fs, int extra_nl_s
 			{
 				size_t start = i;
 				while (i < len && !(s[i] == ' ' || s[i] == '\t' || s[i] == '\n')) i++;
-				out = xrealloc(out, (size_t)(n + 1) * sizeof *out);
-				out[n++] = dupn_local(s + start, i - start);
+				out = append_split_field(out, &n, s + start, i - start);
 			}
 		}
 	} else if (fs[0] == 0) {
@@ -708,8 +727,7 @@ static void split_into(const char *s, size_t len, const char *fs, int extra_nl_s
 		size_t start = 0, i;
 		for (i = 0; i <= len; i++) {
 			if (i == len || s[i] == sep) {
-				out = xrealloc(out, (size_t)(n + 1) * sizeof *out);
-				out[n++] = dupn_local(s + start, i - start);
+				out = append_split_field(out, &n, s + start, i - start);
 				start = i + 1;
 			}
 		}
@@ -718,8 +736,7 @@ static void split_into(const char *s, size_t len, const char *fs, int extra_nl_s
 		size_t start = 0, i;
 		for (i = 0; i <= len; i++) {
 			if (i == len || s[i] == sep || s[i] == '\n') {
-				out = xrealloc(out, (size_t)(n + 1) * sizeof *out);
-				out[n++] = dupn_local(s + start, i - start);
+				out = append_split_field(out, &n, s + start, i - start);
 				start = i + 1;
 			}
 		}
@@ -738,12 +755,10 @@ static void split_into(const char *s, size_t len, const char *fs, int extra_nl_s
 				int eflags = pos ? REG_NOTBOL : 0;
 				if (pos == len || regexec(&re, tmp + pos, 1, &m, eflags) != 0 || (size_t)m.rm_so + pos >= len) break;
 				if (m.rm_so == m.rm_eo) { pos++; continue; } /* avoid a zero-width infinite loop */
-				out = xrealloc(out, (size_t)(n + 1) * sizeof *out);
-				out[n++] = dupn_local(s + start, (pos + (size_t)m.rm_so) - start);
+				out = append_split_field(out, &n, s + start, (pos + (size_t)m.rm_so) - start);
 				pos = start = pos + (size_t)m.rm_eo;
 			}
-			out = xrealloc(out, (size_t)(n + 1) * sizeof *out);
-			out[n++] = dupn_local(s + start, len - start);
+			out = append_split_field(out, &n, s + start, len - start);
 			free(tmp);
 			regfree(&re);
 		}
@@ -1035,10 +1050,18 @@ static char *read_paragraph_record(FILE *f, int *got)
 			if (!have_any) continue; /* leading blank line: skip */
 			break; /* blank line ends the paragraph */
 		}
-		rec = xrealloc(rec, reclen + (have_any ? 1 : 0) + linelen + 1);
+		size_t end, bytes;
+		if (!__util_size_add(reclen, have_any ? 1 : 0, &end) ||
+		    !__util_size_add(end, linelen, &end) ||
+		    !__util_size_add(end, 1, &bytes)) {
+			free(buf);
+			free(rec);
+			oom();
+		}
+		rec = xrealloc(rec, bytes);
 		if (have_any) rec[reclen++] = '\n';
 		for (size_t j = 0; j < linelen; j++) rec[reclen + j] = buf[j];
-		reclen += linelen;
+		reclen = end;
 		rec[reclen] = 0;
 		have_any = 1;
 		free(buf);
@@ -1365,12 +1388,14 @@ static char *awk_format(struct awk_interp *ip, const char *fmt, struct awk_value
 					default: need = snprintf(NULL, 0, subfmt, sv); break;
 					}
 					if (need > 0) {
-						char *buf = xrealloc(NULL, (size_t)need + 1);
+						size_t bytes;
+						if (!__util_size_add((size_t)need, 1, &bytes)) oom();
+						char *buf = xrealloc(NULL, bytes);
 						switch (atype) {
-						case AT_LL: snprintf(buf, (size_t)need + 1, subfmt, llv); break;
-						case AT_ULL: snprintf(buf, (size_t)need + 1, subfmt, ullv); break;
-						case AT_DBL: snprintf(buf, (size_t)need + 1, subfmt, dv); break;
-						default: snprintf(buf, (size_t)need + 1, subfmt, sv); break;
+						case AT_LL: snprintf(buf, bytes, subfmt, llv); break;
+						case AT_ULL: snprintf(buf, bytes, subfmt, ullv); break;
+						case AT_DBL: snprintf(buf, bytes, subfmt, dv); break;
+						default: snprintf(buf, bytes, subfmt, sv); break;
 						}
 						buf_append(&out, &len, &cap, buf, (size_t)need);
 						free(buf);
@@ -1883,12 +1908,10 @@ static struct awk_value call_builtin(struct awk_interp *ip, struct awk_node *cal
 				int eflags = pos ? REG_NOTBOL : 0;
 				if (pos == len || regexec(dynre, str + pos, 1, &m, eflags) != 0) break;
 				if (m.rm_so == m.rm_eo) { pos++; continue; }
-				out = xrealloc(out, (size_t)(n + 1) * sizeof *out);
-				out[n++] = dupn_local(str + start, (pos + (size_t)m.rm_so) - start);
+				out = append_split_field(out, &n, str + start, (pos + (size_t)m.rm_so) - start);
 				pos = start = pos + (size_t)m.rm_eo;
 			}
-			out = xrealloc(out, (size_t)(n + 1) * sizeof *out);
-			out[n++] = dupn_local(str + start, len - start);
+			out = append_split_field(out, &n, str + start, len - start);
 			if (n == 1 && out[0][0] == 0 && len == 0) { free(out[0]); free(out); out = NULL; n = 0; }
 		} else {
 			split_into(str, strlen(str), fs, 0, &out, &n);
@@ -1964,14 +1987,15 @@ static struct awk_value call_builtin(struct awk_interp *ip, struct awk_node *cal
 		return v;
 	}
 	if (!strcmp(name, "sprintf")) {
-		struct awk_value *args = na > 1 ? xrealloc(NULL, (size_t)(na - 1) * sizeof *args) : NULL;
+		int count = na > 1 ? na - 1 : 0;
+		struct awk_value *args = count ? xreallocarray(NULL, (size_t)count, sizeof *args) : NULL;
 		struct awk_value fmtv = eval(ip, a[0]);
 		int i;
 		char *s;
 		for (i = 1; args && i < na; i++) args[i - 1] = eval(ip, a[i]);
-		s = awk_format(ip, v_str(&fmtv, convfmt_str(ip)), args, na - 1);
+		s = awk_format(ip, v_str(&fmtv, convfmt_str(ip)), args, count);
 		v_free(&fmtv);
-		for (i = 0; args && i < na - 1; i++) v_free(&args[i]);
+		for (i = 0; i < count; i++) v_free(&args[i]);
 		free(args);
 		if (!s) awk_unwind_fatal();
 		v_str_init(&v, s, VK_STR);
@@ -2085,8 +2109,8 @@ static double v_num_p(struct awk_interp *ip, struct awk_node *n)
 
 static struct awk_value call_user_func(struct awk_interp *ip, struct awk_func *fn, struct awk_node **argnodes, int nargs)
 {
-	struct awk_cell **cells = fn->nparams ? xrealloc(NULL, (size_t)fn->nparams * sizeof *cells) : NULL; // NOLINT(bugprone-sizeof-expression) -- cells is awk_cell**, *cells is awk_cell*, the array holds pointers
-	unsigned char *isalias = fn->nparams ? xrealloc(NULL, (size_t)fn->nparams * sizeof *isalias) : NULL;
+	struct awk_cell **cells = fn->nparams > 0 ? xreallocarray(NULL, (size_t)fn->nparams, sizeof *cells) : NULL; // NOLINT(bugprone-sizeof-expression) -- cells is awk_cell**, *cells is awk_cell*, the array holds pointers
+	unsigned char *isalias = fn->nparams > 0 ? xreallocarray(NULL, (size_t)fn->nparams, sizeof *isalias) : NULL;
 	struct awk_frame frame, *prev_frame = ip->frame;
 	struct awk_value ret;
 	enum awk_sig sig;
@@ -2180,16 +2204,17 @@ static enum awk_sig exec_stmt(struct awk_interp *ip, struct awk_node *n, struct 
 			}
 			fputs(ors, f);
 		} else {
-			struct awk_value *args = n->nlist > 1 ? xrealloc(NULL, (size_t)(n->nlist - 1) * sizeof *args) : NULL;
+			int count = n->nlist > 1 ? n->nlist - 1 : 0;
+			struct awk_value *args = count ? xreallocarray(NULL, (size_t)count, sizeof *args) : NULL;
 			struct awk_value fmtv;
 			int i;
 			char *s;
 			if (n->nlist == 0) { v_str_init(&fmtv, xstrdup(""), VK_STR); }
 			else fmtv = eval(ip, n->list[0]);
 			for (i = 1; args && i < n->nlist; i++) args[i - 1] = eval(ip, n->list[i]);
-			s = awk_format(ip, v_str(&fmtv, convfmt_str(ip)), args, n->nlist > 0 ? n->nlist - 1 : 0);
+			s = awk_format(ip, v_str(&fmtv, convfmt_str(ip)), args, count);
 			v_free(&fmtv);
-			for (i = 0; args && i < n->nlist - 1; i++) v_free(&args[i]);
+			for (i = 0; i < count; i++) v_free(&args[i]);
 			free(args);
 			if (!s) awk_unwind_fatal();
 			fputs(s, f);
