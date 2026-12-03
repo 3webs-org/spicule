@@ -92,36 +92,11 @@ jobs:
         with:
           build: "true"
 
-  # Linux is complete on aarch64; x86_64 and i386 currently have curated
-  # CRT build/run coverage, plus the ELF-loader subset on x86_64.  Keep each
-  # architecture visible as its own matrix leg even though the x86 legs run
-  # under qemu on the arm64 host.
-  #
-  # All three legs move to flake.nix's devShell, not just aarch64: the
-  # aarch64 leg is a real native build+run on this job's own runner arch,
-  # and the x86_64/i386 legs were ALREADY cross-compiled (clang --target=
-  # ...-linux-gnu -fuse-ld=lld, -nostdlib -nostdinc, no host sysroot
-  # touched at all -- see tools/linux-build-crt-cross.sh's own banner) and
-  # run under qemu-user, not natively -- exactly the same runner/emulation
-  # split this job had under apt, so there is no arch this conversion asks
-  # Nix to do that apt was not already doing. That also means there is no
-  # 32-bit multilib gap to worry about for i386: nixpkgs' clang, like
-  # apt's, never resolves a host libc/sysroot for these builds at all.
-  # pkgs.clang/pkgs.lld/pkgs.qemu-user are already in flake.nix's devShell
-  # for exactly this job (see that file's own comment on those packages).
-  # Verified locally on this project's own aarch64 dev host -- the same
-  # runner arch `ubuntu-24.04-arm` gives CI -- via `nix develop --command
-  # ...` for each of this job's real steps: the aarch64-native
-  # `make` build plus every tools/linux-build*.sh suite (dirent, dlfcn,
-  # fs, malloc, misc, open, process, pthread-mutex, rename, socket*,
-  # statfam, thread, time, unistd2) all report PASS/ALL CHECKS PASSED; the
-  # x86_64 and i386 cross builds under qemu-x86_64/qemu-i386 (tools/linux-
-  # build-crt-cross.sh) both report PASS; and the x86_64 ELF-loader
-  # dlopen()/dlsym() suite (tools/linux-build-dlfcn-cross.sh) reports ALL
-  # DLOPEN TESTS PASS -- all identical to today's clean CI result on every
-  # arch this job covers.
+  # AArch64 runs the native Linux suites. The x86 CRT probes also run
+  # on their native kernel so clone() exercises pthread TLS. QEMU
+  # linux-user cannot implement Spicule's shared-memory, waitable clone.
   linux-builds:
-    runs-on: ubuntu-26.04-arm
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 30
     # id-token: write is what DeterminateSystems/magic-nix-cache-action's
     # own README example asks every job using it to set -- see the same
@@ -208,11 +183,16 @@ jobs:
           nix develop --command make -j"$(nproc)" obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe
           nix develop --command python3 tools/run-tests.py --runner env --timeout 120 --profile runtime=linux --profile target_arch=aarch64 \
             obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe
-      - name: Build and run cross-architecture CRT
+      - name: Build and run the x86 CRT
         if: matrix.arch != 'aarch64'
+        env:
+          SPICULE_QEMU_X86_64: env
+          SPICULE_QEMU_I386: env
         run: nix develop --command tools/linux-build-crt-cross.sh ${{ matrix.arch }}
       - name: Build and run x86_64 ELF loader
         if: matrix.arch == 'x86_64'
+        env:
+          SPICULE_QEMU_X86_64: env
         run: nix develop --command tools/linux-build-dlfcn-cross.sh x86_64
 
   # Every row produces the exact PE files consumed by its matching native
