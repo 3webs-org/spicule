@@ -39,6 +39,15 @@ shell, and per-architecture copies of the few headers that differ -- so
 See `./configure --help` and
 [CONTRIBUTING.md](CONTRIBUTING.md) for the full build and test loop.
 
+The experimental ARMv5TE Linux bootstrap builds with
+`tools/linux-build-armv5-bootstrap-cross.sh OUTPUT`. It exercises static ELF
+startup, soft-float EABI setjmp/longjmp, and local-exec TLS using the
+kernel's ARM user helpers. To run the probe, package `OUTPUT/rootfs`
+as a gzip-compressed newc initramfs and boot an ARM926-compatible
+Linux kernel with `rdinit=/probe-init`. The guest reports
+`ARMv5 Linux launcher, setjmp and TLS passed` before rebooting.
+The full Linux libc is not yet available for 32-bit ARM.
+
 ## Supported macOS versions
 
 **macOS 11 (Big Sur) or newer, on Apple silicon or Intel.** Every program is
