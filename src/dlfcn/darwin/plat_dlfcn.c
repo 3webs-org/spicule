@@ -203,22 +203,30 @@ const char *__plat_dlerror(void) { return err_seq ? err_buf : NULL; }
 unsigned long __plat_dlerror_seq(void) { return err_seq; }
 
 /* ---- the loader lock: recursive, so an initializer may dlopen() ------- */
-static pthread_mutex_t dl_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_t dl_owner;
-static unsigned dl_depth;
+static pthread_mutex_t dl_mutex;
+static pthread_once_t dl_mutex_once = PTHREAD_ONCE_INIT;
+static int dl_mutex_error;
 
-static void dl_lock(void)
+static void init_dl_mutex(void)
 {
-	pthread_t self = pthread_self();
-	if (dl_depth && pthread_equal(dl_owner, self)) { dl_depth++; return; }
-	pthread_mutex_lock(&dl_mutex);
-	dl_owner = self;
-	dl_depth = 1;
+	pthread_mutexattr_t attr;
+	int rc = pthread_mutexattr_init(&attr);
+
+	if (rc) {
+		dl_mutex_error = rc;
+		return;
+	}
+	rc = pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+	if (!rc) rc = pthread_mutex_init(&dl_mutex, &attr);
+	if (pthread_mutexattr_destroy(&attr)) abort();
+	dl_mutex_error = rc;
 }
 
-static void dl_unlock(void)
+static int prepare_dl_mutex(void)
 {
-	if (--dl_depth == 0) pthread_mutex_unlock(&dl_mutex);
+	int rc = pthread_once(&dl_mutex_once, init_dl_mutex);
+
+	return rc ? rc : dl_mutex_error;
 }
 
 /* ---- small parsing helpers -------------------------------------------- */
@@ -1112,12 +1120,18 @@ void *__plat_dlopen(const char *file, int mode)
 {
 	struct dlobj *o;
 	(void)mode;
-	dl_lock();
-	if (main_init() != 0) { dl_unlock(); return 0; }
-	if (!file) { dl_unlock(); return MAIN_PROGRAM; }
+	if (prepare_dl_mutex() || pthread_mutex_lock(&dl_mutex)) return 0;
+	if (main_init() != 0) {
+		if (pthread_mutex_unlock(&dl_mutex)) abort();
+		return 0;
+	}
+	if (!file) {
+		if (pthread_mutex_unlock(&dl_mutex)) abort();
+		return MAIN_PROGRAM;
+	}
 	unsafe_assume_string_terminated(file);
 	o = load_object(file, 0, 0);
-	dl_unlock();
+	if (pthread_mutex_unlock(&dl_mutex)) abort();
 	return o;
 }
 
@@ -1134,17 +1148,20 @@ void *__plat_dlsym(void *__restrict handle, const char *__restrict name withtok(
 	size_t n = strlen(name);
 	char *mangled;
 	void *p = 0;
-	dl_lock();
-	if (main_init() != 0) { dl_unlock(); return 0; }
+	if (prepare_dl_mutex() || pthread_mutex_lock(&dl_mutex)) return 0;
+	if (main_init() != 0) {
+		if (pthread_mutex_unlock(&dl_mutex)) abort();
+		return 0;
+	}
 	if (handle != MAIN_PROGRAM && !is_live(handle)) {
 		seterr("dlsym: invalid handle");
-		dl_unlock();
+		if (pthread_mutex_unlock(&dl_mutex)) abort();
 		return 0;
 	}
 	mangled = malloc(n + 2);
 	if (!mangled) {
 		seterr("dlsym: out of memory");
-		dl_unlock();
+		if (pthread_mutex_unlock(&dl_mutex)) abort();
 		return 0;
 	}
 	mangled[0] = '_';
@@ -1152,21 +1169,21 @@ void *__plat_dlsym(void *__restrict handle, const char *__restrict name withtok(
 	p = handle == MAIN_PROGRAM ? lookup_in(MAIN_PROGRAM, mangled) : lookup_tree(handle, mangled, 0);
 	free(mangled);
 	if (!p) seterr("dlsym: symbol not found: %s", name);
-	dl_unlock();
+	if (pthread_mutex_unlock(&dl_mutex)) abort();
 	return p;
 }
 
 int __plat_dlclose(void *handle)
 {
 	if (handle == MAIN_PROGRAM) return 0;
-	dl_lock();
+	if (prepare_dl_mutex() || pthread_mutex_lock(&dl_mutex)) return -1;
 	if (!is_live(handle)) {
 		seterr("dlclose: invalid handle");
-		dl_unlock();
+		if (pthread_mutex_unlock(&dl_mutex)) abort();
 		return -1;
 	}
 	unload_object(handle);
-	dl_unlock();
+	if (pthread_mutex_unlock(&dl_mutex)) abort();
 	return 0;
 }
 
