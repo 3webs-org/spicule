@@ -4,4 +4,4 @@
  * Darwin uses the Linux backend's plat_isatty.c unchanged: it is written over
  * public POSIX interfaces and makes no system call of its own.
  */
-#include "../linux/plat_isatty.c"
+#include "../plat_isatty_posix.inc"

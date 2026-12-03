@@ -4,4 +4,4 @@
  * Darwin uses the Linux backend's fdpos.c unchanged: it makes no system
  * call and depends only on POSIX semantics both kernels share.
  */
-#include "../linux/fdpos.c"
+#include "../fdpos_posix.inc"

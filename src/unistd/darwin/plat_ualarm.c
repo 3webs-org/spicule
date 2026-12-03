@@ -4,4 +4,4 @@
  * Darwin uses the Linux backend's plat_ualarm.c unchanged: ualarm() over
  * setitimer(), with no system call of its own.
  */
-#include "../linux/plat_ualarm.c"
+#include "../plat_ualarm_posix.inc"

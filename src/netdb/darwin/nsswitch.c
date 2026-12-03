@@ -5,4 +5,4 @@
  * /etc databases and the resolver's socket calls, with no system call of
  * its own.
  */
-#include "../linux/nsswitch.c"
+#include "../nsswitch_posix.inc"
