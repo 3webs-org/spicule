@@ -36,6 +36,7 @@
 #include "plat_misc.h"
 #include "plat_fd.h"
 #include "unsafe_pointer.h"
+#include "syscall_result.h"
 
 /* aarch64 Linux syscall numbers, confirmed against this host's own
  * <sys/syscall.h>. */
@@ -205,11 +206,6 @@ static long syscall(long number, ...)
 	return ret;
 }
 #endif
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 static int unbox_fd(__plat_handle_t h) { return (int)((long)h - 1); }
 /* __plat_handle_t is an opaque one-word carrier shared with the NT

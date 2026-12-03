@@ -56,6 +56,7 @@
 #include "plat_thread.h"
 #include "linux/sync.h"
 #include "unsafe_pointer.h"
+#include "syscall_result.h"
 #if defined(__aarch64__)
 #include "linux/tls.h"
 #endif
@@ -182,11 +183,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
  * kernel/fork.c source rather than assumed. */
 extern long __spicule_linux_clone(__plat_thread_entry_t fn, void *stack_top, // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- libc-internal name is intentionally reserved against application collision
                                  long flags, void *arg, void *tls);
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 /* The raw kernel `struct timespec` shape (two `long`s, seconds then
  * nanoseconds) -- defined locally rather than pulling in spicule's own

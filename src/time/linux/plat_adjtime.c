@@ -45,6 +45,7 @@
 #include <sys/time.h>
 #include <string.h>
 #include <errno.h>
+#include "syscall_result.h"
 
 /* Linux syscall number -- aarch64 confirmed against this host's own
  * <sys/syscall.h> via a throwaway host-glibc oracle program (the same
@@ -184,11 +185,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #else
 #error "plat_adjtime.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 int adjtime(const struct timeval *delta, struct timeval *olddelta)
 {

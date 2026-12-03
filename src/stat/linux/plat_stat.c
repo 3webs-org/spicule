@@ -66,6 +66,7 @@
 #include "libc.h"
 #include "linux/dirfd.h"
 #include "plat_stat.h"
+#include "syscall_result.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
  * <sys/syscall.h>; x86_64/i386 confirmed against this host's own
@@ -179,11 +180,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #else
 #error "plat_stat.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 static int unbox(__plat_handle_t h)
 {

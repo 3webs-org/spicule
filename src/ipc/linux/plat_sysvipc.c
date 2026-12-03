@@ -54,6 +54,7 @@
 #include <stdarg.h>
 #include <errno.h>
 #include "unsafe_pointer.h"
+#include "syscall_result.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
  * kernel headers (arch/arm64/include/uapi/asm/unistd.h, via the
@@ -174,11 +175,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #else
 #error "plat_sysvipc.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 /* asm-generic/ipcbuf.h's struct ipc64_perm. __kernel_mode_t is 4 bytes
  * (`unsigned int`, asm-generic/posix_types.h) on aarch64/x86_64, so

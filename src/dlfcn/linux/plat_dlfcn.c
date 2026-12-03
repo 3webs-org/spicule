@@ -219,6 +219,7 @@
 #include "unsafe_pointer.h"
 #include "util.h"
 #include "ownership_stubs.h"
+#include "syscall_result.h"
 
 static int table_bytes(size_t count, size_t element_size, size_t *out)
     __attribute__((nonnull(3)));
@@ -395,8 +396,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #else
 #error "plat_dlfcn.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
-
-static int is_sys_error(long ret) { return (unsigned long)ret >= (unsigned long)-4095L; }
 
 #if defined(__i386__)
 static void *raw_mmap(void *addr, size_t len, int prot, int flags, int fd, long off)

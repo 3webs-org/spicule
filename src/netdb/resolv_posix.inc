@@ -34,16 +34,12 @@
 #include <errno.h>
 #include "nss_paths.h"
 #include "netdb_internal.h"
+#include "syscall_result.h"
 
 /* The UDP transport: six calls, which a platform without Linux's raw
  * socket syscalls replaces by defining SPICULE_RESOLV_TRANSPORT and its
  * own resolv_udp_*() before including this file (src/netdb/darwin/
  * resolv.c). Each returns -1 (open) or a negative errno on failure. */
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
-
 #ifndef SPICULE_RESOLV_TRANSPORT
 #if defined(__aarch64__)
 #define SYS_close      57

@@ -19,6 +19,7 @@
 // NOLINTBEGIN(misc-include-cleaner)
 #include "plat_pages.h"
 #include "unsafe_pointer.h"
+#include "syscall_result.h"
 
 #if defined(__aarch64__)
 #define SYS_mmap 222
@@ -96,11 +97,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 	return ret;
 }
 #endif
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 withtok(platform_pages_allocated)
 void *__plat_pages_alloc(size_t n)
