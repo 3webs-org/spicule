@@ -17,7 +17,8 @@ FIXTURES = ROOT / "tools/lint-signal-safety-fixtures"
 DIAGNOSTIC = re.compile(
     r"^(.*?):(\d+):(\d+): warning: "
     r"(signal handler call is not proven async-signal-safe|"
-    r"signal handler writes non-atomic global state); context '(.*)'; "
+    r"signal handler writes non-atomic global state|"
+    r"signal accounting operation is not thread-local); context '(.*)'; "
     r"expression '(.*)' \[spicule\.SignalSafety\]$"
 )
 

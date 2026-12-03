@@ -1084,7 +1084,7 @@ endif
 # process (pid 4). Each Unix test set
 # includes its own dynamic-loader and hardware-fault tests.
 ifneq ($(filter $(PLATFORM),darwin linux),)
-NT_ONLY_TESTS = entry-arg posix-errno sparse-zerodata spawn-stdhandle-attr rpath posix-dl posix-pipe-wquota posix-kill-perm-win \
+NT_ONLY_TESTS = entry-arg posix-errno sparse-zerodata spawn-stdhandle-attr rpath posix-dl posix-pipe-wquota posix-kill-perm-win posix-console-signal \
 	posix-socket-accept posix-socket-bind posix-socket-connect posix-socket-ea \
 	posix-socket-getname posix-socket-poll posix-socket-pollmulti posix-socket-shape
 TEST_SRCS := $(filter-out $(NT_ONLY_TESTS:%=$(srcdir)/test/%.c),$(TEST_SRCS))
@@ -1192,6 +1192,13 @@ obj/test/posix-sched-state.exe: $(srcdir)/test/sched-state-fixture-src/main.c ob
 
 -include obj/test/sched-state-backend.d
 endif
+
+# The native console probe is launched in an isolated console by the
+# Windows diagnostic harness, not by the normal test runner.
+obj/test/console-native.exe: $(srcdir)/test/console-native-fixture-src/main.c $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
+
+-include obj/test/console-native.d
 
 # test-exes: build every test PE, run none of them.  Same prerequisite
 # list `check` has, minus the running -- so it also drags in the plugin

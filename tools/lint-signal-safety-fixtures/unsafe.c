@@ -55,3 +55,18 @@ void install_unsafe_actions(void) {
   sigaction(3, &(struct sigaction){.callback.sa_handler = unsafe_inline_handler},
             0);
 }
+
+static unsigned long global_count;
+static _Atomic unsigned long global_atomic_count;
+void opaque_record(void);
+
+signal_thread_accounting
+static void wrong_record(void) {
+  global_count++; /* signal-safety-expect */
+  opaque_record(); /* signal-safety-expect */
+}
+
+static unsigned long wrong_count(void) signal_thread_accounting;
+static unsigned long wrong_count(void) {
+  return global_atomic_count; /* signal-safety-expect */
+}
