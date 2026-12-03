@@ -41,6 +41,7 @@ enum class OwnershipKind : unsigned char { Owned, Consumed };
 /* Element regions of elements_withtok(F, n) fields whose index was proven
  * below the count where the subscript was evaluated. */
 REGISTER_SET_WITH_PROGRAMSTATE(FieldElementInBounds, const MemRegion *)
+REGISTER_SET_WITH_PROGRAMSTATE(ParameterElementInBounds, const MemRegion *)
 
 REGISTER_MAP_WITH_PROGRAMSTATE(OwnershipMap, SymbolRef, OwnershipKind)
 
@@ -3921,6 +3922,30 @@ public:
         addRange(Result->Value, Entry.second);
   }
 
+  // Compare in the original unsigned element units. The explicit
+  // definedness check keeps signed overflow in a derived index from
+  // producing a usable bound, and bit-vector ordering accounts for
+  // unsigned subtraction that wraps.
+  bool proveElementIndexBelow(SVal Index, SVal Count, QualType CountType) {
+    auto AsScalar = [&](SVal Value) {
+      if (auto Concrete = Value.getAs<nonloc::ConcreteInt>())
+        return literal(Concrete->getValue());
+      return translate(Value.getAsSymbol());
+    };
+    auto I = AsScalar(Index);
+    auto N = AsScalar(Count);
+    auto Type = cType(CountType);
+    if (!I || !N || I->Type.Width != Type.Width || N->Type.Width != Type.Width)
+      return false;
+    auto UnsignedIndex = Algebra.convert(*I, Type);
+    auto UnsignedCount = Algebra.convert(*N, Type);
+    if (!UnsignedIndex || !UnsignedCount)
+      return false;
+    Solver.add(!(I->Defined && N->Defined &&
+                 z3::ult(UnsignedIndex->Value, UnsignedCount->Value)));
+    return spicule::algebra::provesUnsatisfiable(Solver);
+  }
+
   // Proves `index * ElemWidth + Required <= Extent`, in bytes, with every
   // step -- the extent expression, the index expression, and this
   // function's own element-width scale/add -- computed with the exact
@@ -4828,8 +4853,9 @@ public:
     return Value;
   }
 
-  static bool parameterSpanProvesNonNull(const Expr *Pointer,
-                                         CheckerContext &C) {
+  static bool parameterSpanProves(const Expr *Pointer, CheckerContext &C,
+                                  const ArraySubscriptExpr *Access = nullptr,
+                                  const ElementRegion *Element = nullptr) {
     const auto *Frame =
         dyn_cast<StackFrameContext>(C.getLocationContext());
     const auto *Function =
@@ -4838,6 +4864,7 @@ public:
     const auto *Carrier = Named ? dyn_cast<ParmVarDecl>(Named->getDecl())
                                 : nullptr;
     if (!Function || !Frame->inTopFrame() || !Carrier ||
+        !Carrier->getType()->isPointerType() ||
         Carrier->getDeclContext() != Function)
       return false;
     unsigned Index = Carrier->getFunctionScopeIndex();
@@ -4855,12 +4882,39 @@ public:
           continue;
         const auto *Count =
             Function->getParamDecl(Span->Count->getFunctionScopeIndex());
-        auto Value = entryParameterValue(Count, Frame, State);
-        auto Positive = Value && State->isNull(*Value).isConstrainedFalse()
-                            ? spicule::algebra::ProofStatus::Proved
-                            : spicule::algebra::ProofStatus::Unproved;
-        if (spicule::algebra::requiredSpanProvesNonNull(Span->Sort, Positive))
-          return true;
+        auto EntryCount = entryParameterValue(Count, Frame, State);
+        if (!EntryCount)
+          continue;
+        SVal Value = *EntryCount;
+        if (Access) {
+          auto IndexType = Access->getIdx()->getType();
+          if (!hasQualifier(Span->Sort, "qual:element_extent") ||
+              !IndexType->isUnsignedIntegerType() ||
+              !C.getASTContext().hasSameUnqualifiedType(
+                  Carrier->getType()->getPointeeType(),
+                  Element->getElementType()))
+            continue;
+          bool Below = indexProvenBelow(Access, Value.getAs<NonLoc>(),
+                                        Count->getType(), State, C);
+#ifdef SPICULE_OWNERSHIP_Z3
+          if (!Below && C.getASTContext().getIntWidth(IndexType) ==
+                            C.getASTContext().getIntWidth(Count->getType())) {
+            OwnershipZ3Proof Proof(ownershipZ3Engine(), C.getASTContext(), State);
+            Below = Proof.proveElementIndexBelow(Element->getIndex(), Value,
+                                                Count->getType());
+          }
+#endif
+          if (spicule::algebra::requiredElementSpanProvesExtent(
+                  Span->Sort, Below ? spicule::algebra::ProofStatus::Proved
+                                    : spicule::algebra::ProofStatus::Unproved))
+            return true;
+        } else {
+          auto Positive = State->isNull(Value).isConstrainedFalse()
+                              ? spicule::algebra::ProofStatus::Proved
+                              : spicule::algebra::ProofStatus::Unproved;
+          if (spicule::algebra::requiredSpanProvesNonNull(Span->Sort, Positive))
+            return true;
+        }
       }
     }
     return false;
@@ -4870,7 +4924,7 @@ public:
     return isAlwaysNonNullGlobal(Pointer) ||
            valueProvenNonNull(C.getSVal(nonNullEvalExpr(Pointer)),
                               C.getState()) ||
-           parameterSpanProvesNonNull(Pointer, C);
+           parameterSpanProves(Pointer, C);
   }
 
   void checkPointerExpression(const Expr *Pointer, const Stmt *Dereference,
@@ -4924,9 +4978,14 @@ public:
 
   void checkPostStmt(const ArraySubscriptExpr *Subscript,
                      CheckerContext &C) const {
-    const MemRegion *Element = C.getSVal(Subscript).getAsRegion();
-    if (Element && fieldArrayProvenNonNull(Subscript, C))
-      C.addTransition(C.getState()->add<FieldElementInBounds>(Element));
+    const MemRegion *Region = C.getSVal(Subscript).getAsRegion();
+    if (Region && fieldArrayProvenNonNull(Subscript, C)) {
+      C.addTransition(C.getState()->add<FieldElementInBounds>(Region));
+      return;
+    }
+    const auto *Element = dyn_cast_or_null<ElementRegion>(Region);
+    if (Element && parameterSpanProves(Subscript->getBase(), C, Subscript, Element))
+      C.addTransition(C.getState()->add<ParameterElementInBounds>(Element));
   }
 
   void checkPreStmt(const MemberExpr *Member, CheckerContext &C) const {
@@ -5411,7 +5470,15 @@ public:
     }
     CharUnits Width = C.getASTContext().getTypeSizeInChars(Type);
     if (const auto *Element = dyn_cast<ElementRegion>(Region)) {
-      if (arrayIndexProvenInBounds(Element, State, C)) {
+      QualType ElementType = Element->getElementType();
+      // A cast can access storage at the same symbolic location with a
+      // different type. The cached proof covers only the original element.
+      bool UsesProvenElement =
+          State->contains<ParameterElementInBounds>(Region) &&
+          !ElementType->isIncompleteType() &&
+          C.getASTContext().hasSameUnqualifiedType(Type, ElementType) &&
+          Width == C.getASTContext().getTypeSizeInChars(ElementType);
+      if (UsesProvenElement || arrayIndexProvenInBounds(Element, State, C)) {
         if (!alignmentProven(Region, Type, C.getASTContext()))
           report("dereference alignment is not proven valid", Statement, State,
                  C);

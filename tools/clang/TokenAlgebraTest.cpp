@@ -346,6 +346,18 @@ void sentinel_param(int value __attribute__((annotate("qual:integer_sentinel=-1"
                         findTokenSort(Context, "disjoint_span"),
                         ProofStatus::Proved),
                     "disjointness proved a nonnull carrier");
+  for (const char *Family : {"byte_span", "element_span", "disjoint_span"}) {
+    const TokenSort *Span = findTokenSort(Context, Family);
+    bool IsElementSpan = llvm::StringRef(Family) == "element_span";
+    Passed &= require(
+        requiredElementSpanProvesExtent(Span, ProofStatus::Proved) ==
+            IsElementSpan,
+        "a proven element index accepted the wrong extent unit");
+    Passed &= require(
+        !requiredElementSpanProvesExtent(Span, ProofStatus::Unproved) &&
+            !requiredElementSpanProvesExtent(Span, ProofStatus::Refuted),
+        "an unproved or out-of-range element index supplied an extent");
+  }
   Passed &= require(Dynamic != nullptr, "nominal token typedef not found");
   Passed &= require(hasQualifier(Dynamic, "qual:dynamic_storage"),
                     "exact qualifier not found");

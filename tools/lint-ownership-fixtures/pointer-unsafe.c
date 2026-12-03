@@ -340,3 +340,35 @@ int overwritten_asm_span_carrier(
 	__asm__ volatile ("" : "=r"(s) : "0"((const char *)0));
 	return limit ? s[0] : 0; /* ownership-expect: pointer-null */
 }
+
+tokdef fixture_counted_elements l_unlimited implicit_drop element_extent zero_vacuous;
+
+unsigned element_span_rejects_one_past(
+    const unsigned *s withtok(fixture_counted_elements(n)), size_t n)
+{
+	if (n == 0) return 0;
+	return s[n]; /* ownership-expect: pointer-extent */
+}
+
+unsigned element_span_rejects_wrapped_index(
+    const unsigned *s withtok(fixture_counted_elements(n)), size_t n)
+{
+	if (n == 0) return 0;
+	return s[n - 2]; /* ownership-expect: pointer-extent */
+}
+
+unsigned byte_span_does_not_supply_element_extent(
+    const unsigned *s withtok(fixture_counted_bytes(n)), size_t n)
+{
+	if (n == 0) return 0;
+	return s[n - 1]; /* ownership-expect: pointer-extent */
+}
+
+unsigned long long widened_access_exceeds_proven_element(
+    const unsigned *s withtok(fixture_counted_elements(n)), size_t n)
+{
+	if (!s || n == 0) return 0;
+	unsigned last = s[n - 1];
+	const unsigned long long *wide = (const unsigned long long *)(const void *)s;
+	return wide[n - 1] + last; /* ownership-expect: pointer-extent */
+}

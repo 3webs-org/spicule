@@ -262,6 +262,14 @@ inline bool requiredSpanProvesNonNull(const TokenSort *Sort,
           hasQualifier(Sort, "qual:element_extent"));
 }
 
+/* An element bound is expressed in the carrier's element units. A
+ * byte extent or disjointness relation cannot satisfy that obligation. */
+inline bool requiredElementSpanProvesExtent(const TokenSort *Sort,
+                                            ProofStatus BelowCount) {
+  return BelowCount == ProofStatus::Proved &&
+         hasQualifier(Sort, "qual:element_extent");
+}
+
 struct RequiredSpanCount {
   const TokenSort *Sort;
   const clang::ParmVarDecl *Count;

@@ -873,3 +873,14 @@ size_t guarded_span_length(const char *s withtok(fixture_counted_bytes(limit)),
 	while (i < limit && s[i]) i++;
 	return i;
 }
+
+tokdef fixture_counted_elements l_unlimited implicit_drop element_extent zero_vacuous;
+
+void element_span_accepts_countdown(
+    unsigned *d withtok(fixture_counted_elements(n)),
+    const unsigned *s withtok(fixture_counted_elements(n)),
+    size_t n)
+{
+	for (size_t i = n; i > 0; i--)
+		d[i - 1] = s[i - 1];
+}
