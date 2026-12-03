@@ -272,12 +272,12 @@
           # no automated link between a GitHub Actions env var and a Nix
           # derivation.
           wineFork = pkgs.wineWow64Packages.minimal.overrideAttrs (old: {
-            version = "52fef96f6";
+            version = "0efe88ba6";
             src = pkgs.fetchFromGitHub {
-              owner = "Pandapip1";
+              owner = "PandapipBot";
               repo = "wine";
-              rev = "52fef96f65a73013ee922e8143f22575ec727e21";
-              hash = "sha256-0WApht2wtfugN0lby3wbZPcqov1BTodGQMCDIlJ+D2E=";
+              rev = "0efe88ba628395eda820c3df4fbb0248b860251f";
+              hash = "sha256-TzB0DpTvIV8inELMDCK85Enw6Nbr7Xw3S+9bWGdzcWI=";
             };
             patches = [
               (pkgs.writeText "wine-unix-datagram-pair.patch" ''
