@@ -1103,16 +1103,12 @@ struct __spawn_dup2_target {
 	int fd;
 	__plat_handle_t h;
 };
-/* `list` is not copied: it must stay valid (spawn_common()'s own `extra`
- * array, a local) for as long as it takes __spawn() to return, exactly
- * like __spawn_set_pending_sigmask()'s own `mask` argument. */
+/* The list is borrowed by the calling thread until its __spawn()
+ * returns. Other callers cannot access or clear it. */
 void __spawn_set_pending_dup2s(const struct __spawn_dup2_target *list, int n)
     __attribute__((nonnull(1)));
 void __spawn_clear_pending_dup2s(void);
-/* *out_n set to the pending count (0 if none pending) and the list
- * pointer returned; NULL iff *out_n is 0. out_n required: the one real
- * call site (src/process/linux/plat_process.c) always passes the
- * address of its own local, never NULL. */
+/* Return this thread's list and write its count to *out_n. */
 const struct __spawn_dup2_target *__spawn_pending_dup2s(int *out_n)
     __attribute__((nonnull(1)));
 
