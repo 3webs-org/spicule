@@ -240,15 +240,18 @@ static void real_timer_expire(long long now)
 	if (timer_expire(&real_timer, now)) __sig_queue_itimer_alarm();
 }
 
-static void real_alarm_apc(unsigned long generation)
+void __timer_alarm_apc_fire(unsigned long generation)
 {
+	int expired = 0;
 	__sig_lock();
 	/* NtSetTimer can queue an APC that cannot be withdrawn by cancel. */
 	if (real_timer_apc && real_timer.due && generation == real_timer_generation) {
 		real_timer.due = 0;
-		__raise_internal(SIGALRM);
+		__sig_queue_itimer_alarm();
+		expired = 1;
 	}
 	__sig_unlock();
+	if (expired) __sig_drain_pending();
 }
 #endif
 
@@ -679,7 +682,7 @@ unsigned alarm(unsigned seconds)
 	generation = real_timer_generation + 1;
 	if (seconds) {
 		now = __plat_time_now() + (long long)seconds * __TICKS_PER_SEC;
-		if (__plat_alarm_arm(now, generation, real_alarm_apc) < 0) {
+		if (__plat_alarm_arm(now, generation) < 0) {
 			__sig_unlock();
 			return old_seconds > UINT_MAX ? UINT_MAX : (unsigned)old_seconds;
 		}

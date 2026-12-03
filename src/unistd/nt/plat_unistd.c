@@ -21,7 +21,7 @@
 #include "plat_unistd.h"
 
 /* ======================================================================
- * sleep.c: the process-wide alarm timer, and the clock alarm()/
+ * timer.c: the process-wide alarm timer, and the clock alarm()/
  * __alertable_delay() share with it.
  * ====================================================================== */
 
@@ -38,19 +38,15 @@ long long __plat_time_now(void)
  * __plat_alarm_reset_after_fork() can simply forget it (see that
  * function) instead of having to decide whether a handle number is safe
  * to close. */
-static HANDLE alarm_timer;
-/* Which front-door callback to invoke, and with what identity, the next
- * time alarm_apc runs.  Set together with every successful arm, read
- * only from alarm_apc. */
-static __plat_alarm_fn alarm_deliver;
+static HANDLE alarm_timer SPICULE_GUARDED_BY(__spicule_sig_lock_token);
 
 static void NTAPI alarm_apc(PVOID ctx, ULONG lo, LONG hi) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	(void)lo; (void)hi;
-	if (alarm_deliver) alarm_deliver((unsigned long)(ULONG_PTR)ctx);
+	__timer_alarm_apc_fire((unsigned long)(ULONG_PTR)ctx);
 }
 
-int __plat_alarm_arm(long long due, unsigned long seq, __plat_alarm_fn deliver) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+int __plat_alarm_arm(long long due, unsigned long seq) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	LARGE_INTEGER at = due;
 
@@ -68,7 +64,6 @@ int __plat_alarm_arm(long long due, unsigned long seq, __plat_alarm_fn deliver) 
 			return -1;
 		}
 	}
-	alarm_deliver = deliver;
 	if (!NT_SUCCESS(NtSetTimer(alarm_timer, &at, alarm_apc, (PVOID)(ULONG_PTR)seq, 0, 0, NULL)))
 		return -1;
 	return 0;
@@ -79,10 +74,11 @@ void __plat_alarm_cancel(void)
 	if (alarm_timer) NtCancelTimer(alarm_timer, NULL);
 }
 
+/* Called in the fork child before any replacement service starts. */
+void __plat_alarm_reset_after_fork(void) SPICULE_NO_THREAD_SAFETY_ANALYSIS;
 void __plat_alarm_reset_after_fork(void)
 {
 	alarm_timer = 0;
-	alarm_deliver = 0;
 }
 
 /* ======================================================================

@@ -37,7 +37,7 @@
 #include "libc.h"
 #include "plat_unistd.h"
 
-#if defined(__linux__) || defined(_SPICULE_NATIVE_BUILD)
+#if !defined(_WIN32) && (!defined(__APPLE__) || defined(_SPICULE_NATIVE_BUILD))
 /* Absolute time (see __plat_time_now()) the pending SIGALRM is due; 0
  * means no request. */
 static long long alarm_due;
