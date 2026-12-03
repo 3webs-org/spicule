@@ -1616,7 +1616,20 @@ static int run_program(struct sed_state *st, struct program *pr, int opt_n)
 						buf_append(&st->hold, st->pattern.data ? st->pattern.data : "", st->pattern.len);
 						pc++;
 						break;
-					case CMD_EXCHANGE: { struct buf tmp = st->pattern; st->pattern = st->hold; st->hold = tmp; pc++; break; }
+					case CMD_EXCHANGE: {
+						struct buf tmp;
+						/* An untouched hold space is an empty string. After
+						 * exchange, regex commands read it as a C string. */
+						if (!st->hold.data && buf_append(&st->hold, "", 0) < 0) {
+							__util_diagf("sed: out of memory initializing hold space\n");
+							return 1;
+						}
+						tmp = st->pattern;
+						st->pattern = st->hold;
+						st->hold = tmp;
+						pc++;
+						break;
+					}
 					case CMD_APPEND: queue_append(&st->aq, APPEND_TEXT, cmd->text); pc++; break;
 					case CMD_INSERT: fputs(cmd->text, stdout); pc++; break;
 					case CMD_CHANGE: {
