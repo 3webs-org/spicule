@@ -1168,6 +1168,22 @@ obj/test/posix-aio-signal.exe: $(srcdir)/test/aio-signal-fixture-src/main.c obj/
 -include obj/test/signal-wait-backend.d obj/test/select-signal-backend.d obj/test/aio-wait-backend.d
 endif
 
+# Test a target APC after loader TLS exists but before pthread adoption.
+ifneq ($(filter nt darwin,$(PLATFORM)),)
+TEST_EXES += obj/test/posix-pthread-apc-startup.exe
+
+obj/test/pthread-apc-startup-pthread.o: $(srcdir)/src/thread/pthread.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_thread_tls_fixup=__fixture_thread_tls_fixup -c -o $@ $<
+
+obj/test/pthread-apc-startup-backend.o: $(srcdir)/src/thread/$(PLATFORM)/plat_thread.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_thread_queue_apc=__original_thread_queue_apc -c -o $@ $<
+
+obj/test/posix-pthread-apc-startup.exe: $(srcdir)/test/pthread-apc-startup-fixture-src/main.c obj/test/pthread-apc-startup-pthread.o obj/test/pthread-apc-startup-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/pthread-apc-startup-pthread.o obj/test/pthread-apc-startup-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/pthread-apc-startup-pthread.d obj/test/pthread-apc-startup-backend.d
+endif
+
 # test-exes: build every test PE, run none of them.  Same prerequisite
 # list `check` has, minus the running -- so it also drags in the plugin
 # DLLs (obj/test/rpath-plugin.dll, and delayall-plugin.dll where

@@ -67,6 +67,7 @@ struct __pthread *__pthread_current(void)
 	live_threads++;
 	__plat_fast_unlock();
 	__pthread_self_control = self;
+	__pthread_apc_set_ready(self, 1);
 	return self;
 }
 
@@ -80,6 +81,7 @@ void __pthread_reset_after_fork(void)
 		self->joined = 0;
 		self->joining = 0;
 		self->detached = 0;
+		memset(self->early_signals, 0, sizeof self->early_signals);
 		self->handle = __plat_thread_duplicate_self();
 	}
 #ifdef _WIN32
@@ -149,6 +151,7 @@ static void finish(struct __pthread *self, void *result)
 	__plat_fast_lock();
 	self->result = result;
 	self->exited = 1;
+	__pthread_apc_set_ready(self, 0);
 #ifdef _WIN32
 	__pthread_clock_retire(self);
 #endif
@@ -159,6 +162,21 @@ static void finish(struct __pthread *self, void *result)
 	if (detached && self->handle && self->handle != __plat_thread_current_pseudo()) {
 		__plat_thread_close(self->handle);
 		self->handle = 0;
+	}
+}
+
+static void replay_early_signals(struct __pthread *self) __attribute__((nonnull(1)));
+static void replay_early_signals(struct __pthread *self)
+{
+	for (int sig = 1; sig < _NSIG; sig++) {
+		/* A handler may fork. Decrement the control block before
+		 * dispatch so child reset can discard all remaining signals. */
+		while (self->early_signals[sig]) {
+			self->early_signals[sig]--;
+			__sig_lock();
+			(void)__raise_thread_internal(sig);
+			__sig_unlock();
+		}
 	}
 }
 
@@ -173,21 +191,14 @@ static unsigned __PLAT_APC_CALL thread_entry(void *argument)
 	 * call for why it must run here, from the new thread itself, rather
 	 * than from pthread_create(). */
 	__plat_thread_tls_fixup();
-	__pthread_adopt_current(self);
-	if (__pthread_raise_early_signals) __pthread_raise_early_signals(self);
+	__pthread_self_control = self;
+	__sig_current_mask_install(&self->sigmask);
+	__pthread_apc_set_ready(self, 1);
+	replay_early_signals(self);
 	result = self->start(self->argument);
 	finish(self, result);
 	__plat_thread_tls_release();
 	return 0;
-}
-
-void (*__pthread_raise_early_signals)(struct __pthread *);
-
-void __pthread_adopt_current(struct __pthread *self)
-{
-	if (__pthread_self_control == self) return;
-	__pthread_self_control = self;
-	__sig_current_mask_install(&self->sigmask);
 }
 
 int __pthread_is_current(struct __pthread *thread)
