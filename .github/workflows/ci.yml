@@ -449,6 +449,9 @@ jobs:
         run: |
           $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
           Write-Host "harness: leg=${{ matrix.name }} build=$($cv.CurrentBuild) UBR=$($cv.UBR) display=$($cv.DisplayVersion)"
+      - name: Assert NT CRT environment boundaries
+        shell: pwsh
+        run: python tools/check-crt-environment.py test-exes/test/crt-environment.exe
       - name: Download native console diagnostic
         if: matrix.kernel32 == 'yes'
         uses: actions/download-artifact@v8
