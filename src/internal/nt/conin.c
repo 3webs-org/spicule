@@ -150,18 +150,7 @@ static ULONG NTAPI conin_thread(PVOID arg)
 		intr = consume_chunk(chunk, (unsigned)io.Information);
 		if (conin.arrival) __plat_event_set(conin.arrival);
 
-		if (intr) {
-			/* Same discipline src/signal/signal.c's kernel32
-			 * ctrl_handler() uses, on the same kind of thread:
-			 * the disposition runs here, and a thread blocked in
-			 * __conin_read() below notices through
-			 * __sig_caught_count() and returns EINTR. */
-			__sig_lock();
-			__raise_internal(SIGINT);
-			__sig_unlock();
-			__sig_notify_delivery();
-			if (conin.arrival) __plat_event_set(conin.arrival);
-		}
+		if (intr) __sig_console_interrupt(0);
 	}
 }
 
@@ -217,13 +206,9 @@ __plat_handle_t __conin_event(void) { return conin.arrival; }
 ssize_t __conin_read(void *buf, size_t count)
 {
 	unsigned char *out = buf;
+	unsigned long caught;
 
-	/* A signal disposition runs on the thread that raised it, so a
-	 * SIGINT handler that reads the console is running on the reader
-	 * thread itself -- the one thread that must never wait for the
-	 * reader thread. It reads the device directly instead, which is
-	 * safe precisely because that thread is here rather than in its
-	 * own NtReadFile. */
+	/* The service thread must never wait on itself. */
 	if (conin.owner && gettid() == conin.owner) {
 		IO_STATUS_BLOCK io;
 		NTSTATUS st;
@@ -240,12 +225,15 @@ ssize_t __conin_read(void *buf, size_t count)
 		return (ssize_t)io.Information;
 	}
 
+	caught = __sig_thread_caught_count();
+	__sig_prepare_wait();
 	for (;;) {
-		unsigned long caught;
 		unsigned available, left_behind;
 		size_t took = 0;
 		int ended;
 
+		__sig_drain_pending();
+		if (__sig_thread_caught_count() != caught) { errno = EINTR; return -1; }
 		conin_lock();
 		available = queued();
 		ended = conin.ended;
@@ -266,22 +254,16 @@ ssize_t __conin_read(void *buf, size_t count)
 		}
 		if (ended) return 0;
 
-		/* Nothing queued: sleep until an arrival or a signal. The
-		 * caught-count baseline is select()'s own EINTR test
-		 * (src/select/select.c): a signal that was actually caught
-		 * during the wait interrupts the read, a merely pending one
-		 * does not. */
-		caught = __sig_caught_count();
+		/* Register before draining signals so a new interrupt wakes this
+		 * read even if it arrives before the kernel wait begins. */
 		{
 			__plat_handle_t waitset[2];
-			int n = 0;
-			__plat_handle_t sigev = __sig_delivery_event();
+			__plat_handle_t event = __sig_current_wait_event();
 
-			waitset[n++] = conin.arrival;
-			if (sigev) waitset[n++] = sigev;
-			__plat_wait_any(waitset, (unsigned)n, TRUE, 0, 0);
+			waitset[0] = conin.arrival;
+			if (event) waitset[1] = event;
+			__plat_wait_any(waitset, event ? 2 : 1, TRUE, !event, -1000000);
 		}
-		if (__sig_caught_count() != caught) { errno = EINTR; return -1; }
 	}
 }
 

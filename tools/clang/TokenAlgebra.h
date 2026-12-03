@@ -251,6 +251,51 @@ inline bool hasQualifier(const TokenSort *Token, llvm::StringRef Qualifier) {
   return false;
 }
 
+/* A zero-vacuous extent requirement only implies a nonnull carrier
+ * once the path proves the required extent is strictly positive. A
+ * disjointness requirement supplies no storage. */
+inline bool requiredSpanProvesNonNull(const TokenSort *Sort,
+                                    ProofStatus PositiveExtent) {
+  return PositiveExtent == ProofStatus::Proved &&
+         hasQualifier(Sort, "qual:zero_vacuous") &&
+         (hasQualifier(Sort, "qual:extent_at_least") ||
+          hasQualifier(Sort, "qual:element_extent"));
+}
+
+/* An element bound is expressed in the carrier's element units. A
+ * byte extent or disjointness relation cannot satisfy that obligation. */
+inline bool requiredElementSpanProvesExtent(const TokenSort *Sort,
+                                            ProofStatus BelowCount) {
+  return BelowCount == ProofStatus::Proved &&
+         hasQualifier(Sort, "qual:element_extent");
+}
+
+struct RequiredSpanCount {
+  const TokenSort *Sort;
+  const clang::ParmVarDecl *Count;
+};
+
+/* Resolve a direct count name in the declaration that owns the annotation.
+ * Analyzers can pair redeclarations by parameter index even if names differ.
+ * Arithmetic, signed counts and arbitrary expressions require a separate
+ * positivity proof; this extraction handles unsigned counts only. */
+inline std::optional<RequiredSpanCount>
+requiredSpanCountParameter(const clang::FunctionDecl &Function,
+                           llvm::StringRef Annotation) {
+  if (!Annotation.consume_front("withtok:") ||
+      !Annotation.consume_back(")"))
+    return std::nullopt;
+  auto [Family, Count] = Annotation.split('(');
+  Count = Count.trim();
+  if (Count.empty())
+    return std::nullopt;
+  const auto *Sort = findTokenSort(Function.getASTContext(), Family.trim());
+  for (const clang::ParmVarDecl *Param : Function.parameters())
+    if (Param->getName() == Count && Param->getType()->isUnsignedIntegerType())
+      return RequiredSpanCount{Sort, Param};
+  return std::nullopt;
+}
+
 enum class TokenImplementationStatus : uint8_t {
   Missing,
   Valid,

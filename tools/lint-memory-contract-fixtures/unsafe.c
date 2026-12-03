@@ -467,3 +467,8 @@ void short_buffer_cannot_supply_signature(
 	if (capacity >= 3)
 		consume_bytes(source, 4); /* memory-contract-expect */
 }
+
+void positive_span_with_null_carrier(void)
+{
+	consume_bytes(0, 1); /* memory-contract-expect */
+}

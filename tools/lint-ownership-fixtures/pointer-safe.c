@@ -863,3 +863,24 @@ char byte_aligned_field(unsigned row, unsigned column)
 	if (row >= 2 || column >= 4) return 0;
 	return byte_fields[row].text[column];
 }
+
+tokdef fixture_counted_bytes l_unlimited implicit_drop extent_at_least zero_vacuous;
+
+size_t guarded_span_length(const char *s withtok(fixture_counted_bytes(limit)),
+                           size_t limit)
+{
+	size_t i = 0;
+	while (i < limit && s[i]) i++;
+	return i;
+}
+
+tokdef fixture_counted_elements l_unlimited implicit_drop element_extent zero_vacuous;
+
+void element_span_accepts_countdown(
+    unsigned *d withtok(fixture_counted_elements(n)),
+    const unsigned *s withtok(fixture_counted_elements(n)),
+    size_t n)
+{
+	for (size_t i = n; i > 0; i--)
+		d[i - 1] = s[i - 1];
+}

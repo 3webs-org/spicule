@@ -1002,10 +1002,10 @@ endif
 # an NT/Wine target with no /proc and no such worker-vs-thread split at
 # all (NtTerminateProcess already tears every thread down together
 # there, so there is nothing this test could observe leaking).
-# The vDSO clock probe also requires the Linux kernel.
-TEST_SRCS := $(filter-out $(srcdir)/test/posix-realtime-linux.c $(srcdir)/test/posix-vdso-linux.c,$(TEST_SRCS))
+# The vDSO clock and exec mask probes also require the Linux kernel.
+TEST_SRCS := $(filter-out $(srcdir)/test/posix-realtime-linux.c $(srcdir)/test/posix-vdso-linux.c $(srcdir)/test/posix-exec-sigmask-linux.c,$(TEST_SRCS))
 ifeq ($(PLATFORM),linux)
-TEST_SRCS += $(srcdir)/test/posix-realtime-linux.c $(srcdir)/test/posix-vdso-linux.c
+TEST_SRCS += $(srcdir)/test/posix-realtime-linux.c $(srcdir)/test/posix-vdso-linux.c $(srcdir)/test/posix-exec-sigmask-linux.c
 TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 
 # test/aio-leak-helper-src/aio-leak-helper.c: the standalone helper
@@ -1084,7 +1084,7 @@ endif
 # process (pid 4). Each Unix test set
 # includes its own dynamic-loader and hardware-fault tests.
 ifneq ($(filter $(PLATFORM),darwin linux),)
-NT_ONLY_TESTS = entry-arg posix-errno sparse-zerodata spawn-stdhandle-attr rpath posix-dl posix-pipe-wquota posix-kill-perm-win \
+NT_ONLY_TESTS = entry-arg posix-errno sparse-zerodata spawn-stdhandle-attr rpath posix-dl posix-pipe-wquota posix-kill-perm-win posix-console-signal \
 	posix-socket-accept posix-socket-bind posix-socket-connect posix-socket-ea \
 	posix-socket-getname posix-socket-poll posix-socket-pollmulti posix-socket-shape
 TEST_SRCS := $(filter-out $(NT_ONLY_TESTS:%=$(srcdir)/test/%.c),$(TEST_SRCS))
@@ -1168,6 +1168,33 @@ obj/test/posix-aio-signal.exe: $(srcdir)/test/aio-signal-fixture-src/main.c obj/
 -include obj/test/signal-wait-backend.d obj/test/select-signal-backend.d obj/test/aio-wait-backend.d
 endif
 
+# The test-only PE entry configures an isolated startup input, then calls
+# the regular NT CRT entry compiled under a different symbol.
+ifeq ($(PLATFORM),nt)
+TEST_EXES += obj/test/crt-environment.exe
+obj/test/crt-environment-crt1.o: $(srcdir)/crt/crt1.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D_start=__crt_environment_real_start -c -o $@ $<
+obj/test/crt-environment.exe: $(srcdir)/test/crt-environment-fixture-src/main.c obj/test/crt-environment-crt1.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ obj/test/crt-environment-crt1.o $< -Llib $(TESTPROG_LIBS)
+-include obj/test/crt-environment-crt1.d
+endif
+
+# Test a target APC after loader TLS exists but before pthread adoption.
+ifneq ($(filter nt darwin,$(PLATFORM)),)
+TEST_EXES += obj/test/posix-pthread-apc-startup.exe
+
+obj/test/pthread-apc-startup-pthread.o: $(srcdir)/src/thread/pthread.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_thread_tls_fixup=__fixture_thread_tls_fixup -c -o $@ $<
+
+obj/test/pthread-apc-startup-backend.o: $(srcdir)/src/thread/$(PLATFORM)/plat_thread.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_thread_queue_apc=__original_thread_queue_apc -c -o $@ $<
+
+obj/test/posix-pthread-apc-startup.exe: $(srcdir)/test/pthread-apc-startup-fixture-src/main.c obj/test/pthread-apc-startup-pthread.o obj/test/pthread-apc-startup-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/pthread-apc-startup-pthread.o obj/test/pthread-apc-startup-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/pthread-apc-startup-pthread.d obj/test/pthread-apc-startup-backend.d
+endif
+
 # Drive the native transition seam on Darwin and Linux and exercise
 # the real process-existence backend on all three platforms.
 ifneq ($(filter darwin linux nt,$(PLATFORM)),)
@@ -1181,6 +1208,13 @@ obj/test/posix-sched-state.exe: $(srcdir)/test/sched-state-fixture-src/main.c ob
 
 -include obj/test/sched-state-backend.d
 endif
+
+# The native console probe is launched in an isolated console by the
+# Windows diagnostic harness, not by the normal test runner.
+obj/test/console-native.exe: $(srcdir)/test/console-native-fixture-src/main.c $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
+
+-include obj/test/console-native.d
 
 # test-exes: build every test PE, run none of them.  Same prerequisite
 # list `check` has, minus the running -- so it also drags in the plugin
@@ -1206,7 +1240,16 @@ obj/controls/stdio-lock: $(srcdir)/tools/stdio-lock-control.c $(srcdir)/src/stdi
 check-stdio-lock-safety: obj/controls/stdio-lock
 	./obj/controls/stdio-lock
 
-.PHONY: check-stdio-lock-safety
+# This control links the SDK stub solely to observe kernel send-right
+# counts. Programs and the ordinary test suite still use lib/libSystem.tbd.
+obj/controls/darwin-clock-rights: $(srcdir)/tools/darwin-clock-rights-control.c $(srcdir)/src/internal/darwin/kern.h $(ALL_LIBS)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS_C99FSE) $(CFLAGS_AUTO) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(PROG_CRT) $< lib/libc.a $(DARWIN_RTLIB) "$$(xcrun --sdk macosx --show-sdk-path)/usr/lib/libSystem.tbd" -Wl,-e,___darwin_start
+
+check-darwin-clock-rights: obj/controls/darwin-clock-rights
+	./obj/controls/darwin-clock-rights
+
+.PHONY: check-stdio-lock-safety check-darwin-clock-rights
 endif
 
 .PHONY: print-policy-test-sources
