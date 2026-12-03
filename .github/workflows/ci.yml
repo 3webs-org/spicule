@@ -459,6 +459,11 @@ jobs:
             $env:DEBUG_TARGETS -split ','
           }
           tools/windows-crash-hunt.ps1 -Root test-exes -Arch ${{ matrix.arch }} -Attempts ${{ inputs.crash_hunt > 0 && inputs.crash_hunt || 20 }} -Tests $targets
+      - name: Check native thread stack assumptions
+        if: ${{ !cancelled() && matrix.name == 'x86_64' }}
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./test/nt-stack/run.ps1
       - name: Keep test binaries for crash analysis
         if: failure() || inputs.crash_hunt > 0
         uses: actions/upload-artifact@v7
@@ -466,6 +471,10 @@ jobs:
           name: crash-exes-${{ matrix.name }}
           path: test-exes
           retention-days: 7
+      - name: Assert native read-only metadata access
+        if: ${{ !cancelled() && matrix.name == 'x86_64' }}
+        shell: pwsh
+        run: tools/check-nt-readonly.ps1
 
   # linkcheck and hygiene were local-gate-only for their whole life, so a
   # push could go red on `tools/gate.sh` and green here.  Both need the
