@@ -406,6 +406,22 @@ static void test_m4_divert(void)
 
 /* len/index/substr/translit: the string builtins, each checked against
  * a hand-derived expected result. */
+static void test_m4_undivert_active(void)
+{
+	char *argv[] = { (char *)"m4", 0 };
+	mkpath(p1, "m4-undivert-active.m4");
+	write_file(p1,
+	           "divert(1)dnl\n"
+	           "first\n"
+	           "divert(2)dnl\n"
+	           "second\n"
+	           "undivert(2)dnl\n"
+	           "undivert`'dnl\n"
+	           "divert(0)dnl\n"
+	           "undivert(2)dnl\n");
+	check_ok_output(run(m4_path, argv, p1), "second\nfirst\n");
+}
+
 static void test_m4_string_builtins(void)
 {
 	char *argv[] = { (char *)"m4", 0 };
@@ -552,6 +568,7 @@ int main(int argc, char **argv)
 	test_m4_changequote();
 	test_m4_include();
 	test_m4_divert();
+	test_m4_undivert_active();
 	test_m4_string_builtins();
 	test_m4_eval();
 	test_m4_eval_deep_parens_does_not_crash();
