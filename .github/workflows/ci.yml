@@ -21,6 +21,7 @@ permissions:
 
 # A PR update replaces obsolete checks for that PR. Main keeps its running
 # check and only the newest pending check. Manual dispatches run independently.
+# ci-pr-merged.yml uses the PR group to retire its checks after merge.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.number || github.event_name == 'push' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
