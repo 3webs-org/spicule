@@ -326,12 +326,18 @@ static void test_nm_builtin(void)
 {
 	char *argv[] = { (char *)"sh", (char *)"-c", (char *)"nm \"$1\"",
 	                 (char *)"sh", fixture_path, 0 };
-	CHECK(run(sh_path, argv) == 0);
-	capture();
-	if (fixture_readable(fixture_path)) {
-		CHECK(out_contains("nmfix_global_func"));
-		CHECK(out_contains("nmfix_external_undefined"));
+	int rc = run_capture(sh_path, argv);
+
+	if (!fixture_readable(fixture_path)) {
+		CHECK(rc == 1);
+		CHECK(err_contains("file format not recognized") ||
+		      err_contains("unsupported ELF class/byte order"));
+		return;
 	}
+
+	CHECK(rc == 0);
+	CHECK(out_contains("nmfix_global_func"));
+	CHECK(out_contains("nmfix_external_undefined"));
 }
 
 /* ==== scratch directory setup/teardown ==================================== */
