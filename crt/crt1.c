@@ -181,7 +181,8 @@ static size_t environment_entry_length(
  * Cygwin keep them, since a child may need them. */
 withtok(internal_heap_allocated)
 static char **build_environ(
-	const unsigned char *env withtok(readable_span(cap)), size_t cap);
+	const unsigned char *env withtok(readable_span(cap)), size_t cap)
+    SPICULE_REQUIRES(__spicule_peb_lock_token);
 withtok(internal_heap_allocated)
 static char **build_environ(
 	const unsigned char *env withtok(readable_span(cap)), size_t cap)
@@ -233,6 +234,8 @@ static char **build_environ(
  * The loader supplies a terminated block in readable memory. Bound the
  * scan by the contiguous region reported at startup. The region can
  * also contain other allocations. */
+static size_t environment_capacity(const WCHAR *env)
+    SPICULE_REQUIRES(__spicule_peb_lock_token);
 static size_t environment_capacity(const WCHAR *env)
 {
 	MEMORY_BASIC_INFORMATION mbi = {0};
@@ -327,11 +330,16 @@ void __libc_start_main(void)
 	__progname = argv[0];
 	__progname_full = __utf16_to_utf8(image ? image : empty, pp->ImagePathName.Length / sizeof(WCHAR));
 	if (!__progname_full) __plat_terminate(STATUS_NO_MEMORY);
+	/* NT environment setters hold the PEB lock. Use the real NT pair
+	 * before pthread initialization so the borrowed block cannot move
+	 * during the query and copy. */
+	(RtlAcquirePebLock)();
 	environment = pp->Environment;
 	environment_bytes = environment_capacity(environment);
 	/* The startup region query establishes this borrowed input extent. */
 	unsafe_assume_readable_span(environment, environment_bytes);
 	__environ = build_environ((const unsigned char *)environment, environment_bytes);
+	(RtlReleasePebLock)();
 	if (!__environ) __plat_terminate(STATUS_NO_MEMORY);
 
 	__fd_init();
