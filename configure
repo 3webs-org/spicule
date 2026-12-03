@@ -74,7 +74,7 @@ printf "checking whether compiler accepts %s... " "$2"
 echo "typedef int x;" > "$tmpc"
 # CC and the flag lists must word-split; that is what they are.
 # shellcheck disable=SC2086
-if $CC $CFLAGS_TRY $2 -c -o /dev/null "$tmpc" >/dev/null 2>&1 ; then
+if $CC $CFLAGS_TRY $2 -c -o "$tmpo" "$tmpc" >/dev/null 2>&1 ; then
 printf "yes\n"
 eval "$1=\"\${$1} \$2\""
 eval "$1=\${$1# }"
@@ -170,8 +170,11 @@ tmpc="./conf$$-$PPID-$i.c"
 test "$i" -gt 50 && fail "$0: cannot create temporary file $tmpc"
 done
 set +C
-trap 'rm "$tmpc"' EXIT QUIT TERM HUP
-trap 'rm "$tmpc" ; exit 1' INT
+# Some compilers remove the output path before writing results.
+tmpo="$tmpc.o"
+tmpexe="$tmpc.exe"
+trap 'rm -f "$tmpc" "$tmpo" "$tmpexe"' EXIT
+trap 'exit 1' HUP INT QUIT TERM
 
 #
 # platform must be known before compiler discovery, which branches on it.
@@ -213,7 +216,7 @@ cat > "$tmpc" <<'EOC'
 typedef int x;
 EOC
 # shellcheck disable=SC2086
-"$1" $CPPFLAGS $CFLAGS -c -o /dev/null "$tmpc" >/dev/null 2>&1 && CC=$1
+"$1" $CPPFLAGS $CFLAGS -c -o "$tmpo" "$tmpc" >/dev/null 2>&1 && CC=$1
 }
 case "$target" in
 i386*|i486*|i586*|i686*|x86) tryccwin "${CROSS_COMPILE}tcc" ; tryccwin i386-win32-tcc ; tryccwin i686-w64-mingw32-gcc ;;
@@ -231,7 +234,7 @@ fi
 printf "checking whether C compiler works... "
 echo "typedef int x;" > "$tmpc"
 # shellcheck disable=SC2086
-if output=$($CC $CPPFLAGS $CFLAGS -c -o /dev/null "$tmpc" 2>&1) ; then
+if output=$($CC $CPPFLAGS $CFLAGS -c -o "$tmpo" "$tmpc" 2>&1) ; then
 printf "yes\n"
 else
 printf "no; compiler output follows:\n%s\n" "$output"
@@ -331,7 +334,7 @@ cat > "$tmpc" <<'EOC'
 typedef int x;
 EOC
 # shellcheck disable=SC2086
-if $CC $CPPFLAGS $CFLAGS -c -o /dev/null "$tmpc" >/dev/null 2>&1 ; then
+if $CC $CPPFLAGS $CFLAGS -c -o "$tmpo" "$tmpc" >/dev/null 2>&1 ; then
 printf "yes\n"
 else
 printf "no\n"
@@ -387,7 +390,6 @@ fi
 if [ "$platform" = nt ] ; then
 printf "checking whether linker accepts -Wl,--delay-all... "
 echo "void _start(void) {}" > "$tmpc"
-tmpexe="$tmpc.exe"
 # shellcheck disable=SC2086
 if $CC $CPPFLAGS $CFLAGS -Wl,--delay-all -nostdlib -o "$tmpexe" "$tmpc" >/dev/null 2>&1 ; then
 printf "yes\n"
