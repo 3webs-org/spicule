@@ -1238,20 +1238,16 @@ static int emit_field(struct fbuf *b, struct pv *out)
 	char *plain;
 	struct fbuf pat;
 
-	/* Same open "pointer dereference is not proven nonnull" as
-	 * fbuf_push()'s b->lit[b->n] -- see that function's comment. */
-	for (i = 0; i < b->n; i++)
-		if (!b->lit[i] && (b->data[i] == '*' || b->data[i] == '?' || b->data[i] == '['))
-			{ has_meta = 1; break; }
+	if (b->n > b->cap || b->n == (size_t)-1) return WRDE_NOSPACE;
+	if (b->n && (!b->data || !b->lit)) return WRDE_NOSPACE;
 
-	{
-		size_t bytes;
-		if (!__size_add_checked(b->n, 1, &bytes)) return WRDE_NOSPACE;
-		plain = __malloc(bytes);
-	}
+	plain = __malloc(b->n + 1);
 	if (!plain) return WRDE_NOSPACE;
-	if (b->n) {
-		memcpy(plain, b->data, b->n);
+	for (i = 0; i < b->n; i++) {
+		char c = b->data[i];
+		plain[i] = c;
+		if (!b->lit[i] && (c == '*' || c == '?' || c == '['))
+			has_meta = 1;
 	}
 	plain[b->n] = 0;
 
@@ -1283,8 +1279,10 @@ static int emit_field(struct fbuf *b, struct pv *out)
 				/* glob(3)'s contract: gl_pathv[0..gl_pathc) are real,
 				 * NUL-terminated pathnames; <glob.h>'s gl_pathv field
 				 * has no per-element contract of its own. */
-				unsafe_assume_string_terminated(g.gl_pathv[j]);
-				char *w = xstrdup(g.gl_pathv[j]);
+				const char *path = g.gl_pathv ? g.gl_pathv[j] : 0;
+				if (!path) { globfree(&g); __free(plain); return WRDE_NOSPACE; }
+				unsafe_assume_string_terminated(path);
+				char *w = xstrdup(path);
 				if (!w || pv_push(out, w)) { globfree(&g); __free(plain); return WRDE_NOSPACE; }
 			}
 			globfree(&g);
