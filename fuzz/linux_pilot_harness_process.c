@@ -121,6 +121,11 @@ int __fsize_exceeded(void) { return -1; }
 /* ---- cross-subsystem fork()/job-control hooks -- LOCAL-ONLY stubs, --- */
 /* ---- see this file's own banner -------------------------------------- */
 
+/* This harness links the process backend without any FILE streams. */
+void __stdio_fork_prepare(void) {}
+void __stdio_fork_parent(void) {}
+void __stdio_fork_child(int parent_tid) { (void)parent_tid; }
+
 void __pthread_atfork_prepare(void) {}
 void __pthread_atfork_parent(void) {}
 void __pthread_atfork_child(void) {}

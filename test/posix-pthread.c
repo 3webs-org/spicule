@@ -1445,6 +1445,9 @@ static void test_cond_deadline(clockid_t clock)
 	CHECK(pthread_mutex_destroy(&mutex) == 0);
 }
 
+/* Native sanitizer builds link an NT shim without NtCreateThreadEx.
+ * The Linux, Darwin, Wine and Windows test runners create real workers. */
+#ifndef _SPICULE_NATIVE_BUILD
 static void *check_rwlock_deadlines(void *argument)
 {
 	pthread_rwlock_t *lock = argument;
@@ -1476,9 +1479,7 @@ static void test_rwlock_realtime_deadlines(void)
 	CHECK(pthread_rwlock_unlock(&lock) == 0);
 	CHECK(pthread_rwlock_destroy(&lock) == 0);
 }
-#endif
 
-#if !SPICULE_TEST_POLICY_PROBE
 #include <locale.h>
 
 static void *select_thread_locale(void *argument)
@@ -1513,9 +1514,7 @@ static void test_locale_is_thread_local(void)
 	uselocale(previous);
 	freelocale(selected);
 }
-#endif
 
-#if !SPICULE_TEST_POLICY_PROBE
 #include <semaphore.h>
 
 struct stream_contender {
@@ -1589,17 +1588,20 @@ static void test_stdio_stream_lock(void)
 	free(text);
 }
 #endif
+#endif
 
 int main(void)
 {
 	/* tools/test-policy.py runs each fenced case separately. */
 #if !SPICULE_TEST_POLICY_PROBE
+#ifndef _SPICULE_NATIVE_BUILD
 	test_stdio_stream_lock();
 	test_locale_is_thread_local();
+	test_rwlock_realtime_deadlines();
+#endif
 	test_mutex_realtime_deadline();
 	test_cond_deadline(CLOCK_REALTIME);
 	test_cond_deadline(CLOCK_MONOTONIC);
-	test_rwlock_realtime_deadlines();
 #endif
 #ifdef _WIN32
 	if (!SPICULE_TEST_POLICY_PROBE) test_other_thread_cpu_clock();

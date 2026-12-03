@@ -120,7 +120,7 @@ echo "hwasan: $nsrc of $((nsrc + nskip)) src/*.c compiled natively ($nskip skipp
 # Objects, not an archive, and hidden -- same reason as tools/asan-build.sh.
 LIBOBJS=$(echo "$OBJ"/obj/*.o)
 
-TINC="-I$srcdir/obj/include -I$srcdir/include -I$srcdir/arch/$ARCH -I$srcdir/arch/generic"
+TINC="-D_SPICULE_NATIVE_BUILD -I$srcdir/obj/include -I$srcdir/include -I$srcdir/arch/$ARCH -I$srcdir/arch/generic"
 
 # ---- probe: is the tagged-address ABI even available here? -----------------
 #
