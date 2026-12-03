@@ -287,8 +287,22 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 
 int __plat_process_exec(const char *path, char *const argv[], char *const envp[])
 {
+	sigset_t logical;
+	unsigned mask, previous;
+	int error;
+
+	/* Darwin delivers to libc with the catchable kernel signals
+	 * unblocked. Stage the calling thread's logical blocks in the
+	 * kernel for exec to carry to the new image. */
+	__sig_current_mask_copy(&logical);
+	mask = __darwin_sigset_to(&logical);
+	if (mask && __k_pthread_sigmask(DW_SIG_BLOCK, &mask, &previous) < 0)
+		return __darwin_fail();
 	__k_execve(path, argv, envp);
-	return __darwin_fail();
+	error = __darwin_errno();
+	if (mask) __k_pthread_sigmask(DW_SIG_SETMASK, &previous, 0);
+	errno = error;
+	return -1;
 }
 
 // NOLINTEND(misc-include-cleaner)
