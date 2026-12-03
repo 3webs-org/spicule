@@ -623,7 +623,7 @@ int pthread_getcpuclockid(pthread_t thread, clockid_t *clock)
 {
 	if (!thread_usable(thread)) return ESRCH;
 	if (!clock) return EINVAL;
-	/* The other backends still report process aggregate CPU time. */
+	/* The portable fallback only identifies the caller-relative clock. */
 	*clock = CLOCK_THREAD_CPUTIME_ID;
 	return 0;
 }

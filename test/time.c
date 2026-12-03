@@ -16,6 +16,10 @@
 #include <sched.h>
 #include <sys/mman.h>
 #endif
+#if defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+#include <pthread.h>
+#include <semaphore.h>
+#endif
 #include "../src/internal/libc.h"
 
 static int fails;
@@ -27,6 +31,65 @@ static int fails;
  * it bumps lives here too rather than as a local in main(). */
 static volatile sig_atomic_t alarm_hit_count;
 static void alarm_hit(int sig) { (void)sig; alarm_hit_count++; }
+#endif
+
+#if defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+static long long cpu_clock_elapsed(const struct timespec *start, const struct timespec *end)
+{
+	return (end->tv_sec - start->tv_sec) * 1000000000LL +
+	       end->tv_nsec - start->tv_nsec;
+}
+
+static void *thread_cpu_load(void *arg)
+{
+	struct timespec cpu_start, cpu, wall_start, wall;
+
+	if (sem_wait(arg) < 0 ||
+	    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_start) < 0 ||
+	    clock_gettime(CLOCK_MONOTONIC, &wall_start) < 0)
+		return arg;
+	do {
+		for (volatile unsigned spin = 0; spin < 100000; spin++) {}
+		if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu) < 0 ||
+		    clock_gettime(CLOCK_MONOTONIC, &wall) < 0)
+			return arg;
+		if (cpu_clock_elapsed(&cpu_start, &cpu) >= 80000000) return NULL;
+	} while (cpu_clock_elapsed(&wall_start, &wall) < 10000000000LL);
+	return arg;
+}
+
+static void test_thread_cpu_clock(void)
+{
+	struct timespec main_start = {0}, main_end = {0};
+	struct timespec process_start = {0}, process_end = {0}, resolution = {0};
+	pthread_t worker;
+	sem_t start;
+	void *result = &start;
+	int rc;
+
+	rc = sem_init(&start, 0, 0);
+	CHECK(rc == 0);
+	if (rc != 0) return;
+	rc = pthread_create(&worker, NULL, thread_cpu_load, &start);
+	CHECK(rc == 0);
+	if (rc == 0) {
+		CHECK(clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &process_start) == 0);
+		CHECK(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &main_start) == 0);
+		CHECK(sem_post(&start) == 0);
+		CHECK(pthread_join(worker, &result) == 0 && result == NULL);
+		CHECK(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &main_end) == 0);
+		CHECK(clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &process_end) == 0);
+		CHECK(cpu_clock_elapsed(&main_start, &main_end) >= 0);
+		/* The worker used at least 80 ms of CPU while this thread
+		 * was parked in join. Only the process clock includes it. */
+		CHECK(cpu_clock_elapsed(&process_start, &process_end) -
+		      cpu_clock_elapsed(&main_start, &main_end) >= 40000000);
+	}
+	CHECK(sem_destroy(&start) == 0);
+	CHECK(clock_getres(CLOCK_THREAD_CPUTIME_ID, NULL) == 0);
+	CHECK(clock_getres(CLOCK_THREAD_CPUTIME_ID, &resolution) == 0);
+	CHECK(resolution.tv_sec == 0 && resolution.tv_nsec == 1000);
+}
 #endif
 
 struct known {
@@ -130,6 +193,9 @@ int main(void)
 	size_t i;
 	char buf[128];
 	test_nt_tick_extremes();
+#if defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+	test_thread_cpu_clock();
+#endif
 
 	/* Per-process timers: cover all five entry points without depending
 	 * on scheduler timing or asynchronous signal delivery. */
