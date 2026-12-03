@@ -307,7 +307,7 @@ def build_one(cfg: dict[str, str], case: str, disposition: str,
 
 
 def attempt(executable: Path, runner: list[str], work: Path, timeout: int,
-            number: int) -> tuple[str, str]:
+            number: int) -> tuple[str, str, int | None]:
     directory = work / "run" / f"{executable.stem}.{number}"
     directory.mkdir()
     environment = os.environ.copy()
@@ -320,11 +320,11 @@ def attempt(executable: Path, runner: list[str], work: Path, timeout: int,
             env=environment, timeout=timeout,
         )
     except OSError as error:
-        return "ERROR", str(error)
+        return "ERROR", str(error), None
     if result.timed_out:
-        return "TIMEOUT", result.output
+        return "TIMEOUT", result.output, None
     outcomes = {0: "PASS", 1: "FAIL", 2: "UNRESOLVED", 4: "UNSUPPORTED", 5: "UNTESTED"}
-    return outcomes.get(result.returncode, "ABNORMAL"), result.output
+    return outcomes.get(result.returncode, "ABNORMAL"), result.output, result.returncode
 
 
 def run_one(result: CaseResult, runner: list[str], work: Path,
@@ -332,10 +332,13 @@ def run_one(result: CaseResult, runner: list[str], work: Path,
     executable = Path(result.detail)
     seen: list[str] = []
     logs: list[str] = []
+    statuses: list[str] = []
     for number in range(attempts):
-        outcome, output = attempt(executable, runner, work, timeout, number)
+        outcome, output, status = attempt(executable, runner, work, timeout, number)
         seen.append(outcome)
-        logs.append(output)
+        statuses.append(str(status) if status is not None else "unavailable")
+        if output:
+            logs.append(output)
     passes = seen.count("PASS")
     if passes == attempts:
         observation = "PASS"
@@ -346,6 +349,7 @@ def run_one(result: CaseResult, runner: list[str], work: Path,
     else:
         observation = "FLAKY"
     logs.append(f"Attempt outcomes: {', '.join(seen)}")
+    logs.append(f"Attempt exit statuses: {', '.join(statuses)}")
     return dataclasses.replace(result, observation=observation,
                                detail="\n".join(logs))
 
@@ -401,6 +405,17 @@ def main() -> int:
             policy_accepts("pedantic", "UNIMPL", False, "UNBUILDABLE"),
             not policy_accepts("strict", "UNIMPL", False, "UNBUILDABLE"),
         ]
+        with tempfile.TemporaryDirectory(prefix="spicule-attempt-selftest.") as name:
+            work = Path(name)
+            (work / "run").mkdir()
+            result = run_one(
+                CaseResult("silent-exit", "PASS", True, "BUILT", "silent-exit"),
+                [sys.executable, "-c", "raise SystemExit(37)"], work, 1, 10,
+            )
+            checks += [
+                result.observation == "ABNORMAL",
+                "Attempt exit statuses: 37" in result.detail,
+            ]
         # run_captured must adjudicate the root test process, not wait for an
         # unrelated descendant which inherited its output pipe. This is the
         # exact shape of mq_timedsend/5-1: the test parent exits PASS without
