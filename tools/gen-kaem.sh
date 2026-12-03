@@ -67,14 +67,9 @@
 # have configured and silently misses the others, and CI's drift check
 # only regenerates one leg, so the stale one can sit broken indefinitely.
 #
-# The compiler/archiver names are *not* taken from config.mak. They are
-# derived per platform -- see the `case "$PLATFORM"` below -- and handed to
-# make as command-line overrides, so the committed scripts are a pure
-# function of the source tree rather than of whatever path ./configure was
-# last pointed at -- an absolute CC in config.mak used to get baked into
-# the generated output verbatim. config.mak is still required and still
-# supplies the platform/arch-independent bits (CFLAGS_C99FSE, CFLAGS_AUTO,
-# and, for platform=linux, the real CFLAGS -- see below).
+# The dry run uses the bootstrap compiler, archiver and flags for each
+# target. It skips the developer's configuration so regeneration is
+# independent of compiler probes, debug flags and kernel32 selection.
 #
 # --platform exists because arch/ and PLATFORM are independent axes (see
 # the Makefile's own PLAT_GLOBS comment): arch/aarch64 alone backs both
@@ -121,16 +116,8 @@
 #     copied into lib/ under their own names (crt1.o, start.o). The
 #     generated linux script's target list is therefore `lib/libc.a
 #     lib/crt1.o lib/start.o`, not just the first two.
-#   - Flags: nt has no arch-independent CFLAGS of its own beyond what
-#     config.mak's CFLAGS_AUTO probes; linux's real recipe adds
-#     `-fno-stack-protector -mno-outline-atomics` (see any recent
-#     PLATFORM=linux commit's own verification steps) via CFLAGS itself,
-#     which is why the usage line above shows CFLAGS= on the linux
-#     ./configure and not the nt one. This generator does not need to
-#     force these onto the make command line the way it forces
-#     PLATFORM/ARCH/CC/AR: they are ordinary config.mak content, already
-#     present in every compile line the dry run prints, the same way
-#     CFLAGS_AUTO already is for nt.
+#   - Flags: both backends compile freestanding without stack protectors.
+#     Linux/aarch64 also disables outline atomics to avoid runtime calls.
 #   - Arch coverage: today the tree's only real PLATFORM=linux entry point
 #     is aarch64's (crt/linux/aarch64/start.S) -- i386 and x86_64 have no
 #     crt/linux/$(ARCH)/ of their own yet (crt/linux/crt1.c's own header:
@@ -151,12 +138,6 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-
-if [ ! -f config.mak ]; then
-	echo "gen-kaem.sh: config.mak not found -- run ./configure first, e.g.:" >&2
-	echo "  ./configure --host=x86_64-win32 CC=x86_64-win32-tcc" >&2
-	exit 1
-fi
 
 # Every arch/<a>/ except the shared arch/generic/ fallback headers, AND
 # except an arch with no arch/<a>/src/ files of its own at all, for any
@@ -303,29 +284,13 @@ case "$PLATFORM" in
 		;;
 esac
 
-# The real per-platform CFLAGS, forced onto the make command line for the
-# same reason PLATFORM/ARCH/CC/AR already are (see the note below): a
-# config.mak left over from a *different* ./configure invocation must not
-# silently change what this dry run's compile lines say. Both platforms
-# get an explicit value here, not just linux, and this bit for real, not
-# hypothetically -- caught by running the two platforms back to back, the
-# way `make kaem` now does (see the Makefile): after configuring for
-# platform=linux (CFLAGS=-fno-stack-protector -mno-outline-atomics),
-# regenerating the *nt* legs right after picked up that same CFLAGS in
-# every nt compile line, because nothing cleared it for nt -- config.mak's
-# leftover linux CFLAGS silently outlived the platform it was set for. nt's
-# own real recipe has no CFLAGS of its own (the documented, verified
-# ./configure --host=$ARCH-win32 CC=$ARCH-win32-tcc invocation always
-# leaves it empty; --enable-debug's -g flows through CFLAGS_AUTO, not
-# CFLAGS, so forcing CFLAGS="" here does not touch it), so forcing it
-# empty here is a no-op against that documented invocation and a real fix
-# against every other config.mak state -- exactly the CC/AR precedent,
-# just for the one variable this generator had not yet forced.
-MAKE_OVERRIDES=(PLATFORM="$PLATFORM" ARCH="$ARCH" CC="$CC" AR="$AR")
-case "$PLATFORM" in
-	nt) MAKE_OVERRIDES+=(CFLAGS="") ;;
-	linux) MAKE_OVERRIDES+=(CFLAGS="-fno-stack-protector -mno-outline-atomics") ;;
-esac
+bootstrap_flags="-std=c99 -nostdinc -fno-builtin -fno-stack-protector"
+if [ "$PLATFORM/$ARCH" = linux/aarch64 ]; then
+	bootstrap_flags+=" -mno-outline-atomics"
+fi
+MAKE_OVERRIDES=(CONFIG_MAK= PLATFORM="$PLATFORM" ARCH="$ARCH" CC="$CC" AR="$AR"
+	CFLAGS_C99FSE="$bootstrap_flags" CFLAGS_AUTO="-Wall -Wno-unused-function"
+	CFLAGS= CPPFLAGS= KERNEL32=no)
 
 # bin/*.exe -- the standalone POSIX utility programs (true, false, test,
 # and whatever else lands in bin/ as this grows) -- get built by the nt
@@ -375,15 +340,7 @@ mkdir -p "$(dirname "$OUT")"
 DRYRUN=$(mktemp)
 trap 'rm -f "$DRYRUN"' EXIT
 
-# PLATFORM/ARCH/CC/AR/CFLAGS (see MAKE_OVERRIDES above) are forced on the
-# command line (which beats config.mak's own assignments) so this works
-# for any platform+arch regardless of what
-# ./configure was last run with -- see the note at the top of this file.
-# Forcing PLATFORM here specifically closes a real footgun: without it, a
-# config.mak left over from a different --platform would make this dry run
-# (and so the bootstrap script it produces) silently describe a different
-# platform's object list instead -- wrong content under a name that
-# promises otherwise.
+# Ask the build rules for their commands with the bootstrap settings above.
 if ! make --no-print-directory -j1 -n -B \
 		"${MAKE_OVERRIDES[@]}" \
 		"${TARGETS[@]}" >"$DRYRUN" 2>&1; then
@@ -613,11 +570,8 @@ linux)
 #     cross tcc, this compiler does not also act as archiver (see
 #     \${bin_ar} below): clang has no self-archiving mode at all (\`clang
 #     -ar\` is a plain \"unknown argument\" error, not tcc's \"-ar must be
-#     first\" complaint). The real CFLAGS (-fno-stack-protector
-#     -mno-outline-atomics) are not assumed of \${CC} itself -- they are
-#     already literal text on every compile line below, the same way
-#     \$(CFLAGS_AUTO) already is for nt, so nothing here needs to know what
-#     they are, only that \${CC} is the plain compiler and nothing more.
+#     first\" complaint). The compile lines supply the bootstrap flags,
+#     so \${CC} can be the plain compiler.
 #   - \${bin_ar}, a real archiver (this tree's own \`ar rcs\` -- GNU
 #     binutils' ar or llvm-ar, whichever the bootstrapping machine has;
 #     confirmed here against GNU Binutils' ar). Not one of the three
@@ -880,10 +834,13 @@ MID4
 # time, not values for this script to expand now. shellcheck 0.9 flags all
 # six as SC2016 ("expressions don't expand in single quotes"); 0.11 does
 # not, which is why this only showed up in CI.
+# Make may print a prerequisite with or without its leading ./.
+# Rewrite both forms in commands using portable extended regular expressions.
 # shellcheck disable=SC2016
-sed -e 's,-I\./,-I${srcdir}/,g' \
-    -e 's,\([ \t]\)\./,\1${srcdir}/,g' \
-    -e 's,\([ \t]\)\(src/\|crt/\|arch/\|bin/\|tools/\),\1${srcdir}/\2,g' \
+sed -E -e '/^#/b' \
+    -e 's,-I\./,-I${srcdir}/,g' \
+    -e 's,([[:blank:]])\./,\1${srcdir}/,g' \
+    -e 's,([[:blank:]])(src/|crt/|arch/|bin/|tools/),\1${srcdir}/\2,g' \
     -e 's,^mkdir ,${bin_mkdir} ,' \
     -e 's,^cp ,${bin_cp} ,' \
     -e 's,^catm ,${bin_catm} ,' \

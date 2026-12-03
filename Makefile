@@ -142,7 +142,8 @@ BIN_EXES = $(patsubst $(srcdir)/bin/%.c,obj/bin/%.exe,$(BIN_SRCS))
 
 WRAPCC_TCC = $(CC)
 
--include config.mak
+CONFIG_MAK ?= config.mak
+-include $(CONFIG_MAK)
 
 # ntdll.def only means anything for the NT platform (it lists ntdll's own
 # exports, for -lntdll to link against) -- a platform=linux `all` has no
