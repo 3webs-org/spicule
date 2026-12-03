@@ -5,13 +5,13 @@
 # linux-build-rename.sh -- build and run the rename()/renameat()
 # front-door pilot natively. See tools/linux-build-open.sh for the
 # pattern this mirrors; a separate script because this one adds
-# src/stdio/misc.c (rename()/renameat()) and src/fcntl/open.c
+# src/stdio/rename.c (rename()/renameat()) and src/fcntl/open.c
 # (needed by the test to create/verify files) to the link.
 #
 # Proves the rename()-path-resolution refactor (src/internal/
 # plat_stdio.h's __plat_rename(), src/stdio/nt/plat_stdio.c's and
 # src/stdio/linux/plat_stdio.c's implementations of it) against the
-# REAL src/stdio/misc.c front door, statically linked into one native,
+# REAL src/stdio/rename.c front door, statically linked into one native,
 # runnable ELF binary -- no Wine, no emulation, on whatever host this
 # script runs on.
 #
@@ -50,7 +50,7 @@ CFLAGS="-std=c99 -nostdinc -fno-builtin -g -O0 -ffunction-sections -fdata-sectio
 $INC -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL -Wall -Wno-unused-function"
 
 FILES="
-	src/stdio/misc.c
+	src/stdio/rename.c
 	src/stdio/linux/plat_stdio.c
 	src/fcntl/open.c
 	src/fcntl/fcntl.c
@@ -80,17 +80,7 @@ FILES="
 # tools/linux-build-fs.sh's own comment already documents in full
 # (src/stat/chmod.c's fchmod() calls __free() on its EACCES retry path;
 # this test never calls fchmod() either, but src/stat/chmod.c is linked
-# here as a whole object, same shape as src/stdio/misc.c below).
-#
-# fuzz/linux_pilot_test_rename.c's own __find_program() stub was added
-# for the same reason its pre-existing __file_new()/__spawn() stubs
-# exist: src/stdio/misc.c's popen() (never called by this test, but
-# compiled in unconditionally alongside rename()/renameat()) calls the
-# real src/process/find_program.c's __find_program() to locate "sh" --
-# a whole PATH-search subsystem (malloc(), access(),
-# src/process/linux/plat_process.c's __plat_is_program()) well past
-# this pilot's own scope, so it is stubbed locally instead, matching
-# the file's own established pattern and comment.
+# here as a whole object, same shape as src/stdio/rename.c below).
 
 echo "$TAG: compiling ($CC, native ELF)..."
 objs=""
