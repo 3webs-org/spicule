@@ -7,10 +7,9 @@
  * heap -- report the right status too.  Uses __spawn rather than fork
  * since Wine cannot fork.
  *
- * The children exit immediately rather than sleeping first.  With 260
- * spawns ahead of the first wait they are all long gone by the time
- * waitpid runs, so this only passes if the parent still holds a process
- * handle for each -- waitpid() consults nothing but the child table.
+ * The children exit immediately. On native Windows, each group
+ * acknowledges startup before the next starts. No child is reaped until
+ * all 260 have been spawned, so the table must retain every handle.
  * That makes it a direct test of the table keeping every handle instead
  * of dropping the ones that did not fit.
  *
@@ -29,22 +28,26 @@
 #include <errno.h>
 #include <unistd.h>
 #include <signal.h>
+#include <poll.h>
 #include <sys/wait.h>
 
 int __spawn(const char *, char *const *, char *const *);
+#ifdef _WIN32
+int __nt_running_under_wine(void);
+#endif
 
 static int fails;
 #define CHECK(cond) do { if (!(cond)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
 
 #define NCHILD 260
+#define STARTUP_BATCH 16
 
 static char *self;
 
-/* Spawn a copy of ourselves in the role argv[1]=role, argv[2]=arg. */
-static pid_t spawn_role(const char *role, const char *arg)
+/* Spawn a copy of ourselves with its role and optional readiness fd. */
+static pid_t spawn_role(const char *role, const char *arg, const char *ready)
 {
-	char *args[4];
-	args[0] = self; args[1] = (char *)role; args[2] = (char *)arg; args[3] = 0;
+	char *args[] = { self, (char *)role, (char *)arg, (char *)ready, 0 };
 	return __spawn(self, args, 0);
 }
 
@@ -59,7 +62,7 @@ static void test_exit_codes(void)
 	for (i = 0; i < n; i++) {
 		char num[16];
 		sprintf(num, "%d", codes[i]);
-		pids[i] = spawn_role("--child", num);
+		pids[i] = spawn_role("--child", num, 0);
 		if (pids[i] <= 0) { printf("FAIL: spawn exit %d: errno %d\n", codes[i], errno); fails++; return; }
 	}
 	for (i = 0; i < n; i++) {
@@ -79,7 +82,7 @@ static void test_signal_deaths(void)
 	pid_t pid;
 	int status;
 
-	pid = spawn_role("--sleep", "0");
+	pid = spawn_role("--sleep", "0", 0);
 	if (pid <= 0) { printf("FAIL: spawn --sleep: errno %d\n", errno); fails++; }
 	else {
 		CHECK(kill(pid, SIGTERM) == 0);
@@ -93,7 +96,7 @@ static void test_signal_deaths(void)
 			printf("  kill(SIGTERM) reported status %#x\n", status);
 	}
 
-	pid = spawn_role("--abort", "0");
+	pid = spawn_role("--abort", "0", 0);
 	if (pid <= 0) { printf("FAIL: spawn --abort: errno %d\n", errno); fails++; }
 	else {
 		status = -1;
@@ -110,14 +113,17 @@ static void test_signal_deaths(void)
 int main(int argc, char **argv)
 {
 	pid_t pids[NCHILD];
-	int i, status;
+	int i, status, ready[2], acknowledged = 0, pace = 0;
+	const char *ready_arg = 0;
+	char descriptor[16];
 
 	self = argv[0];
 
-	/* No sleep here on purpose: every child has already exited by the
-	 * time the parent waits, so reaping works only if its handle was
-	 * kept rather than dropped when the table outgrew its seed. */
-	if (argc == 3 && !strcmp(argv[1], "--child")) return atoi(argv[2]) & 0xff;
+	if (argc >= 3 && !strcmp(argv[1], "--child")) {
+		if (argc == 4 && write(atoi(argv[3]), "r", 1) != 1)
+			return 1;
+		return atoi(argv[2]) & 0xff;
+	}
 	if (argc == 3 && !strcmp(argv[1], "--sleep")) {
 		sleep(30);
 		return 0;
@@ -126,6 +132,17 @@ int main(int argc, char **argv)
 		abort();
 	}
 
+#ifdef _WIN32
+	{
+		const char *runtime = getenv("SPICULE_TEST_RUNTIME");
+		pace = runtime ? !strcmp(runtime, "windows") : !__nt_running_under_wine();
+	}
+#endif
+	if (pace) {
+		if (pipe(ready) < 0) { perror("waitpid-overflow: pipe"); return 1; }
+		snprintf(descriptor, sizeof descriptor, "%d", ready[1]);
+		ready_arg = descriptor;
+	}
 	for (i = 0; i < NCHILD; i++) {
 		char num[16];
 		if (i % 64 == 0) {
@@ -133,8 +150,27 @@ int main(int argc, char **argv)
 			fflush(stdout);
 		}
 		sprintf(num, "%d", i % 250 + 1);
-		pids[i] = spawn_role("--child", num);
+		pids[i] = spawn_role("--child", num, ready_arg);
 		if (pids[i] <= 0) { printf("FAIL: spawn %d: errno %d\n", i, errno); return 1; }
+		/* Native Windows can stall a burst of console initializations.
+		 * Keep the burst bounded without consuming any wait status. */
+		if (pace && ((i + 1) % STARTUP_BATCH == 0 || i + 1 == NCHILD)) {
+			struct pollfd pfd = { .fd = ready[0], .events = POLLIN };
+			while (acknowledged <= i) {
+				char byte;
+				if (poll(&pfd, 1, 15000) != 1 ||
+				    read(ready[0], &byte, 1) != 1 || byte != 'r') {
+					printf("FAIL: %d of %d children acknowledged startup\n",
+					       acknowledged, i + 1);
+					return 1;
+				}
+				acknowledged++;
+			}
+		}
+	}
+	if (pace) {
+		close(ready[0]);
+		close(ready[1]);
 	}
 
 	for (i = 0; i < NCHILD; i++) {
