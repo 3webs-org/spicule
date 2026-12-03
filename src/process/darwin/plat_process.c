@@ -29,7 +29,6 @@
 #include <string.h>
 #include <sys/wait.h>
 #include "libc.h"
-#include "plat_misc.h"
 #include "plat_process.h"
 #include "plat_unistd.h"
 #include "unsafe_pointer.h"
@@ -228,8 +227,8 @@ _Noreturn static void spawn_child(int pipe_w, const char *path, char *const argv
 	for (i = 0; i < ntotal; i++)
 		if (fm[i].mv >= 0 && fm[i].mv != fm[i].target && fm[i].mv != fm[i].orig)
 			__k_close(fm[i].mv);
-	if (nice_value >= 0 && __plat_priority_set_self(0, nice_value) < 0)
-		spawn_child_fail(pipe_w, errno);
+	if (nice_value >= 0 && __k_setpriority(DW_PRIO_PROCESS, 0, nice_value) < 0)
+		spawn_child_fail(pipe_w, __darwin_errno());
 	if (__k_pthread_sigmask(DW_SIG_SETMASK, &signal_mask, 0) < 0)
 		spawn_child_fail(pipe_w, __darwin_errno());
 	__k_execve(path, argv, envp);
