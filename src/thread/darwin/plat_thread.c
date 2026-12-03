@@ -39,6 +39,7 @@
 #include <string.h>
 #include "libc.h"
 #include "plat_thread.h"
+#include "plat_time.h"
 #include "plat_signal.h"
 #include "unsafe_pointer.h"
 #include "darwin/kern.h"
@@ -431,6 +432,34 @@ __plat_handle_t __plat_thread_duplicate_self(void)
 __plat_handle_t __plat_thread_current_pseudo(void)
 {
 	return (__plat_handle_t)current_thread();
+}
+
+int __darwin_current_thread_cpu_ticks(long long *kernel, long long *user)
+{
+	/* THREAD_BASIC_INFO's time_value_t pairs are the first four
+	 * integers, in user/system order. Obtain the current port
+	 * without relying on an initialized pthread control block. */
+	enum { USER_SECONDS, USER_MICROSECONDS, SYSTEM_SECONDS, SYSTEM_MICROSECONDS };
+	int info[DW_THREAD_BASIC_INFO_COUNT] = {0};
+	unsigned count = DW_THREAD_BASIC_INFO_COUNT;
+	__dw_mach_port_t port = __k_mach_thread_self();
+	__dw_kern_return_t status;
+
+	if (!port) { errno = ESRCH; return -1; }
+	status = __k_thread_info(port, DW_THREAD_BASIC_INFO, info, &count);
+	__k_mach_port_deallocate(mach_task_self_, port);
+	if (status != 0) { errno = ESRCH; return -1; }
+	if (count != DW_THREAD_BASIC_INFO_COUNT || info[USER_SECONDS] < 0 ||
+	    info[SYSTEM_SECONDS] < 0 || (unsigned)info[USER_MICROSECONDS] >= 1000000U ||
+	    (unsigned)info[SYSTEM_MICROSECONDS] >= 1000000U) {
+		errno = EOVERFLOW;
+		return -1;
+	}
+	*user = (long long)info[USER_SECONDS] * __TICKS_PER_SEC +
+	        (long long)info[USER_MICROSECONDS] * 10;
+	*kernel = (long long)info[SYSTEM_SECONDS] * __TICKS_PER_SEC +
+	          (long long)info[SYSTEM_MICROSECONDS] * 10;
+	return 0;
 }
 
 /* Called in a forked child: the parent's thread ports mean nothing here. */

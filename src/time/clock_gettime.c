@@ -10,8 +10,8 @@
  * that.  BOOTTIME is treated the same as MONOTONIC since this target
  * has no separate suspend-time accounting to add back in.
  *
- * Windows gets distinct process and thread CPU times from the kernel.
- * The other backends still use process CPU time for both clocks.
+ * Windows and Darwin query distinct process and thread CPU times.
+ * Linux still uses process CPU time for both clocks.
  */
 #include <time.h>
 #include <unistd.h>
@@ -56,6 +56,10 @@ static int cputime_get(clockid_t id, struct timespec *ts)
 	result = id == CLOCK_PROCESS_CPUTIME_ID
 		? __plat_process_cpu_ticks(&kernel, &user)
 		: __pthread_clock_cpu_ticks(id, &kernel, &user);
+#elif defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+	result = id == CLOCK_PROCESS_CPUTIME_ID
+		? __plat_process_cpu_ticks(&kernel, &user)
+		: __darwin_current_thread_cpu_ticks(&kernel, &user);
 #else
 	(void)id;
 	result = __plat_process_cpu_ticks(&kernel, &user);
@@ -108,6 +112,16 @@ int clock_settime(clockid_t id, const struct timespec *ts)
 
 int clock_getres(clockid_t id, struct timespec *res)
 {
+#if defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+	if (id == CLOCK_THREAD_CPUTIME_ID) {
+		if (res) {
+			res->tv_sec = 0;
+			/* Representable granularity of Mach time_value_t. */
+			res->tv_nsec = 1000;
+		}
+		return 0;
+	}
+#endif
 #ifdef _WIN32
 	if (id < -1) {
 		long long kernel, user;

@@ -40,6 +40,7 @@
                          * apply directly to a raw Linux wait4(2) status. */
 #include "libc.h"
 #include "plat_process.h"
+#include "plat_signal.h"
 #include "plat_thread.h"
 #include "unsafe_pointer.h"
 #include "syscall_result.h"
@@ -661,10 +662,15 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 
 int __plat_process_exec(const char *path, char *const argv[], char *const envp[])
 {
-	long ret = raw_syscall(SYS_execve, (long)path, (long)argv, (long)envp, 0L, 0L, 0L);
-	/* execve(2) returns to its caller only on failure: a success replaces
-	 * this thread's address space and resumes at the new entry point
-	 * instead of returning from `svc #0` at all. */
+	sigset_t logical, previous;
+	long ret;
+
+	/* Kernel exec inherits the native mask. Transfer the calling
+	 * thread's logical mask and restore the native mask on failure. */
+	__sig_current_mask_copy(&logical);
+	if (__linux_sigmask(SIG_SETMASK, &logical, &previous) < 0) return -1;
+	ret = raw_syscall(SYS_execve, (long)path, (long)argv, (long)envp, 0L, 0L, 0L);
+	__linux_sigmask(SIG_SETMASK, &previous, 0);
 	errno = is_sys_error(ret) ? (int)-ret : EINVAL;
 	return -1;
 }
