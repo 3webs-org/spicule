@@ -247,6 +247,28 @@ The gate passes the second value to the subordinate runners as well as to
 setting for a dedicated build machine. `GATE_WINE` selects an alternate
 Wine binary for the two project-suite stages.
 
+## Regressions and safety controls
+
+For every fix, identify the control that should have caught the original bug.
+When existing controls missed it, add or extend a control that catches the
+failure class before landing the fix. Verify that the control rejects the
+original behavior and accepts the corrected behavior. Compliance tests cover
+the specified behavior. Use a separate control for a memory or thread safety
+property that the compliance test cannot establish.
+
+When a temporary probe establishes an assumption the implementation relies on,
+turn it into a permanent fixture. Assert the expected behavior, including its
+applicable platforms and capabilities. Derive the expectation from the contract
+or independent evidence. A diagnostic printout alone cannot enforce it.
+
+Check essential environment assumptions at startup when a cheap, reliable check
+is available and a mismatch can be handled safely. The CRT's long-double layout
+check and Darwin TLV validation are examples. Keep detailed platform matrices
+and checks requiring test resources in permanent host fixtures.
+
+Confirm Windows and Wine differences against native Windows. Fix genuine Wine
+divergences in the Wine fork and verify them before updating Spicule's Wine pin.
+
 ## Verifying a measurement
 
 A gate is only worth its reputation if a pass means what it appears to. These
