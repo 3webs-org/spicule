@@ -80,3 +80,14 @@ int fill_on_success(char **p withtok(heap_allocated) out_only)
 	*p = m;
 	return 0;
 }
+
+/* An out-of-line consume clears its modeled owning field on failure. */
+void release_box(struct owned_box *b consume(heap_allocated));
+int fail_after_box_cleanup(struct owned_box *b out_only) out_on_success;
+int fail_after_box_cleanup(struct owned_box *b out_only)
+{
+	b->text = malloc(8);
+	if (!b->text) return -1;
+	release_box(b);
+	return -1;
+}
