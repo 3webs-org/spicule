@@ -159,6 +159,8 @@ echo "hwasan: tagged address ABI available -- running the full applicable suite"
 not_native()
 {
 	case $1 in
+	posix-vdso-linux)
+		echo "requires the Linux CRT and its vDSO clock backend, exercised by the native Linux CI job" ;;
 	exec)          echo "the simulated file system does not cross execve (fuzz/ntstubs.c)" ;;
 	waitpid-overflow) echo "a host wait status carries 8 bits of exit code" ;;
 	fork-win|fork-handles-win|process-win) echo "needs NT process cloning: RtlCloneUserProcess is a stub" ;;
