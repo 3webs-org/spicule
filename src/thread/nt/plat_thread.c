@@ -297,6 +297,41 @@ int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
 	return 0;
 }
 
+/* NT's ordinary positive relative levels are above-normal (1) and
+ * highest (2). Keep the real-time and time-critical bands out of this
+ * path. Map zero to the process's normal base level. */
+int __plat_thread_set_normal_priority(__plat_handle_t h, int priority)
+{
+	LONG level = priority;
+	NTSTATUS status;
+	if (priority < 0 || priority > 2) return ENOTSUP;
+	status = NtSetInformationThread(h, ThreadBasePriority, &level, sizeof level);
+	if (NT_SUCCESS(status)) return 0;
+	if (status == STATUS_PRIVILEGE_NOT_HELD || status == STATUS_ACCESS_DENIED) return EPERM;
+	if (status == STATUS_NOT_IMPLEMENTED || status == STATUS_INVALID_INFO_CLASS ||
+	    status == STATUS_NOT_SUPPORTED) return ENOTSUP;
+	return __errno_from_status(status);
+}
+
+int __plat_thread_check_normal_priority(__plat_handle_t h, int priority)
+{
+	THREAD_BASIC_INFORMATION info;
+	NTSTATUS status = NtQueryInformationThread(h, ThreadBasicInformation,
+		&info, sizeof info, 0);
+	if (!NT_SUCCESS(status)) return __errno_from_status(status);
+	/* BasePriority is the level relative to the process class.
+	 * Priority is the effective absolute priority and can be boosted. */
+	return info.BasePriority == priority ? 0 : EIO;
+}
+
+int __plat_thread_discard_suspended(__plat_handle_t h)
+{
+	NTSTATUS status = NtTerminateThread(h, 0);
+	if (!NT_SUCCESS(status)) return __errno_from_status(status);
+	__plat_thread_close(h);
+	return 0;
+}
+
 /* See this file's own plat_thread.h declaration for the contract, and the
  * paragraphs below for why this exists and runs where it does.
  *
