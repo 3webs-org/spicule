@@ -834,10 +834,13 @@ MID4
 # time, not values for this script to expand now. shellcheck 0.9 flags all
 # six as SC2016 ("expressions don't expand in single quotes"); 0.11 does
 # not, which is why this only showed up in CI.
+# Make may print a prerequisite with or without its leading ./.
+# Rewrite both forms in commands using portable extended regular expressions.
 # shellcheck disable=SC2016
-sed -e 's,-I\./,-I${srcdir}/,g' \
-    -e 's,\([ \t]\)\./,\1${srcdir}/,g' \
-    -e 's,\([ \t]\)\(src/\|crt/\|arch/\|bin/\|tools/\),\1${srcdir}/\2,g' \
+sed -E -e '/^#/b' \
+    -e 's,-I\./,-I${srcdir}/,g' \
+    -e 's,([[:blank:]])\./,\1${srcdir}/,g' \
+    -e 's,([[:blank:]])(src/|crt/|arch/|bin/|tools/),\1${srcdir}/\2,g' \
     -e 's,^mkdir ,${bin_mkdir} ,' \
     -e 's,^cp ,${bin_cp} ,' \
     -e 's,^catm ,${bin_catm} ,' \
