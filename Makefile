@@ -270,6 +270,10 @@ $(ALL_OBJS): $(GENH) $(IMPH)
 # runtime rather than a build error.
 DEPFLAGS = -MMD -MF $(@:.o=.d)
 
+# The Linux kernel enters its signal restorer with a signal frame, so a
+# compiler-generated C frame description would mislead stack unwinders.
+obj/src/signal/linux/sigreturn_trampoline.o: CFLAGS_ALL += -fno-unwind-tables -fno-asynchronous-unwind-tables -g0
+
 obj/%.o: $(srcdir)/%.c
 	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -c -o $@ $<
 
