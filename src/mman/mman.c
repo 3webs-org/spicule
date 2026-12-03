@@ -49,6 +49,7 @@
 #include <fcntl.h>
 #include "libc.h"
 #include "plat_mem.h"
+#include "mmap_address.h"
 #include "plat_fd.h"
 
 #define MMAP_PAGE ((unsigned)PAGESIZE)
@@ -98,21 +99,7 @@ static int lock_future;
  * `maps`. find_slot() is the only operation which may grow and relocate
  * that array, and callers hold no mapping pointer across a find_slot(). */
 
-static size_t pground(size_t n) { return (n + MMAP_PAGE - 1) & ~(size_t)(MMAP_PAGE - 1); }
 static int pgaligned(const void *p) { return ((uintptr_t)p & (MMAP_PAGE - 1)) == 0; }
-
-/* The mapping owning [p, p+len), or NULL. A range straddling two mappings
- * belongs to neither: MAP_FIXED replacement needs containment, unlike
- * munmap() which may legitimately span several mappings. */
-/* These compare pointers from unrelated objects (a caller's argument vs.
- * one of `maps[]`'s bases), which ISO C only defines via uintptr_t
- * (6.5.6p9, 6.5.8p5) -- same reasoning as memmove.c's copy-direction
- * test. */
-static int addr_lt(const void *a, const void *b) { return (uintptr_t)a < (uintptr_t)b; }
-static int addr_le(const void *a, const void *b) { return (uintptr_t)a <= (uintptr_t)b; }
-static int addr_gt(const void *a, const void *b) { return (uintptr_t)a > (uintptr_t)b; }
-static int addr_ge(const void *a, const void *b) { return (uintptr_t)a >= (uintptr_t)b; }
-static size_t addr_diff(const void *a, const void *b) { return (size_t)((uintptr_t)a - (uintptr_t)b); }
 
 /* Every one of this file's registry loops used to write `&maps[i]` (or
  * `&maps[k]`, `&maps[maps_recent]`, ...) directly, once per loop. That
@@ -294,6 +281,9 @@ int __mman_range_is_live(const void *p, size_t len)
 	return 0;
 }
 
+/* The mapping owning [p, p+len), or NULL. A range straddling two mappings
+ * belongs to neither: MAP_FIXED replacement needs containment, unlike
+ * munmap() which may legitimately span several mappings. */
 static struct mapping *find_containing(const void *p, size_t len)
 	returns_element_of(maps);
 static struct mapping *find_containing(const void *p, size_t len)
@@ -451,7 +441,7 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) // NO
 		}
 	}
 
-	npages = pground(len) / MMAP_PAGE;
+	npages = pground(len, MMAP_PAGE) / MMAP_PAGE;
 
 	if (flags & MAP_FIXED) {
 		size_t first, i;
@@ -624,7 +614,7 @@ int munmap(void *addr, size_t len)
 	if (len == 0) { errno = EINVAL; return -1; }
 	if (!pgaligned(addr)) { errno = EINVAL; return -1; }
 
-	npages = pground(len) / MMAP_PAGE;
+	npages = pground(len, MMAP_PAGE) / MMAP_PAGE;
 
 	/* The overwhelmingly common operation, including vmfill's address-
 	 * space probes, is to unmap the mapping just returned by mmap(). Avoid
@@ -692,7 +682,7 @@ int mprotect(void *addr, size_t len, int prot)
 	if (!pgaligned(addr)) { errno = EINVAL; return -1; }
 	if (len == 0) return 0;
 
-	return __plat_mem_protect(addr, pground(len), prot);
+	return __plat_mem_protect(addr, pground(len, MMAP_PAGE), prot);
 }
 
 int msync(void *addr, size_t len, int flags) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
@@ -705,7 +695,7 @@ int msync(void *addr, size_t len, int flags) // NOLINT(bugprone-easily-swappable
 	if (!pgaligned(addr)) { errno = EINVAL; return -1; }
 	if ((flags & ~(MS_ASYNC | MS_SYNC | MS_INVALIDATE)) != 0) { errno = EINVAL; return -1; }
 	if ((flags & MS_ASYNC) && (flags & MS_SYNC)) { errno = EINVAL; return -1; }
-	end = a + pground(len);
+	end = a + pground(len, MMAP_PAGE);
 	if (flags & MS_INVALIDATE) {
 		for (k = 0; k < maps_len; k++) {
 			struct mapping *m = map_at(k);
@@ -751,7 +741,7 @@ static int lock_range(const void *addr, size_t len, int lock) // NOLINT(bugprone
 	size_t z;
 
 	if (len == 0) { errno = EINVAL; return -1; }
-	z = pground(len + ((uintptr_t)addr & (MMAP_PAGE - 1)));
+	z = pground(len + ((uintptr_t)addr & (MMAP_PAGE - 1)), MMAP_PAGE);
 	base = (char *)((uintptr_t)addr & ~(uintptr_t)(MMAP_PAGE - 1));
 	if (lock) {
 		char *end = base + z;
