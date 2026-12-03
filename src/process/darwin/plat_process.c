@@ -287,8 +287,25 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 
 int __plat_process_exec(const char *path, char *const argv[], char *const envp[])
 {
+	sigset_t logical, all;
+	unsigned mask, previous;
+	int error;
+
+	/* Replace the native bits libc represents, including the kernel's
+	 * temporary self-block while executing an emulated SA_NODEFER handler.
+	 * Keep Darwin-only bits that have no corresponding logical signal. */
+	if (__k_pthread_sigmask(DW_SIG_SETMASK, 0, &previous) < 0)
+		return __darwin_fail();
+	__sig_current_mask_copy(&logical);
+	sigfillset(&all);
+	mask = __darwin_sigset_to(&logical) | (previous & ~__darwin_sigset_to(&all));
+	if (mask != previous && __k_pthread_sigmask(DW_SIG_SETMASK, &mask, 0) < 0)
+		return __darwin_fail();
 	__k_execve(path, argv, envp);
-	return __darwin_fail();
+	error = __darwin_errno();
+	if (mask != previous) __k_pthread_sigmask(DW_SIG_SETMASK, &previous, 0);
+	errno = error;
+	return -1;
 }
 
 // NOLINTEND(misc-include-cleaner)
