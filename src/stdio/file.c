@@ -216,9 +216,9 @@ int __stdio_flush_all(int include_stdin)
 {
 	FILE *f;
 	int result = 0;
-	if (include_stdin && fflush(stdin) < 0) result = EOF;
-	if (fflush(stdout) < 0) result = EOF;
-	if (fflush(stderr) < 0) result = EOF;
+	if (include_stdin && flush_stream(stdin) < 0) result = EOF;
+	if (flush_stream(stdout) < 0) result = EOF;
+	if (flush_stream(stderr) < 0) result = EOF;
 
 	__pthread_cancel_defer_enter();
 	for (f = pin_next(NULL, 0); f; f = pin_next(f, 0)) {
