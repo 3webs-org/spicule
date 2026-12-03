@@ -1161,6 +1161,17 @@ test-exes: $(TEST_EXES)
 
 .PHONY: test-exes
 
+ifeq ($(PLATFORM),darwin)
+obj/controls/stdio-lock: $(srcdir)/tools/stdio-lock-control.c $(srcdir)/src/stdio/stdio_impl.h $(ALL_LIBS)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS_C99FSE) $(CFLAGS_AUTO) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(PROG_CRT) $< -Llib $(PROG_LIBS)
+
+check-stdio-lock-safety: obj/controls/stdio-lock
+	./obj/controls/stdio-lock
+
+.PHONY: check-stdio-lock-safety
+endif
+
 .PHONY: print-policy-test-sources
 print-policy-test-sources:
 	@printf '%s\n' $(TEST_SRCS)

@@ -232,6 +232,9 @@ jobs:
         run: ./configure --platform=darwin --host=${{ matrix.arch }}-darwin CC=clang
       - name: Build library, shell and utilities
         run: make -j"$(sysctl -n hw.ncpu)" all
+      - name: Verify FILE lock and cancellation safety
+        timeout-minutes: 2
+        run: make check-stdio-lock-safety
       - name: Build tests
         run: make -j"$(sysctl -n hw.ncpu)" test-exes
       - name: Run tests
