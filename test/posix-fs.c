@@ -97,6 +97,10 @@ int main(int argc, char **argv)
 	CHECK(stat("/dev", &dev) == 0 && S_ISDIR(dev.st_mode));
 	CHECK(stat("/dev/console", &con) == 0 && S_ISCHR(con.st_mode));
 	CHECK(stat("/dev/null", &nul) == 0 && S_ISCHR(nul.st_mode));
+#ifdef _WIN32
+	/* The native DOS spelling bypasses the synthetic /dev fallback. */
+	CHECK(stat("NUL", &fst) == 0 && S_ISCHR(fst.st_mode));
+#endif
 	CHECK(lstat("/dev/tty", &tty) == 0 && S_ISCHR(tty.st_mode));
 	CHECK(root.st_ino != 0 && dev.st_ino != 0);
 	canonical = realpath("/dev/../dev/null", 0);
