@@ -287,6 +287,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: Set up tinycc
         uses: ./.github/actions/setup-tinycc
+      - name: Check compiler probe outputs
+        if: matrix.name == 'x86_64'
+        run: tools/test-configure-probes.sh x86_64-win32-tcc
       - name: Configure
         run: ./configure --host=${{ matrix.host }} CC=${{ matrix.cc }} --${{ matrix.kernel32 }}-kernel32
       - name: Build ${{ matrix.name }} artifacts
