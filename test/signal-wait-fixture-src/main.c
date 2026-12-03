@@ -171,7 +171,9 @@ static void run_disjoint_masks(int from_timer)
 	struct masked_waiter ineligible = {.expected = SIGUSR2};
 	pthread_t first, second;
 	sigset_t blocked, old, pending;
+#ifndef __linux__
 	timer_t timer;
+#endif
 
 	sigemptyset(&blocked);
 	sigaddset(&blocked, SIGUSR1);
@@ -183,10 +185,19 @@ static void run_disjoint_masks(int from_timer)
 	/* Both workers reached the wait after scanning an empty queue.
 	 * Let the SIGUSR1-masked worker consume its notification first. */
 	if (from_timer) {
+#ifdef __linux__
+		/* The Linux backend has no POSIX timer manager. Exercise
+		 * the same queue and waiter fan-out as timer expiration. */
+		siginfo_t notification = {.si_signo = SIGUSR1, .si_code = SI_TIMER, .si_timerid = -1};
+		__sig_lock();
+		__sig_queue_timer_signal(&notification);
+		__sig_unlock();
+#else
 		struct sigevent event = {.sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGUSR1};
 		const struct itimerspec delay = {.it_value.tv_nsec = 1000000L};
 		if (timer_create(CLOCK_MONOTONIC, &event, &timer) ||
 		    timer_settime(timer, 0, &delay, NULL)) _exit(113);
+#endif
 	} else if (kill(getpid(), SIGUSR1)) {
 		_exit(114);
 	}
@@ -195,7 +206,9 @@ static void run_disjoint_masks(int from_timer)
 	    sigismember(&pending, SIGUSR1) != 1)
 		_exit(102);
 	finish_masked_waiter(&eligible, first);
+#ifndef __linux__
 	if (from_timer && timer_delete(timer)) _exit(115);
+#endif
 
 	/* Check the other worker remained in its wait and can take SIGUSR2. */
 	if (kill(getpid(), SIGUSR2)) _exit(103);
