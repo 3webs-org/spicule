@@ -1199,7 +1199,7 @@ static bool zeroProvenZ3(SymbolRef Symbol, ProgramStateRef State,
 class MemoryContractChecker
     : public Checker<check::PreCall, check::PostCall, check::BeginFunction,
                      check::EndFunction, check::Bind,
-                     check::BranchCondition, check::LiveSymbols,
+                     check::BranchCondition, check::LiveSymbols, check::DeadSymbols,
                      check::PreStmt<ReturnStmt>> {
   mutable std::unique_ptr<BugType> SpanBT;
   mutable std::unique_ptr<BugType> OverlapBT;
@@ -3302,6 +3302,10 @@ public:
       if (const MemRegion *Region = Value.getAsRegion())
         SR.markLive(Region);
     };
+    // The last direct use of a byte count may be a successful bounds
+    // guard. Retain its range while the assumed span remains in the state.
+    for (const auto &Entry : State->get<AssumedSpanExtent>())
+      markSValLive(Entry.second);
     for (const auto &Entry : State->get<TouchedRecordSpan>()) {
       SVal PointerValue = Entry.second.first.first;
       SVal LengthValue = Entry.second.first.second;
@@ -3314,6 +3318,17 @@ public:
                   State->get<AllocatedSpanExtent>(Symbol))
             markSValLive(*Extent);
     }
+  }
+
+  void checkDeadSymbols(SymbolReaper &SR, CheckerContext &C) const {
+    ProgramStateRef State = C.getState();
+    // Region liveness is settled here, after checkLiveSymbols. Drop the
+    // assumption once the analyzer can no longer reach the buffer.
+    for (const auto &Entry : C.getState()->get<AssumedSpanExtent>())
+      if (!SR.isLiveRegion(Entry.first))
+        State = State->remove<AssumedSpanExtent>(Entry.first);
+    if (State != C.getState())
+      C.addTransition(State);
   }
 
   /* Callee side of capacity_on_success, at each return of the function

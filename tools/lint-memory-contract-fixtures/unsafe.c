@@ -454,3 +454,16 @@ int fixture_grow_short(size_t current, size_t used, size_t additional, size_t *o
 	*out = current;
 	return 1; /* memory-contract-expect */
 }
+
+void signature_count_is_not_a_buffer_proof(const char *source, size_t count)
+{
+	if (count >= 4)
+		consume_bytes(source, 4); /* memory-contract-expect */
+}
+
+void short_buffer_cannot_supply_signature(
+	const char *source withtok(fixture_readable_span(capacity)), size_t capacity)
+{
+	if (capacity >= 3)
+		consume_bytes(source, 4); /* memory-contract-expect */
+}
