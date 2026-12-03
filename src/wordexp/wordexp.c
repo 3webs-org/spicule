@@ -58,16 +58,12 @@
  * "quoted/escaped" flag per byte --------------------------------------- */
 struct fbuf {
 	char *data withtok(internal_heap_allocated)
-		withtok(readable_span(n)) withtok(writable_span(cap));
+		withtok(readable_span(n)) withtok(writable_elements(cap));
 	unsigned char *lit withtok(internal_heap_allocated)
-		withtok(readable_span(n)) withtok(writable_span(cap));
+		withtok(readable_span(n)) withtok(writable_elements(cap));
 	size_t n, cap;
 };
 
-/* b->data[b->n]/b->lit[b->n] below still report "pointer dereference
- * is not proven nonnull": nothing in this file's annotation vocabulary
- * ties cap > 0 to data/lit being non-null for a per-call analysis
- * (src/glob/glob.c's struct pv has the same open finding). */
 static int fbuf_push(struct fbuf *b, char c, int literal)
     __attribute__((nonnull(1)));
 static int fbuf_push(struct fbuf *b, char c, int literal) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
@@ -75,7 +71,7 @@ static int fbuf_push(struct fbuf *b, char c, int literal) // NOLINT(bugprone-eas
 	if (b->n == b->cap) {
 		size_t nc;
 		if (!__array_next_capacity(b->cap, b->n, 1, 64, 1, &nc)) return -1;
-		if (b->n > nc) return -1;
+		if (b->n >= nc) return -1;
 		char *nd = __malloc(nc);
 		unsigned char *nl = __malloc(nc);
 		if (!nd || !nl) { __free(nd); __free(nl); return -1; }
@@ -89,6 +85,7 @@ static int fbuf_push(struct fbuf *b, char c, int literal) // NOLINT(bugprone-eas
 		b->lit = nl;
 		b->cap = nc;
 	}
+	if (!b->data || !b->lit || b->n >= b->cap) return -1;
 	b->data[b->n] = c;
 	b->lit[b->n] = (unsigned char)literal;
 	b->n++;
