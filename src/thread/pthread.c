@@ -598,7 +598,7 @@ static int set_thread_schedule(pthread_t thread, int policy, int priority)
 static int set_thread_schedule(pthread_t thread, int policy, int priority)
 {
 	if (!valid_priority(policy, priority)) return EINVAL;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 	/* FIFO, RR and sporadic still carry compatibility metadata. Their
 	 * POSIX run-queue guarantees are outside NT application priorities. */
 	if (policy == SCHED_OTHER) {

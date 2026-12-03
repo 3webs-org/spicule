@@ -348,11 +348,14 @@ void __plat_thread_tls_release(void);
 int __plat_thread_close(__plat_handle_t h);
 int __plat_thread_resume(__plat_handle_t h);
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 /* Ordinary application-band priorities only. Return an error number
- * without changing errno. The checked startup path owns a suspended
- * thread that has never executed its entry routine. */
+ * without changing errno. */
 int __plat_thread_set_normal_priority(__plat_handle_t h, int priority);
+#endif
+#ifdef _WIN32
+/* The checked startup path owns a suspended thread that has never
+ * executed its entry routine. */
 int __plat_thread_check_normal_priority(__plat_handle_t h, int priority);
 int __plat_thread_discard_suspended(__plat_handle_t h);
 #endif

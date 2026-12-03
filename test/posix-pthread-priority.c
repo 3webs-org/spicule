@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: (C) 2026 Gavin John
  * SPDX-License-Identifier: GPL-3.0-or-later */
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
@@ -15,6 +15,7 @@
 	} \
 } while (0)
 
+#ifndef _SPICULE_NATIVE_BUILD
 static int check_current_priority(int priority)
 {
 	THREAD_BASIC_INFORMATION native;
@@ -58,13 +59,26 @@ static int test_priority_at_entry(void)
 	return 0;
 }
 #endif
+#endif
 
 int main(void)
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
 	struct sched_param priority = { .sched_priority = 1 };
 	pthread_t self = pthread_self();
 
+#ifdef _SPICULE_NATIVE_BUILD
+	struct sched_param before, after;
+	int before_policy, after_policy;
+
+	CHECK(pthread_getschedparam(self, &before_policy, &before) == 0);
+	CHECK(before_policy == SCHED_OTHER && before.sched_priority == 0);
+	CHECK(pthread_setschedparam(self, SCHED_OTHER, &priority) == ENOTSUP);
+	CHECK(pthread_setschedprio(self, 2) == ENOTSUP);
+	CHECK(pthread_getschedparam(self, &after_policy, &after) == 0);
+	CHECK(after_policy == before_policy && after.sched_priority == before.sched_priority);
+	puts("Hosted NT shim refused pthread priority updates without changing state");
+#else
 	CHECK(pthread_setschedparam(self, SCHED_OTHER, &priority) == 0);
 	CHECK(check_current_priority(1) == 0);
 	CHECK(pthread_setschedprio(self, 2) == 0);
@@ -75,6 +89,7 @@ int main(void)
 	CHECK(pthread_setschedprio(self, 0) == 0);
 	CHECK(check_current_priority(0) == 0);
 	puts("NT pthread priority updates and initial worker priority passed");
+#endif
 #endif
 	return 0;
 }
