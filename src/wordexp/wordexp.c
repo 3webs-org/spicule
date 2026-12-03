@@ -166,6 +166,16 @@ static void pv_free_all(struct pv *p consume(internal_heap_allocated))
 	p->v = 0;
 }
 
+/* Release only the wrapper once its words have been handed off. */
+static void pv_release_vector(struct pv *p consume(internal_heap_allocated))
+    __attribute__((nonnull(1)));
+static void pv_release_vector(struct pv *p consume(internal_heap_allocated))
+{
+	__free(p->v);
+	p->n = p->cap = 0;
+	p->v = 0;
+}
+
 /* Frees only the entries [from, n) (words *this* call itself added --
  * used when [0, from) still belongs to a WRDE_APPEND caller's
  * untouched pwordexp), plus the array wrapper itself, which is always
@@ -175,19 +185,17 @@ static void pv_free_from(struct pv *p, size_t from)
 {
 	size_t i;
 	for (i = from; i < p->n; i++) __free(p->v[i]);
-	__free((void *)p->v);
-	p->n = p->cap = 0;
-	p->v = 0;
+	pv_release_vector(p);
 }
 
-/* Allocate the caller-visible pointer vector and transfer the pointer
- * entries into it.  offs is caller-controlled under WRDE_DOOFFS, so
- * validate both additions and the final conversion to bytes before
- * allocating or filling the reserved slots. */
+/* Prepare a new vector without modifying the original. On success the
+ * caller can commit the copied words and release only the old wrapper.
+ * offs is caller-controlled under WRDE_DOOFFS, so validate both additions
+ * and the final conversion to bytes before filling the reserved slots. */
 withtok(internal_heap_allocated)
-static char **pv_pack(struct pv *p, size_t offs) __attribute__((nonnull(1)));
+static char **pv_pack(const struct pv *p, size_t offs) __attribute__((nonnull(1)));
 withtok(internal_heap_allocated)
-static char **pv_pack(struct pv *p, size_t offs)
+static char **pv_pack(const struct pv *p, size_t offs)
 {
 	size_t i, total;
 	char **v;
@@ -203,9 +211,6 @@ static char **pv_pack(struct pv *p, size_t offs)
 	for (i = 0; i < offs; i++) v[i] = 0;
 	for (i = 0; i < p->n; i++) v[offs + i] = p->v[i];
 	v[offs + p->n] = 0;
-	__free((void *)p->v);
-	p->n = p->cap = 0;
-	p->v = 0;
 	return v;
 }
 
@@ -1270,7 +1275,7 @@ static int emit_field(struct fbuf *b, struct pv *out)
 	if (fbuf_push(&pat, 0, 0) || !pat.data) goto nospace;
 
 	{
-		glob_t g;
+		glob_t g = {0};
 		int rc = glob(pat.data, 0, 0, &g);
 		fbuf_free(&pat);
 		if (rc == 0) {
@@ -1289,9 +1294,10 @@ static int emit_field(struct fbuf *b, struct pv *out)
 			__free(plain);
 			return 0;
 		}
+		globfree(&g);
 		if (rc == GLOB_NOMATCH) return pv_push(out, plain) ? WRDE_NOSPACE : 0;
 		__free(plain);
-		return WRDE_NOSPACE; /* GLOB_ABORTED can't happen: no errfunc, no GLOB_ERR */
+		return WRDE_NOSPACE;
 	}
 nospace:
 	fbuf_free(&pat);
@@ -1668,12 +1674,16 @@ static int expand_impl(const char *words, wordexp_t *pwordexp, int flags, int sh
 	if (q != Q_NONE) { rc = WRDE_SYNTAX; goto fail; }
 	FLUSH();
 #undef FLUSH
+	/* Splitting an unquoted whitespace-only value can leave a buffer
+	 * allocated even when there is no active word to flush. */
+	fbuf_free(&field);
 
 	{
 		size_t offs = (flags & WRDE_DOOFFS) ? pwordexp->we_offs : 0;
 		size_t word_count = out.n;
 		char **v = pv_pack(&out, offs);
 		if (!v) { rc = WRDE_NOSPACE; pack_failed = 1; goto fail; }
+		pv_release_vector(&out);
 		if (flags & WRDE_APPEND) __free((void *)pwordexp->we_wordv);
 		pwordexp->we_wordv = v;
 		pwordexp->we_wordc = word_count;
@@ -1690,6 +1700,7 @@ fail:
 		size_t word_count = out.n;
 		char **v = pack_failed ? 0 : pv_pack(&out, offs);
 		if (v) {
+			pv_release_vector(&out);
 			if (flags & WRDE_APPEND) __free((void *)pwordexp->we_wordv);
 			pwordexp->we_wordv = v;
 			pwordexp->we_wordc = word_count;
