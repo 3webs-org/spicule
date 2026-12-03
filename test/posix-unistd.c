@@ -771,12 +771,21 @@ static void test_utimes(void)
 	tv[0].tv_sec = 1000000000; tv[0].tv_usec = 123456;
 	tv[1].tv_sec = 1000000001; tv[1].tv_usec = 654321;
 	CHECK(utimes("ut.txt", tv) == 0);
-	CHECK(stat("ut.txt", &st) == 0);
-	CHECK(st.st_atim.tv_sec == 1000000000);
-	CHECK(st.st_mtim.tv_sec == 1000000001);
-	/* microseconds scaled to nanoseconds, not stored raw */
-	CHECK(st.st_atim.tv_nsec == 123456000L);
-	CHECK(st.st_mtim.tv_nsec == 654321000L);
+	if (stat("ut.txt", &st) == 0) {
+		int before_checks = fails;
+		CHECK(st.st_atim.tv_sec == 1000000000);
+		CHECK(st.st_mtim.tv_sec == 1000000001);
+		/* microseconds scaled to nanoseconds, not stored raw */
+		CHECK(st.st_atim.tv_nsec == 123456000L);
+		CHECK(st.st_mtim.tv_nsec == 654321000L);
+		if (fails != before_checks)
+			printf("utimes observed atime=%lld.%09ld mtime=%lld.%09ld\n",
+			       (long long)st.st_atim.tv_sec, st.st_atim.tv_nsec,
+			       (long long)st.st_mtim.tv_sec, st.st_mtim.tv_nsec);
+	} else {
+		perror("stat after explicit utimes");
+		fails++;
+	}
 
 	/* null times: "shall be set to ... not greater than the current
 	 * time" -- so within the window the call was made in, and not the
