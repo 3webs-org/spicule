@@ -8,6 +8,7 @@ on:
       - .github/workflows/nt-thread-stack-probe.yml
       - tools/probe-nt-thread-stack.c
       - tools/probe-nt-thread-stack-edges.c
+      - tools/compare-nt-thread-stack.py
 
 permissions:
   contents: read
@@ -64,3 +65,71 @@ jobs:
             nt-thread-stack-edges.txt
             nt-thread-stack-edges-x86.txt
             nt-thread-stack-image-2m.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nt-stack-probe-executables
+          path: |
+            probe-nt-thread-stack-edges.exe
+            probe-nt-thread-stack-edges-x86.exe
+            probe-nt-thread-stack-image-2m.exe
+
+  wine:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ github.token }}
+      - uses: DeterminateSystems/magic-nix-cache-action@v14
+        with:
+          use-flakehub: false
+          diagnostic-endpoint: ""
+      - name: Build the stack-patched Wine runtime
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path('flake.nix')
+          text = p.read_text()
+          start = text.index('          wineFork = ')
+          end = text.index('            patches = [', start)
+          pin = text[start:end]
+          assert '52fef96f65a73013ee922e8143f22575ec727e21' in pin
+          pin = pin.replace('owner = "Pandapip1";', 'owner = "PandapipBot";')
+          pin = pin.replace('52fef96f65a73013ee922e8143f22575ec727e21', 'a6ae4e25509933d49ad165a9ca4986f28fd07132')
+          pin = pin.replace('version = "52fef96f6"', 'version = "a6ae4e25"')
+          pin = pin.replace('sha256-0WApht2wtfugN0lby3wbZPcqov1BTodGQMCDIlJ+D2E=', 'sha256-1pjZPJETwziTCaf96M287KkY5sdH/69WMRkiV4Jzt1c=')
+          p.write_text(text[:start] + pin + text[end:])
+          PYTHON
+          nix build .#wine-fork --fallback --out-link result-wine
+      - uses: actions/download-artifact@v8
+        with:
+          name: nt-stack-probe-executables
+          path: probes
+      - uses: actions/download-artifact@v8
+        with:
+          name: nt-thread-stack
+          path: windows
+      - name: Compare Wine with the native Windows layouts
+        env:
+          WINEDEBUG: -all
+          WINEDLLOVERRIDES: winedbg.exe=d
+        run: |
+          export WINEPREFIX="$RUNNER_TEMP/wine-stack"
+          timeout 120 ./result-wine/bin/wine cmd /c exit 0
+          mkdir wine-results
+          for case_name in edges edges-x86 image-2m; do
+            timeout 120 ./result-wine/bin/wine "./probes/probe-nt-thread-stack-$case_name.exe" |
+              tee "wine-results/nt-thread-stack-$case_name.txt"
+            python3 tools/compare-nt-thread-stack.py "windows/nt-thread-stack-$case_name.txt" "wine-results/nt-thread-stack-$case_name.txt"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: wine-thread-stack
+          path: wine-results/
