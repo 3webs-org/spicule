@@ -24,6 +24,7 @@
 #include <limits.h>
 #include <errno.h>
 #include "libc.h"
+#include "ipc_name.h"
 #include "ownership_stubs.h"
 #include "pthread_impl.h"
 #include "plat_thread.h"
@@ -47,20 +48,6 @@ static int valid(const sem_t *sem)
 	return sem && sem != SEM_FAILED && sem->__magic == SEM_MAGIC && sem->__handle;
 }
 
-static const char *tmpdir(void)
-{
-	const char *p = getenv("TMPDIR");
-	if (!p || !*p) p = getenv("TMP");
-	if (!p || !*p) p = getenv("TEMP");
-	return p && *p ? p : ".";
-}
-
-static int name_char(unsigned char c)
-{
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-	       (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
-}
-
 withtok(heap_allocated)
 static char *sem_path(const char *name)
 {
@@ -76,7 +63,7 @@ static char *sem_path(const char *name)
 	n = strnlen(component, NAME_MAX + 1);
 	if (!n) { errno = EINVAL; return NULL; }
 	if (n > NAME_MAX) { errno = ENAMETOOLONG; return NULL; }
-	for (i = 0; i < n; i++) if (!name_char((unsigned char)component[i])) {
+	for (i = 0; i < n; i++) if (!ipc_name_char((unsigned char)component[i])) {
 		errno = EINVAL;
 		return NULL;
 	}
@@ -88,7 +75,7 @@ static char *sem_path(const char *name)
 	 * non-wrapping.  Once maxdir + 1 bytes have been examined, the
 	 * path is known to be too long and no rejected suffix needs scanning. */
 	maxdir = (size_t)PATH_MAX - 1 - prefix - n;
-	dir = tmpdir(); d = strnlen(dir, maxdir + 1);
+	dir = ipc_tmpdir(); d = strnlen(dir, maxdir + 1);
 	if (d > maxdir) {
 		errno = ENAMETOOLONG;
 		return NULL;

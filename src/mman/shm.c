@@ -30,22 +30,8 @@
 #include <limits.h>
 #include <errno.h>
 #include "libc.h"
+#include "ipc_name.h"
 #include "ownership_stubs.h"
-
-static const char *shm_tmpdir(void)
-{
-	const char *dir = getenv("TMPDIR");
-	if (!dir || !*dir) dir = getenv("TMP");
-	if (!dir || !*dir) dir = getenv("TEMP");
-	if (!dir || !*dir) dir = ".";
-	return dir;
-}
-
-static int portable_name_char(unsigned char c)
-{
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-	       (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
-}
 
 withtok(heap_allocated)
 static char *shm_path(const char *name)
@@ -70,7 +56,7 @@ static char *shm_path(const char *name)
 		return NULL;
 	}
 	for (i = 0; i < namelen; i++)
-		if (!portable_name_char((unsigned char)component[i])) {
+		if (!ipc_name_char((unsigned char)component[i])) {
 			errno = EINVAL;
 			return NULL;
 		}
@@ -82,7 +68,7 @@ static char *shm_path(const char *name)
 	/* Bound the environment-derived directory scan by the exact room
 	 * remaining after the fixed namespace and validated object name. */
 	maxdir = (size_t)PATH_MAX - 1 - prefix - namelen;
-	dir = shm_tmpdir();
+	dir = ipc_tmpdir();
 	dirlen = strnlen(dir, maxdir + 1);
 	if (dirlen > maxdir) { errno = ENAMETOOLONG; return NULL; }
 	pathlen = dirlen + prefix + namelen + 1;

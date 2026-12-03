@@ -252,6 +252,8 @@ static void test_posix_realtime_sem_open_named(void)
 	sem_t *a, *b;
 	int value = -1;
 
+	CHECK(sem_open("/invalid/name", 0) == SEM_FAILED && errno == EINVAL);
+
 	/* sem_open.html: "shall establish a connection between a named
 	 * semaphore and a process ... If O_CREAT is specified and the
 	 * semaphore already exists, O_CREAT has no effect ... the value
@@ -362,13 +364,14 @@ static void test_posix_realtime_mq_send_receive_priority(void)
 	memset(&attr, 0, sizeof attr);
 	attr.mq_maxmsg = 4;
 	attr.mq_msgsize = (long)sizeof buf;
+	CHECK(mq_open("/invalid/name", O_RDWR) == (mqd_t)-1 && errno == EINVAL);
 
 	/* mq_open.html: "shall establish the connection between a process
 	 * and a message queue with a message queue descriptor ... If
 	 * O_CREAT is specified ... the message queue is created ... the
 	 * attr argument [when not NULL] specifies the maximum number of
 	 * messages and the maximum size of each message." */
-	q = mq_open("/spicule_posix_realtime_q", O_CREAT | O_EXCL | O_RDWR,
+	q = mq_open("/spicule-posix.realtime_q", O_CREAT | O_EXCL | O_RDWR,
 		    0600, &attr);
 	CHECK(q != (mqd_t)-1);
 
@@ -406,7 +409,7 @@ static void test_posix_realtime_mq_send_receive_priority(void)
 	CHECK(errno == EMSGSIZE);
 
 	CHECK(mq_close(q) == 0);
-	CHECK(mq_unlink("/spicule_posix_realtime_q") == 0);
+	CHECK(mq_unlink("/spicule-posix.realtime_q") == 0);
 }
 #endif
 

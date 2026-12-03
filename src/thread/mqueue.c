@@ -32,6 +32,7 @@
 #include <stdint.h>
 #include <errno.h>
 #include "libc.h"
+#include "ipc_name.h"
 #include "plat_thread.h"
 
 #define MQ_MAGIC 0x4e544d51u
@@ -83,20 +84,6 @@ struct mq_desc {
 static struct mq_desc mqds[FD_MAX];
 static unsigned object_sequence;
 
-static const char *mq_tmpdir(void)
-{
-	const char *p = getenv("TMPDIR");
-	if (!p || !*p) p = getenv("TMP");
-	if (!p || !*p) p = getenv("TEMP");
-	return p && *p ? p : ".";
-}
-
-static int name_char(unsigned char c)
-{
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-	       (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
-}
-
 withtok(heap_allocated)
 static char *mq_path(const char *name)
 {
@@ -118,7 +105,7 @@ static char *mq_path(const char *name)
 		errno = EINVAL; return NULL;
 	}
 	if (n > NAME_MAX) { errno = ENAMETOOLONG; return NULL; }
-	for (i = 0; i < n; i++) if (!name_char((unsigned char)component[i])) {
+	for (i = 0; i < n; i++) if (!ipc_name_char((unsigned char)component[i])) {
 		errno = EINVAL; return NULL;
 	}
 	if (n > (size_t)PATH_MAX - 1 - prefix) {
@@ -128,7 +115,7 @@ static char *mq_path(const char *name)
 	 * non-wrapping.  Once maxdir + 1 bytes have been examined, the
 	 * path is known to be too long and no rejected suffix needs scanning. */
 	maxdir = (size_t)PATH_MAX - 1 - prefix - n;
-	dir = mq_tmpdir(); d = strnlen(dir, maxdir + 1);
+	dir = ipc_tmpdir(); d = strnlen(dir, maxdir + 1);
 	if (d > maxdir) {
 		errno = ENAMETOOLONG; return NULL;
 	}
