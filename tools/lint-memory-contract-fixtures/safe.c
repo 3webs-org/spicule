@@ -627,3 +627,8 @@ void compare_signature_after_header_check(
 		return;
 	consume_bytes(source, 4);
 }
+
+void empty_span_with_null_carrier(void)
+{
+	consume_bytes(0, 0);
+}
