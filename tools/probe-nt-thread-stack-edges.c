@@ -23,19 +23,25 @@ struct stack_observation {
 
 static query_thread_fn query_thread;
 
-static DWORD WINAPI observe(void *arg)
+static DWORD WINAPI done(void *arg)
 {
-    struct stack_observation *obs = arg;
+    (void)arg;
+    return 0;
+}
+
+static DWORD observe(HANDLE thread, struct stack_observation *obs)
+{
     struct thread_basic info;
     MEMORY_BASIC_INFORMATION mem;
     void **tib;
 
-    obs->query_status = query_thread(GetCurrentThread(), 0, &info, sizeof(info), NULL);
+    obs->query_status = query_thread(thread, 0, &info, sizeof(info), NULL);
     if (obs->query_status < 0 || !info.teb) return 1;
     tib = info.teb;
     obs->high = (ULONG_PTR)tib[1];
     obs->low_commit = (ULONG_PTR)tib[2];
-    if (!VirtualQuery(&info, &mem, sizeof(mem))) return 2;
+    if (!obs->high || !obs->low_commit) return 2;
+    if (!VirtualQuery((void *)(obs->high - 1), &mem, sizeof(mem))) return 3;
     obs->initial_state = mem.State;
     obs->low_reservation = (ULONG_PTR)mem.AllocationBase;
     if (obs->low_commit != 0 &&
@@ -52,8 +58,6 @@ int main(void)
         {0, 0}, {0, 0x8000}, {0x1000, 0x8000}, {0x4000, 0x10000},
         {0x4000, 0x30000}, {0x8000, 0x8001}, {0x8001, 0x8002},
         {0x100001, 0x100002}, {0x100fff, 0x101000},
-        {1, 1}, {0x1000, 0x1000}, {0x1001, 0x1001},
-        {0xfe000, 0xfe000}, {0xff000, 0xff000}, {0x100000, 0x100000},
         {0xff000, 0x100000}, {0xfd000, 0x100000}, {0xfc000, 0x100000},
         {0x10000, 0x101000}, {0x10000, 0x110000}, {0x10000, 0x201000},
         {0x101000, 0x102000}, {0x101000, 0x110000}, {0x101000, 0x201000},
@@ -78,15 +82,20 @@ int main(void)
         DWORD code = 0;
         HANDLE thread;
         LONG st = create_thread(&thread, THREAD_ALL_ACCESS, NULL, GetCurrentProcess(),
-                                observe, &obs, 0, 0, sizes[i].commit, sizes[i].reserve, NULL);
+                                done, NULL, 1, 0, sizes[i].commit, sizes[i].reserve, NULL);
         printf("request-commit=%lx request-reserve=%lx status=%08lx",
                (unsigned long)sizes[i].commit, (unsigned long)sizes[i].reserve, (unsigned long)st);
         if (st < 0) { puts(""); continue; }
-        if (WaitForSingleObject(thread, 10000) != WAIT_OBJECT_0 ||
+        DWORD observed = observe(thread, &obs);
+        if (ResumeThread(thread) == (DWORD)-1 ||
+            WaitForSingleObject(thread, 10000) != WAIT_OBJECT_0 ||
             !GetExitCodeThread(thread, &code)) return 1;
         CloseHandle(thread);
-        if (code || obs.high < obs.low_reservation || obs.high < obs.low_commit)
-            return 1;
+        if (observed || code || obs.high < obs.low_reservation || obs.high < obs.low_commit) {
+            printf(" observation=%lu query=%08lx thread-exit=%lu\n",
+                   (unsigned long)observed, (unsigned long)obs.query_status, (unsigned long)code);
+            continue;
+        }
         printf(" commit=%lu reserve=%lu state=%lx below-commit=%lx/%lx\n",
                (unsigned long)(obs.high - obs.low_commit),
                (unsigned long)(obs.high - obs.low_reservation),

@@ -32,6 +32,8 @@ jobs:
           cl /nologo /W4 tools\probe-nt-thread-stack.c /Fe:probe-nt-thread-stack.exe
           if errorlevel 1 exit /b 1
           cl /nologo /W4 tools\probe-nt-thread-stack-edges.c /Fe:probe-nt-thread-stack-edges.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /W4 tools\probe-nt-thread-stack-edges.c /Fe:probe-nt-thread-stack-image-2m.exe /link /STACK:2097152,4096
           exit /b %errorlevel%
           "@ | Set-Content -Path $batch -Encoding ascii
           cmd.exe /d /c $batch
@@ -40,6 +42,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Probe exited $LASTEXITCODE" }
           .\probe-nt-thread-stack-edges.exe | Tee-Object -FilePath nt-thread-stack-edges.txt
           if ($LASTEXITCODE -ne 0) { throw "Edge probe exited $LASTEXITCODE" }
+          .\probe-nt-thread-stack-image-2m.exe | Tee-Object -FilePath nt-thread-stack-image-2m.txt
+          if ($LASTEXITCODE -ne 0) { throw "2 MiB image probe exited $LASTEXITCODE" }
           $batch32 = Join-Path $env:RUNNER_TEMP 'build-nt-stack-x86.cmd'
           @"
           @echo off
@@ -59,3 +63,4 @@ jobs:
             nt-thread-stack.txt
             nt-thread-stack-edges.txt
             nt-thread-stack-edges-x86.txt
+            nt-thread-stack-image-2m.txt
