@@ -254,20 +254,11 @@ int __fill(FILE *f)
 
 int fflush(FILE *f)
 {
-	if (!f) {
-		FILE *p;
-		int r = 0;
-		if (__fflush_locked(stdin) < 0) r = EOF;
-		if (__fflush_locked(stdout) < 0) r = EOF;
-		if (__fflush_locked(stderr) < 0) r = EOF;
-		for (p = __stdio_files; p; p = p->next)
-			if (__fflush_locked(p) < 0) r = EOF;
-		return r;
-	}
-	return __fflush_locked(f) < 0 ? EOF : 0;
+	if (!f) return __stdio_flush_all(1);
+	STDIO_LOCKED_RETURN(int, f, __fflush_locked(f) < 0 ? EOF : 0);
 }
 
-int setvbuf(FILE *__restrict f, char *__restrict buf, int mode, size_t size) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+static int setvbuf_unlocked(FILE *__restrict f, char *__restrict buf, int mode, size_t size) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	/* _IOLBF is a real mode, not a synonym for full buffering: rw.c
 	 * flushes on '\n' when bufmode == _IOLBF. */
@@ -275,7 +266,7 @@ int setvbuf(FILE *__restrict f, char *__restrict buf, int mode, size_t size) // 
 		errno = EINVAL;
 		return -1;
 	}
-	if (fflush(f) < 0) return -1;
+	if (__fflush_locked(f) < 0) return -1;
 	if (f->buf && !f->user_buf) free(f->buf);
 	f->buf = 0;
 	f->bufsz = 0;
@@ -292,6 +283,11 @@ int setvbuf(FILE *__restrict f, char *__restrict buf, int mode, size_t size) // 
 	/* No buffer given: remember the size and allocate on first use. */
 	f->bufsz = size ? size : BUFSIZ;
 	return 0;
+}
+
+int setvbuf(FILE *__restrict f, char *__restrict buf, int mode, size_t size) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+{
+	STDIO_LOCKED_RETURN(int, f, setvbuf_unlocked(f, buf, mode, size));
 }
 
 void setbuf(FILE *__restrict f, char *__restrict buf)

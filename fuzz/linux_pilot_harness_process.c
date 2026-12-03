@@ -121,17 +121,22 @@ int __fsize_exceeded(void) { return -1; }
 /* ---- cross-subsystem fork()/job-control hooks -- LOCAL-ONLY stubs, --- */
 /* ---- see this file's own banner -------------------------------------- */
 
+/* This harness links the process backend without any FILE streams. */
+void __stdio_fork_prepare(void) {}
+void __stdio_fork_parent(void) {}
+void __stdio_fork_child(int parent_tid) { (void)parent_tid; }
+
 void __pthread_atfork_prepare(void) {}
 void __pthread_atfork_parent(void) {}
 void __pthread_atfork_child(void) {}
 void __pthread_reset_after_fork(void) {}
+void __pthread_cancel_defer_leave(void) {}
 void __alarm_reset_after_fork(void) {}
 void __mman_reset_after_fork(void) {}
 void __aio_reset_after_fork(void) {}
 void __sig_delivery_reinit_after_fork(void) {}
 void __sig_lock(void) {}
 void __sig_unlock(void) {}
-void __pthread_cancel_defer_leave(void) {}
 
 /* "Is SIGCHLD's SA_NOCLDWAIT set" -- signal.c, unported here. Always "no"
  * is correct for a test that never touches sigaction() at all. */

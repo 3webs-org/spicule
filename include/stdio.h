@@ -240,8 +240,7 @@ int fseeko(FILE *, off_t, int) __attribute__((nonnull(1)));
 off_t ftello(FILE *) __attribute__((nonnull(1)));
 int dprintf(int, const char *__restrict, ...) __attribute__((nonnull(2)));
 int vdprintf(int, const char *__restrict, __isoc_va_list) __attribute__((nonnull(2)));
-/* flockfile/ftrylockfile/funlockfile are no-ops: there is no threading
- * here for f to be locked against. */
+/* Stream locks are recursive for their owner. */
 void flockfile(FILE *);
 int ftrylockfile(FILE *);
 void funlockfile(FILE *);
