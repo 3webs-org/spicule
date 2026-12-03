@@ -56,7 +56,7 @@ $failed = $false
 
 foreach ($mode in @('select', 'canonical')) {
     $log = Join-Path $logDir "$mode.txt"
-    $command = [Text.StringBuilder]::new('"{0}" {1} "{2}"' -f $exe, $mode, $log)
+    $command = [Text.StringBuilder]::new(('"{0}" {1} "{2}"' -f $exe, $mode, $log))
     $startup = [SpiculePrivateConsole+StartupInfo]::new()
     $startup.Size = [Runtime.InteropServices.Marshal]::SizeOf(
         [type][SpiculePrivateConsole+StartupInfo])
