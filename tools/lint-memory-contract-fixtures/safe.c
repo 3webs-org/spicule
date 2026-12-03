@@ -612,3 +612,18 @@ int fixture_grow_to(size_t current, size_t used, size_t additional,
 	*out = capacity;
 	return 1;
 }
+
+void compare_signature(const char *source
+                       withtok(fixture_readable_span(capacity)), size_t capacity)
+{
+	if (capacity >= 4)
+		consume_bytes(source, 4);
+}
+
+void compare_signature_after_header_check(
+	const char *source withtok(fixture_readable_span(capacity)), size_t capacity)
+{
+	if (capacity < 32)
+		return;
+	consume_bytes(source, 4);
+}
