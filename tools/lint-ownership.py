@@ -135,6 +135,7 @@ def validate_contracts(
 
 def fixture_test(path: pathlib.Path) -> None:
     expected = set()
+    expected_reasons = set()
     for source in FIXTURES.glob("*.c"):
         for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
             # "ownership-expect: resource-leak" belongs to the opt-in
@@ -155,18 +156,30 @@ def fixture_test(path: pathlib.Path) -> None:
                     and "ownership-expect: resource-leak" not in line
                     and "ownership-expect: pointer-axiom-" not in line
                     and "ownership-expect: own-parameter-axiom" not in line):
-                expected.add((source.relative_to(ROOT).as_posix(), number))
-    actual = {(finding.path, finding.line) for finding in parse_log(path)}
+                location = (source.relative_to(ROOT).as_posix(), number)
+                expected.add(location)
+                if "ownership-expect-reason:" in line:
+                    reason = line.split("ownership-expect-reason:", 1)[1]
+                    expected_reasons.add((*location, reason.removesuffix(" */").strip()))
+    findings = parse_log(path)
+    actual = {(finding.path, finding.line) for finding in findings}
+    missing_reasons = expected_reasons - {
+        (finding.path, finding.line, finding.reason) for finding in findings
+    }
     errors = validate_contracts(parse_contracts(path))
     expected_contract_errors = sum(
         "ownership-contract-expect" in line
         for source in FIXTURES.glob("*.c")
         for line in source.read_text(encoding="utf-8").splitlines()
     )
-    if actual != expected or len(errors) != expected_contract_errors:
+    if (actual != expected or missing_reasons
+            or len(errors) != expected_contract_errors):
         print("lint-ownership: fixture self-test failed", file=sys.stderr)
         print(f"  expected: {sorted(expected)}", file=sys.stderr)
         print(f"  actual:   {sorted(actual)}", file=sys.stderr)
+        if missing_reasons:
+            print(f"  missing diagnostic reasons: {sorted(missing_reasons)}",
+                  file=sys.stderr)
         print(f"  expected contract errors: {expected_contract_errors}",
               file=sys.stderr)
         for error in errors:

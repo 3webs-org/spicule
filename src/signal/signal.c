@@ -286,7 +286,7 @@ static void discard_pending_signo(struct pending_state *state, int sig)
 
 static int take_pending_signal_from(struct pending_state *state, int sig,
 				    siginfo_t *si)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1))) SPICULE_REQUIRES(__spicule_sig_lock_token);
 static int take_pending_signal_from(struct pending_state *state, int sig,
 				    siginfo_t *si)
 {
@@ -319,6 +319,8 @@ static int pending_member(int sig)
 }
 
 static int take_pending_signal(int sig, siginfo_t *si)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+static int take_pending_signal(int sig, siginfo_t *si)
 {
 	if (sigismember(&thread_pending.set, sig))
 		return take_pending_signal_from(&thread_pending, sig, si);
@@ -326,7 +328,7 @@ static int take_pending_signal(int sig, siginfo_t *si)
 }
 
 static int take_pending_from_set(const sigset_t *set, siginfo_t *si)
-    __attribute__((nonnull(1)));
+    __attribute__((nonnull(1))) SPICULE_REQUIRES(__spicule_sig_lock_token);
 static int take_pending_from_set(const sigset_t *set, siginfo_t *si)
 {
 	int sig;

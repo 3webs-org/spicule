@@ -1168,6 +1168,20 @@ obj/test/posix-aio-signal.exe: $(srcdir)/test/aio-signal-fixture-src/main.c obj/
 -include obj/test/signal-wait-backend.d obj/test/select-signal-backend.d obj/test/aio-wait-backend.d
 endif
 
+# Use the production scheduler with the native scheduling entries renamed
+# to drive the exact boundary between a successful syscall and state update.
+ifneq ($(filter darwin linux,$(PLATFORM)),)
+TEST_EXES += obj/test/posix-sched-state.exe
+
+obj/test/sched-state-backend.o: $(srcdir)/src/misc/sched.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_sched_setscheduler=sched_fixture_native_set -D__plat_sched_getscheduler=sched_fixture_native_get -c -o $@ $<
+
+obj/test/posix-sched-state.exe: $(srcdir)/test/sched-state-fixture-src/main.c obj/test/sched-state-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/sched-state-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/sched-state-backend.d
+endif
+
 # The native console probe is launched in an isolated console by the
 # Windows diagnostic harness, not by the normal test runner.
 obj/test/console-native.exe: $(srcdir)/test/console-native-fixture-src/main.c $(ALL_LIBS) | obj/test

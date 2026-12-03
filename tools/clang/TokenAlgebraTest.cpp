@@ -21,6 +21,29 @@ static bool require(bool Condition, const char *Message) {
   return Condition;
 }
 
+static bool testSparseTokenState() {
+  constexpr TokenState States[] = {TokenState::Unknown, TokenState::Absent,
+                                   TokenState::Linear, TokenState::Duplicable};
+  bool Passed = require(tokenStateOrAbsent(nullptr) == TokenState::Absent,
+                        "a missing token map entry must be absent");
+  for (const TokenState &State : States)
+    Passed &= require(tokenStateOrAbsent(&State) == State,
+                      "a stored token state must be preserved");
+
+  constexpr TokenState UnknownEntry = TokenState::Unknown;
+  TokenTransition Missing = applyTokenOperation(
+      tokenStateOrAbsent(nullptr), TokenOperation::GrantDuplicable);
+  TokenTransition Unknown = applyTokenOperation(
+      tokenStateOrAbsent(&UnknownEntry), TokenOperation::GrantDuplicable);
+  Passed &= require(Missing.After == TokenState::Duplicable &&
+                        Missing.Events == TokenEvent::None,
+                    "a first thread token grant must establish a token");
+  Passed &= require(Unknown.After == TokenState::Unknown &&
+                        Unknown.Events == TokenEvent::StateUnproven,
+                    "a grant must preserve explicitly unknown state");
+  return Passed;
+}
+
 struct ExpectedTransition {
   TokenState After;
   TokenEvent Events;
@@ -303,8 +326,8 @@ void sentinel_param(int value __attribute__((annotate("qual:integer_sentinel=-1"
     return 1;
   clang::ASTContext &Context = AST->getASTContext();
   const TokenSort *Dynamic = findTokenSort(Context, "dynamic_token");
-  bool Passed =
-      testTransitionTable() && testTransferTable() && testElementRelations();
+  bool Passed = testSparseTokenState() && testTransitionTable() &&
+                testTransferTable() && testElementRelations();
   Passed &= require(Dynamic != nullptr, "nominal token typedef not found");
   Passed &= require(hasQualifier(Dynamic, "qual:dynamic_storage"),
                     "exact qualifier not found");

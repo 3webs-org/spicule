@@ -242,3 +242,15 @@ int ferror_names_the_failed_read(const char *path, FILE_ *in, char *buf) {
 		return errno == 5 ? -2 : -1;
 	return 0;
 }
+
+errno_on_null void *next_item(void *iterator);
+int read_until_end(void *iterator, void (*visit)(void *))
+{
+	for (;;) {
+		errno = 0;
+		void *entry = next_item(iterator);
+		if (!entry)
+			return errno ? -1 : 0;
+		visit(entry);
+	}
+}

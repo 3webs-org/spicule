@@ -60,16 +60,10 @@ REGISTER_MAP_WITH_PROGRAMSTATE(CapabilityMap, CapabilityKey, CapabilityKind)
 using SymbolCapabilityKey = std::pair<SymbolRef, const IdentifierInfo *>;
 REGISTER_MAP_WITH_PROGRAMSTATE(SymbolCapabilityMap, SymbolCapabilityKey,
                                CapabilityKind)
-enum class CarrierCapabilityKind : unsigned char {
-  Unknown,
-  Absent,
-  Linear,
-  Duplicable
-};
 using CarrierCapabilityKey =
     std::pair<const MemRegion *, const IdentifierInfo *>;
 REGISTER_MAP_WITH_PROGRAMSTATE(CarrierCapabilityMap, CarrierCapabilityKey,
-                               CarrierCapabilityKind)
+                               spicule::algebra::TokenState)
 using AggregateElementKey =
     std::pair<SymbolRef, const IdentifierInfo *>;
 REGISTER_MAP_WITH_PROGRAMSTATE(AggregateElementExtent, AggregateElementKey,
@@ -139,6 +133,7 @@ using spicule::algebra::RelationSupport;
 using spicule::algebra::TokenEvent;
 using spicule::algebra::TokenEffect;
 using spicule::algebra::TokenState;
+using spicule::algebra::tokenStateOrAbsent;
 using spicule::algebra::TokenTransfer;
 using spicule::algebra::transferToken;
 using spicule::algebra::absentLifecycle;
@@ -223,13 +218,13 @@ static CapabilityPresence capabilityFor(ProgramStateRef State,
                                         const MemRegion *Carrier, SVal Value,
                                         const IdentifierInfo *Family) {
   if (Carrier)
-    if (const CarrierCapabilityKind *CarrierKind =
+    if (const TokenState *CarrierKind =
             State->get<CarrierCapabilityMap>(carrierKey(Carrier, Family))) {
-      if (*CarrierKind == CarrierCapabilityKind::Unknown)
+      if (*CarrierKind == TokenState::Unknown)
         return {false, std::nullopt};
-      if (*CarrierKind == CarrierCapabilityKind::Absent)
+      if (*CarrierKind == TokenState::Absent)
         return {true, std::nullopt};
-      return {true, *CarrierKind == CarrierCapabilityKind::Linear
+      return {true, *CarrierKind == TokenState::Linear
                         ? CapabilityKind::Linear
                         : CapabilityKind::Duplicable};
     }
@@ -251,16 +246,8 @@ static TokenState carrierTokenState(ProgramStateRef State,
                                     const IdentifierInfo *Family) {
   if (!Carrier)
     return TokenState::Unknown;
-  const CarrierCapabilityKind *Kind =
-      State->get<CarrierCapabilityMap>(carrierKey(Carrier, Family));
-  if (!Kind)
-    return TokenState::Absent;
-  if (*Kind == CarrierCapabilityKind::Unknown)
-    return TokenState::Unknown;
-  if (*Kind == CarrierCapabilityKind::Absent)
-    return TokenState::Absent;
-  return *Kind == CarrierCapabilityKind::Linear ? TokenState::Linear
-                                                : TokenState::Duplicable;
+  return tokenStateOrAbsent(
+      State->get<CarrierCapabilityMap>(carrierKey(Carrier, Family)));
 }
 
 static ProgramStateRef havocCarrierToken(ProgramStateRef State,
@@ -268,7 +255,7 @@ static ProgramStateRef havocCarrierToken(ProgramStateRef State,
                                          const IdentifierInfo *Family) {
   return Carrier ? State->set<CarrierCapabilityMap>(
                        carrierKey(Carrier, Family),
-                       CarrierCapabilityKind::Unknown)
+                       TokenState::Unknown)
                  : State;
 }
 
@@ -529,8 +516,8 @@ static ProgramStateRef setCarrierToken(ProgramStateRef State,
     return State;
   return State->set<CarrierCapabilityMap>(
       carrierKey(Carrier, Family), Kind == CapabilityKind::Linear
-                                       ? CarrierCapabilityKind::Linear
-                                       : CarrierCapabilityKind::Duplicable);
+                                       ? TokenState::Linear
+                                       : TokenState::Duplicable);
 }
 
 static ProgramStateRef removeCarrierToken(ProgramStateRef State,
@@ -539,7 +526,7 @@ static ProgramStateRef removeCarrierToken(ProgramStateRef State,
   if (!Carrier)
     return State;
   return State->set<CarrierCapabilityMap>(carrierKey(Carrier, Family),
-                                          CarrierCapabilityKind::Absent);
+                                          TokenState::Absent);
 }
 
 static ProgramStateRef setOperationToken(ProgramStateRef State,
@@ -3582,7 +3569,7 @@ public:
   void checkEndFunction(const ReturnStmt *Return, CheckerContext &C) const {
     ProgramStateRef State = C.getState();
     for (const auto &Entry : State->get<CarrierCapabilityMap>()) {
-      if (Entry.second == CarrierCapabilityKind::Absent)
+      if (Entry.second == TokenState::Absent)
         continue;
       const MemRegion *Carrier = Entry.first.first;
       const IdentifierInfo *Family = Entry.first.second;
