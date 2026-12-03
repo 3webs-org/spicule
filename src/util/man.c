@@ -890,13 +890,11 @@ static int mbuf_append(struct man_buf *restrict b,
 static int mbuf_append(struct man_buf *restrict b,
 	const char *restrict data withtok(readable_span(n)), size_t n)
 {
-	size_t newcap;
+	size_t extra, newcap;
 	char *g;
-	/* __util_array_capacity() folds the overflow-checked "is b->cap
-	 * already big enough?" test into its own return -- unlike a raw
-	 * `b->len + n + 1 > b->cap` comparison, which could wrap around for
-	 * an adversarial n and wrongly skip growing b->data. */
-	if (!__util_array_capacity(b->cap, b->len, n + 1, 256, 1, &newcap)) return 0;
+
+	if (!__util_size_add(n, 1, &extra)) { errno = ENOMEM; return 0; }
+	if (!__util_array_capacity(b->cap, b->len, extra, 256, 1, &newcap)) return 0;
 	g = b->data;
 	if (!g || newcap != b->cap) {
 		g = __util_reallocarray(b->data, newcap, 1);
@@ -905,7 +903,7 @@ static int mbuf_append(struct man_buf *restrict b,
 	}
 	/* __util_array_capacity() left room for n more bytes plus the
 	 * terminator. */
-	unsafe_assume_writable_span(g + b->len, n + 1);
+	unsafe_assume_writable_span(g + b->len, extra);
 	memcpy(g + b->len, data, n);
 	b->len += n;
 	g[b->len] = 0;
@@ -934,6 +932,7 @@ static char *mbuf_take(struct man_buf *b consume(heap_allocated))
 withtok(null_terminated)
 static const char *mbuf_cstr(const struct man_buf *b)
     __attribute__((nonnull(1), returns_nonnull));
+withtok(null_terminated)
 static const char *mbuf_cstr(const struct man_buf *b)
 {
 	if (b->data) return b->data;
@@ -2539,6 +2538,7 @@ withtok(null_terminated)
 static const char *man_split_request(const char *line withtok(null_terminated),
                                      char *name grant(null_terminated),
                                      size_t namesz) __attribute__((nonnull(1, 2), returns_nonnull));
+withtok(null_terminated)
 static const char *man_split_request(const char *line withtok(null_terminated),
                                      char *name grant(null_terminated),
                                      size_t namesz)
@@ -3479,6 +3479,8 @@ static int man_eqn_val_set(struct man_eqn_val *v out_only, const char *text with
 withtok(heap_allocated)
 withtok(null_terminated)
 static char *man_eqn_wrap(const struct man_eqn_val *v, char open, char close) __attribute__((nonnull(1)));
+withtok(heap_allocated)
+withtok(null_terminated)
 static char *man_eqn_wrap(const struct man_eqn_val *v, char open, char close)
 {
 	size_t n, bytes;
@@ -4663,6 +4665,7 @@ static int man_builtin_pager(const char *styled, size_t len, int height)
 
 withtok(null_terminated)
 static const char *man_tmpdir(void) __attribute__((returns_nonnull));
+withtok(null_terminated)
 static const char *man_tmpdir(void)
 {
 	const char *d withtok(null_terminated) = getenv("TMPDIR");

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <limits.h>
 #include "libc.h"
 #include "ownership_stubs.h" /* unsafe_assume_pointer_nonnull(), unsafe_assume_string_terminated() */
 
@@ -36,16 +37,24 @@ int scandir(const char *path, struct dirent ***res withtok(internal_heap_allocat
 	dp = opendir(path);
 	if (!dp) return -1;
 
-	errno = 0;
-	while ((d = readdir(dp))) {
+	for (;;) {
 		struct dirent *copy;
 		size_t copylen, namelen;
+
+		/* The filter and other work between reads may set errno. */
+		errno = 0;
+		d = readdir(dp);
+		if (!d) {
+			if (errno) goto fail;
+			break;
+		}
 
 		/* Validate the producer's fixed-size name member before either
 		 * this function or an application filter is allowed to traverse it. */
 		namelen = strnlen(d->d_name, sizeof d->d_name);
 		if (namelen == sizeof d->d_name) { errno = EIO; goto fail; }
 		if (filter && !filter(d)) continue;
+		if (n == INT_MAX) { errno = EOVERFLOW; goto fail; }
 
 		if (n == cap) {
 			size_t newcap, newbytes;
@@ -71,7 +80,6 @@ int scandir(const char *path, struct dirent ***res withtok(internal_heap_allocat
 		copy->d_name[namelen] = 0;
 		list[n++] = copy;
 	}
-	if (errno) goto fail;
 	if (closedir(dp) < 0) {
 		int e = errno;
 		for (i = 0; i < n; i++) __free(list[i]);

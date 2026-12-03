@@ -80,7 +80,7 @@ struct aligned_rec {
 };
 static struct aligned_rec *aligned_list withtok(heap_allocated);
 
-int posix_memalign(void **res, size_t align, size_t len)
+int posix_memalign(void **res withtok(heap_allocated), size_t align, size_t len)
 {
 	void *base, *p;
 	struct aligned_rec *r;

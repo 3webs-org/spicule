@@ -56,6 +56,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Minimum supported Windows version
         run: ./tools/lint-minver.sh
+      - name: Check allocation helper inputs
+        run: python3 tools/lint-sizearith.py --helper-inputs
 
   # Build the win32-cross tinycc toolchain once and cache it via Magic Nix
   # Cache, so a normal CI run restores a prebuilt toolchain instead of
@@ -181,10 +183,10 @@ jobs:
         if: matrix.arch == 'aarch64'
         run: |
           nix develop --fallback --command make -j"$(nproc)" obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe \
-            obj/test/posix-signal-thread-wait.exe obj/test/posix-select-signal.exe
+            obj/test/posix-signal-thread-wait.exe obj/test/posix-aio-signal.exe obj/test/posix-select-signal.exe
           nix develop --fallback --command python3 tools/run-tests.py --runner env --timeout 120 --profile runtime=linux --profile target_arch=aarch64 \
             obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe \
-            obj/test/posix-signal-thread-wait.exe obj/test/posix-select-signal.exe
+            obj/test/posix-signal-thread-wait.exe obj/test/posix-aio-signal.exe obj/test/posix-select-signal.exe
       - name: Build and run the x86 CRT
         if: matrix.arch != 'aarch64'
         env:
@@ -246,6 +248,9 @@ jobs:
         run: ./configure --platform=darwin --host=${{ matrix.arch }}-darwin CC=clang
       - name: Build library, shell and utilities
         run: make -j"$(sysctl -n hw.ncpu)" all
+      - name: Verify FILE lock and cancellation safety
+        timeout-minutes: 2
+        run: make check-stdio-lock-safety
       - name: Build tests
         run: make -j"$(sysctl -n hw.ncpu)" test-exes
       - name: Run tests

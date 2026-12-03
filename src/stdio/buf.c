@@ -255,7 +255,7 @@ int __fill(FILE *f)
 int fflush(FILE *f)
 {
 	if (!f) return __stdio_flush_all(1);
-	STDIO_LOCKED_RETURN(int, f, __fflush_locked(f) < 0 ? EOF : 0);
+	return flush_stream(f);
 }
 
 static int setvbuf_unlocked(FILE *__restrict f, char *__restrict buf, int mode, size_t size) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
