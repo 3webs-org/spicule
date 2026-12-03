@@ -33,6 +33,10 @@
  * <sys/sem.h>) is out of scope here; it is fenced separately.
  */
 
+#include <errno.h>
+#include <fcntl.h>
+#include <mqueue.h>
+#include <semaphore.h>
 #include <stdio.h>
 
 #include "test-policy.h"
@@ -252,7 +256,6 @@ static void test_posix_realtime_sem_open_named(void)
 	sem_t *a, *b;
 	int value = -1;
 
-	CHECK(sem_open("/invalid/name", 0) == SEM_FAILED && errno == EINVAL);
 
 	/* sem_open.html: "shall establish a connection between a named
 	 * semaphore and a process ... If O_CREAT is specified and the
@@ -364,7 +367,6 @@ static void test_posix_realtime_mq_send_receive_priority(void)
 	memset(&attr, 0, sizeof attr);
 	attr.mq_maxmsg = 4;
 	attr.mq_msgsize = (long)sizeof buf;
-	CHECK(mq_open("/invalid/name", O_RDWR) == (mqd_t)-1 && errno == EINVAL);
 
 	/* mq_open.html: "shall establish the connection between a process
 	 * and a message queue with a message queue descriptor ... If
@@ -1232,6 +1234,8 @@ int main(void)
 	 * missing interface arrives, its probe stops agreeing and the fence
 	 * has to be re-adjudicated against real behaviour. */
 	if (!SPICULE_TEST_POLICY_PROBE) {
+		CHECK(sem_open("/invalid/name", 0) == SEM_FAILED && errno == EINVAL);
+		CHECK(mq_open("/invalid/name", O_RDWR) == (mqd_t)-1 && errno == EINVAL);
 		test_posix_realtime_timer_thread_notification();
 #ifdef _WIN32
 		test_thread_cpu_timer();
