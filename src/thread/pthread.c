@@ -55,12 +55,12 @@ struct __pthread *__pthread_current(void)
 	self->handle = __plat_thread_duplicate_self();
 	self->cancel_state = PTHREAD_CANCEL_ENABLE;
 	self->cancel_type = PTHREAD_CANCEL_DEFERRED;
-	self->sched_policy = SCHED_OTHER;
 	__sig_current_mask_copy(&self->sigmask);
 	/* Uses the portable lock, unlike the rest of this (still NT-only) file,
 	 * because pthread_mutex.c's mutex_ready()/mutex_acquire() depend on
 	 * __pthread_current() working on non-NT backends too. */
 	__plat_fast_lock();
+	self->sched_policy = SCHED_OTHER;
 #ifdef _WIN32
 	__pthread_clock_register(self);
 #endif
@@ -203,6 +203,7 @@ int pthread_create(pthread_t *__restrict output,
 	struct __pthread *creator = 0;
 	struct __pthread *thread;
 	__plat_handle_t handle;
+	int policy, priority;
 
 	if (!output || !start) return EINVAL;
 	if (attr) {
@@ -222,20 +223,34 @@ int pthread_create(pthread_t *__restrict output,
 	thread->cancel_state = PTHREAD_CANCEL_ENABLE;
 	thread->cancel_type = PTHREAD_CANCEL_DEFERRED;
 	__sig_current_mask_copy(&thread->sigmask);
-	if (creator) {
-		__plat_fast_lock();
-		thread->sched_policy = creator->sched_policy;
-		thread->sched_priority = creator->sched_priority;
-		__plat_fast_unlock();
-	} else {
-		thread->sched_policy = data->sched_policy;
-		thread->sched_priority = data->sched_priority;
-	}
+	__plat_fast_lock();
+	policy = creator ? creator->sched_policy : data->sched_policy;
+	priority = creator ? creator->sched_priority : data->sched_priority;
+	thread->sched_policy = policy;
+	thread->sched_priority = priority;
+	__plat_fast_unlock();
 	if (__plat_thread_spawn(thread_entry, thread,
 		data ? data->stack_size : DEFAULT_STACK_SIZE, 1, &handle) < 0) {
 		free(thread);
 		return EAGAIN;
 	}
+#ifdef _WIN32
+	if (policy == SCHED_OTHER && priority) {
+		int error = __plat_thread_set_normal_priority(handle, priority);
+		if (!error) error = __plat_thread_check_normal_priority(handle, priority);
+		if (error) {
+			int discard_error = __plat_thread_discard_suspended(handle);
+			if (discard_error) {
+				/* The thread is still suspended and its argument may
+				 * remain live until the process is torn down. */
+				__plat_thread_close(handle);
+				return discard_error;
+			}
+			free(thread);
+			return error;
+		}
+	}
+#endif
 	thread->handle = handle;
 	__plat_fast_lock();
 #ifdef _WIN32
@@ -243,7 +258,6 @@ int pthread_create(pthread_t *__restrict output,
 #endif
 	live_threads++;
 	__plat_fast_unlock();
-	*output = thread;
 	if (__plat_thread_resume(handle) < 0) {
 		__plat_fast_lock();
 #ifdef _WIN32
@@ -256,6 +270,7 @@ int pthread_create(pthread_t *__restrict output,
 		__plat_thread_close(handle);
 		return EAGAIN;
 	}
+	*output = thread;
 	return 0;
 }
 
@@ -543,14 +558,6 @@ int pthread_getattr_np(pthread_t thread, pthread_attr_t *attr)
 	return 0;
 }
 
-/* True if `thread` is a live control block: not stale/foreign, not
- * already joined, and not a fully reclaimed exited thread. */
-static int thread_usable(pthread_t thread)
-{
-	return thread && thread->magic == PTHREAD_MAGIC && !thread->joined &&
-	       (thread->handle || !thread->exited);
-}
-
 static int valid_policy(int policy)
 {
 	return policy == SCHED_OTHER || policy == SCHED_FIFO ||
@@ -565,44 +572,85 @@ static int valid_priority(int policy, int priority) // NOLINT(bugprone-easily-sw
 	       priority <= maximum;
 }
 
+/* Completion is published before join or detach can close the handle.
+ * Check it while holding the same lock that serializes native updates. */
+static int thread_schedule_live(pthread_t thread)
+    SPICULE_REQUIRES(__spicule_peb_lock_token);
+static int thread_schedule_live(pthread_t thread)
+{
+	return thread && thread->magic == PTHREAD_MAGIC && !thread->exited && !thread->joined;
+}
+
 int pthread_getschedparam(pthread_t thread, int *__restrict policy,
 	struct sched_param *__restrict parameter)
 {
-	if (!thread_usable(thread)) return ESRCH;
-	if (!policy || !parameter) return EINVAL;
 	__plat_fast_lock();
+	if (!thread_schedule_live(thread)) { __plat_fast_unlock(); return ESRCH; }
+	if (!policy || !parameter) { __plat_fast_unlock(); return EINVAL; }
 	*policy = thread->sched_policy;
 	parameter->sched_priority = thread->sched_priority;
 	__plat_fast_unlock();
 	return 0;
 }
 
+static int set_thread_schedule(pthread_t thread, int policy, int priority)
+    SPICULE_REQUIRES(__spicule_peb_lock_token) __attribute__((nonnull(1)));
+static int set_thread_schedule(pthread_t thread, int policy, int priority)
+{
+	if (!valid_priority(policy, priority)) return EINVAL;
+#ifdef _WIN32
+	/* FIFO, RR and sporadic still carry compatibility metadata. Their
+	 * POSIX run-queue guarantees are outside NT application priorities. */
+	if (policy == SCHED_OTHER) {
+		__plat_handle_t handle = thread->handle;
+		int error;
+		if (!handle || (handle == __plat_thread_current_pseudo() &&
+		    !__pthread_is_current(thread))) return ESRCH;
+		error = __plat_thread_set_normal_priority(handle, priority);
+		if (error) return error;
+	}
+#endif
+	thread->sched_policy = policy;
+	thread->sched_priority = priority;
+	return 0;
+}
+
 int pthread_setschedparam(pthread_t thread, int policy,
 	const struct sched_param *parameter)
 {
-	if (!thread_usable(thread)) return ESRCH;
-	if (!parameter || !valid_policy(policy) ||
-	    !valid_priority(policy, parameter->sched_priority)) return EINVAL;
+	int error;
 	__plat_fast_lock();
-	thread->sched_policy = policy;
-	thread->sched_priority = parameter->sched_priority;
+	if (!thread_schedule_live(thread))
+		error = ESRCH;
+	else if (!parameter || !valid_policy(policy))
+		error = EINVAL;
+	else
+		error = set_thread_schedule(thread, policy, parameter->sched_priority);
 	__plat_fast_unlock();
-	return 0;
+	return error;
 }
 
 int pthread_setschedprio(pthread_t thread, int priority)
 {
-	int policy;
-	if (!thread_usable(thread)) return ESRCH;
-	policy = thread->sched_policy;
-	if (!valid_priority(policy, priority)) return EINVAL;
+	int error;
 	__plat_fast_lock();
-	thread->sched_priority = priority;
+	if (!thread_schedule_live(thread))
+		error = ESRCH;
+	else
+		error = set_thread_schedule(thread, thread->sched_policy, priority);
 	__plat_fast_unlock();
-	return 0;
+	return error;
 }
 
 #ifndef _WIN32
+/* True if `thread` is a live control block: not stale/foreign, not
+ * already joined, and not a fully reclaimed exited thread. */
+static int thread_usable(pthread_t thread)
+{
+	return thread && thread->magic == PTHREAD_MAGIC && !thread->joined &&
+	       (thread->handle || !thread->exited);
+}
+
 int pthread_getcpuclockid(pthread_t thread, clockid_t *clock)
 {
 	if (!thread_usable(thread)) return ESRCH;

@@ -347,6 +347,15 @@ void __plat_thread_tls_release(void);
  * there is no Linux-side resource left for this call to release. */
 int __plat_thread_close(__plat_handle_t h);
 int __plat_thread_resume(__plat_handle_t h);
+
+#ifdef _WIN32
+/* Ordinary application-band priorities only. Return an error number
+ * without changing errno. The checked startup path owns a suspended
+ * thread that has never executed its entry routine. */
+int __plat_thread_set_normal_priority(__plat_handle_t h, int priority);
+int __plat_thread_check_normal_priority(__plat_handle_t h, int priority);
+int __plat_thread_discard_suspended(__plat_handle_t h);
+#endif
 int __plat_thread_suspend(__plat_handle_t h);
 /* Queue `fn(arg1, arg2, 0)` to run the next time `h` becomes alertable
  * (or immediately, if it is already inside an alertable wait). */
