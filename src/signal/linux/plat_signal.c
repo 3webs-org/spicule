@@ -229,6 +229,26 @@ __plat_handle_t __plat_sigevent_create(int initially_signalled)
 	return h;
 }
 
+/* Unlike the process eventfd, this fd has only one consumer.
+ * A normal eventfd read coalesces all outstanding notifications. */
+__plat_handle_t __plat_sigwait_event_create(void)
+{
+	long fd = raw_syscall(SYS_eventfd2, 0L, (long)EFD_CLOEXEC_LX, 0L, 0L, 0L, 0L);
+	if (is_sys_error(fd)) return __PLAT_HANDLE_NULL;
+	if (fd < 3) {
+		long high = raw_syscall(SYS_fcntl, fd, (long)F_DUPFD_CLOEXEC_LX, 3L, 0L, 0L, 0L);
+		raw_syscall(SYS_close, fd, 0L, 0L, 0L, 0L, 0L);
+		if (is_sys_error(high)) return __PLAT_HANDLE_NULL;
+		fd = high;
+	}
+	return box((int)fd);
+}
+
+void __plat_sigwait_event_close(__plat_handle_t event)
+{
+	raw_syscall(SYS_close, linux_unbox_fd(event), 0L, 0L, 0L, 0L, 0L);
+}
+
 /* wake_event's "post" operation -- __plat_event_set() (a different
  * __plat_handle_t domain on this platform) is NOT it. Writing an 8-byte
  * counter value to an EFD_SEMAPHORE eventfd increments its counter and

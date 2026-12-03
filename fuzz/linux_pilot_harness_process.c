@@ -129,6 +129,9 @@ void __alarm_reset_after_fork(void) {}
 void __mman_reset_after_fork(void) {}
 void __aio_reset_after_fork(void) {}
 void __sig_delivery_reinit_after_fork(void) {}
+void __sig_lock(void) {}
+void __sig_unlock(void) {}
+void __pthread_cancel_defer_leave(void) {}
 
 /* "Is SIGCHLD's SA_NOCLDWAIT set" -- signal.c, unported here. Always "no"
  * is correct for a test that never touches sigaction() at all. */

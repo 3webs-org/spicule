@@ -56,7 +56,10 @@ __plat_handle_t __sig_delivery_event(void) { return wake_event; }
 
 NTSTATUS __sig_wait_delivery(LARGE_INTEGER *timeout)
 {
-	__plat_signal_wait(wake_event, timeout != 0, timeout ? (long long)*timeout : 0);
+	__plat_handle_t event = __sig_current_wait_event();
+	LARGE_INTEGER slice = -1000000;
+	if (!event && (!timeout || *timeout < slice)) timeout = &slice;
+	__plat_signal_wait(event, timeout != 0, timeout ? (long long)*timeout : 0);
 	return STATUS_SUCCESS;
 }
 
@@ -65,6 +68,8 @@ NTSTATUS __sig_wait_delivery(LARGE_INTEGER *timeout)
  * spicule_linux_sync-pointer one on this platform. */
 void __sig_notify_delivery(void)
 {
+	__plat_handle_t local = __sig_current_wait_event();
+	if (local) __plat_sigevent_set(local);
 	if (wake_event) __plat_sigevent_set(wake_event);
 }
 
@@ -132,6 +137,7 @@ void __sig_delivery_reinit_after_fork(void)
 	lock_sem = __PLAT_HANDLE_NULL;
 	lock_owner = 0;
 	lock_depth = 0;
+	__sig_wait_reset_after_fork();
 	__sig_pending_reset_after_fork();
 	__timer_reinit_after_fork();
 	__sig_delivery_init();

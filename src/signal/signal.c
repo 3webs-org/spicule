@@ -54,6 +54,99 @@
 #include "kernel32.h"
 #endif
 
+struct signal_waiter {
+	__plat_handle_t event;
+	struct signal_waiter *next;
+};
+
+static __thread struct signal_waiter current;
+static struct signal_waiter *waiters SPICULE_GUARDED_BY(__spicule_sig_lock_token);
+
+__plat_handle_t __sig_current_wait_event(void)
+{
+#if defined(__linux__) || defined(__APPLE__)
+	return __atomic_load_n(&current.event, __ATOMIC_RELAXED);
+#else
+	return current.event;
+#endif
+}
+
+static void set_current_wait_event(__plat_handle_t event)
+{
+#if defined(__linux__) || defined(__APPLE__)
+	__atomic_store_n(&current.event, event, __ATOMIC_RELAXED);
+#else
+	current.event = event;
+#endif
+}
+
+/* Register before scanning for pending signals. A sender holding the same
+ * lock either published the signal before that scan or sets this thread's
+ * event, which stays ready until its owning waiter consumes it. A TLS node
+ * survives handler longjmp and cancellation until thread exit. */
+void __sig_prepare_wait(void)
+{
+	int saved_errno = errno;
+	__sig_lock();
+	if (!current.event) {
+		set_current_wait_event(__plat_sigwait_event_create());
+		if (current.event) {
+			current.next = waiters;
+			waiters = &current;
+		}
+	}
+	__sig_unlock();
+	errno = saved_errno;
+}
+
+static void notify_signal_waiters(void) SPICULE_REQUIRES(__spicule_sig_lock_token);
+static void notify_signal_waiters(void)
+{
+	int saved_errno = errno;
+	struct signal_waiter *waiter;
+	for (waiter = waiters; waiter; waiter = waiter->next) {
+#if defined(__linux__) || defined(__APPLE__)
+		__plat_sigevent_set(waiter->event);
+#else
+		__plat_event_set(waiter->event);
+#endif
+	}
+	errno = saved_errno;
+}
+
+void __sig_wait_thread_exit(void)
+{
+	if (!current.event) return;
+	__sig_lock();
+	{
+		struct signal_waiter **link = &waiters;
+		while (*link != &current) link = &(*link)->next;
+		*link = current.next;
+	}
+	{
+		__plat_handle_t event = current.event;
+		set_current_wait_event(0);
+		__plat_sigwait_event_close(event);
+	}
+	__sig_unlock();
+}
+
+void __sig_wait_reset_after_fork(void) SPICULE_NO_THREAD_SAFETY_ANALYSIS
+{
+#if defined(__linux__)
+	/* Linux duplicates the private eventfds. Fork serialized with list
+	 * updates so these refer to live descriptors in the copied fd table. */
+	while (waiters) {
+		__plat_sigwait_event_close(waiters->event);
+		waiters = waiters->next;
+	}
+#endif
+	/* The non-inheritable NT handles and Darwin kqueues did not survive. */
+	waiters = 0;
+	set_current_wait_event(0);
+	current.next = 0;
+}
+
 /* Dispositions, guarded by __sig_lock()/__sig_unlock() -- see this file's
  * own note further down and sigdelivery.c's banner ("Locking."), which
  * says outright that signal.c acquires that lock around every external
@@ -128,7 +221,7 @@ static void make_siginfo(siginfo_t *si, int sig)
 
 static int queue_pending_to(struct pending_state *state, int sig,
 			    const siginfo_t *si)
-    __attribute__((nonnull(1, 3)));
+    __attribute__((nonnull(1, 3))) SPICULE_REQUIRES(__spicule_sig_lock_token);
 static int queue_pending_to(struct pending_state *state, int sig,
 			    const siginfo_t *si)
 {
@@ -137,12 +230,13 @@ static int queue_pending_to(struct pending_state *state, int sig,
 	if (state->count >= SIGQUEUE_MAX) { errno = EAGAIN; return -1; }
 	state->info[state->count++] = *si;
 	sigaddset(&state->set, sig);
+	if (state == &process_pending) notify_signal_waiters();
 	__sig_notify_delivery();
 	return 0;
 }
 
 static int queue_pending(int sig, const siginfo_t *si)
-    __attribute__((nonnull(2)));
+    __attribute__((nonnull(2))) SPICULE_REQUIRES(__spicule_sig_lock_token);
 static int queue_pending(int sig, const siginfo_t *si)
 {
 	return queue_pending_to(thread_directed ? &thread_pending : &process_pending,
@@ -1019,6 +1113,7 @@ int sigsuspend(const sigset_t *s)
 	 * either before both or after both, never in the lost-wakeup gap that
 	 * would leave this wait asleep after its signal already ran. */
 	__sig_lock();
+	__sig_prepare_wait();
 	old = blocked;
 	caught = __sig_thread_caught_count();
 	blocked = *s;
@@ -1128,6 +1223,7 @@ int sigwait(const sigset_t *s, int *sig)
 	__sig_lock();
 	waiting_set = *s;
 	wait_active = 1;
+	__sig_prepare_wait();
 #if defined(__linux__) || defined(__APPLE__)
 	install_real_for_set(s);
 #endif
@@ -1153,6 +1249,7 @@ int sigwaitinfo(const sigset_t *set, siginfo_t *info)
 	__sig_lock();
 	waiting_set = *set;
 	wait_active = 1;
+	__sig_prepare_wait();
 #if defined(__linux__) || defined(__APPLE__)
 	install_real_for_set(set);
 #endif
@@ -1186,6 +1283,7 @@ int sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *ti
 	__sig_lock();
 	waiting_set = *set;
 	wait_active = 1;
+	__sig_prepare_wait();
 #if defined(__linux__) || defined(__APPLE__)
 	install_real_for_set(set);
 #endif

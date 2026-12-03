@@ -165,7 +165,19 @@ static pid_t fork_impl(int run_handlers)
 	mark_fds_inheritable();
 	mark_children_inheritable(1);
 
+	/* Linux forks with the private signal eventfds open. Serialize their
+	 * list with the fd table snapshot so the child can close every copy. */
+#if defined(__linux__)
+	__sig_lock();
+#endif
 	rc = __plat_process_fork(&r);
+#if defined(__linux__)
+	if (rc != __PLAT_FORK_CHILD) {
+		int saved_errno = errno;
+		__sig_unlock();
+		errno = saved_errno;
+	}
+#endif
 
 	if (rc == __PLAT_FORK_CHILD) {
 		/* The child: this call is returning a second time, in a thread
@@ -215,6 +227,10 @@ static pid_t fork_impl(int run_handlers)
 		 * permanently deaf to cross-process signals: nothing would
 		 * ever retry this. */
 		__sig_delivery_reinit_after_fork();
+#if defined(__linux__)
+		/* The lock itself belonged to the parent and was replaced above. */
+		__pthread_cancel_defer_leave();
+#endif
 		if (run_handlers) __pthread_atfork_child();
 		return 0;
 	}

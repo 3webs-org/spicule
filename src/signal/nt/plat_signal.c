@@ -28,6 +28,16 @@ __plat_handle_t __plat_sigevent_create(int initially_signalled)
 	return ev;
 }
 
+__plat_handle_t __plat_sigwait_event_create(void)
+{
+	return __plat_sigevent_create(0);
+}
+
+void __plat_sigwait_event_close(__plat_handle_t event)
+{
+	NtClose(event);
+}
+
 /* __plat_event_set() is declared in this file's header but defined in
  * src/thread/nt/plat_thread.c alongside the other generic sync primitives,
  * to avoid a duplicate ODR definition. */
