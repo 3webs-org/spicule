@@ -1047,9 +1047,14 @@ done:
 	return (nmatched == 0 && gotEOF) ? EOF : nmatched;
 }
 
-int __vfscanf(FILE *f, const char *fmt, va_list ap)
+static int __vfscanf_unlocked(FILE *f, const char *fmt, va_list ap)
 {
 	return vfscanf_st(f, fmt, ap, 1);
+}
+
+int __vfscanf(FILE *f, const char *fmt, va_list ap)
+{
+	STDIO_LOCKED_RETURN(int, f, __vfscanf_unlocked(f, fmt, ap));
 }
 
 int vfscanf(FILE *__restrict f, const char *__restrict fmt, __isoc_va_list ap)
@@ -1075,7 +1080,7 @@ static int vsscanf_impl(const char *s, const char *fmt, va_list ap) // NOLINT(bu
 	mf.mem_buf = (unsigned char *)s;
 	mf.mem_len = strlen(s);
 	mf.mem_size = mf.mem_len;
-	r = __vfscanf(&mf, fmt, ap);
+	r = __vfscanf_unlocked(&mf, fmt, ap);
 	/* __fill gives even a memory FILE a read buffer, and this local one
 	 * never sees fclose, so freeing it is ours to do. */
 	free(mf.buf);
@@ -1117,9 +1122,14 @@ int sscanf(const char *__restrict s, const char *__restrict fmt, ...)
  * struct sc reading wide characters instead of bytes.
  * ------------------------------------------------------------------ */
 
-int __vfwscanf(FILE *f, const wchar_t *fmt, va_list ap)
+static int __vfwscanf_unlocked(FILE *f, const wchar_t *fmt, va_list ap)
 {
 	return vfscanf_st(f, (const char *)fmt, ap, (int)sizeof(wchar_t));
+}
+
+int __vfwscanf(FILE *f, const wchar_t *fmt, va_list ap)
+{
+	STDIO_LOCKED_RETURN(int, f, __vfwscanf_unlocked(f, fmt, ap));
 }
 
 /* swscanf() reads a wchar_t array IN PLACE: the memory FILE points

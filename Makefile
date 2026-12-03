@@ -1133,8 +1133,11 @@ obj/test:
 # Link a private copy of the native signal backend with its wait entry
 # renamed. The test can then stop at the exact check/wait boundary without
 # exposing a test hook in the shipped library or assuming a scheduling gap.
+ifneq ($(filter nt:% darwin:% linux:%,$(PLATFORM):$(ARCH)),)
+TEST_EXES += obj/test/posix-signal-thread-wait.exe
 ifneq ($(filter nt:% darwin:% linux:aarch64,$(PLATFORM):$(ARCH)),)
-TEST_EXES += obj/test/posix-signal-thread-wait.exe obj/test/posix-aio-signal.exe
+TEST_EXES += obj/test/posix-aio-signal.exe
+endif
 
 obj/test/signal-wait-backend.o: $(srcdir)/src/signal/$(PLATFORM)/sigdelivery.c $(GENH) | obj/test
 	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__sig_wait_delivery=__original_sig_wait_delivery -c -o $@ $<
