@@ -58,11 +58,10 @@ struct __pthread {
 	struct __pthread *cpu_clock_next;
 #endif
 	sigset_t sigmask;
-	/* Signals sent before this thread had TLS to run a handler with:
-	 * counted per signal by signal_apc(), raised by thread_entry() once
-	 * it can. A count, not a set, so no instance is lost. Only this
-	 * thread touches it (an APC runs on its target), and only before TLS
-	 * exists, so no atomics are needed. */
+	/* Only this thread accesses these fields, including in APC callbacks.
+	 * The loader may allocate TLS before our final TLS block is installed.
+	 * Until startup publishes readiness, keep signals in this control block. */
+	volatile sig_atomic_t apc_ready;
 	unsigned early_signals[_NSIG];
 	struct __pthread_cleanup *cleanup;
 	/* Allocated by pthread_setspecific(), released by
@@ -72,10 +71,22 @@ struct __pthread {
 	struct __pthread_specific *specific withtok(heap_allocated);
 };
 
-/* Set by pthread_signal.c the first time it counts an early signal, so
- * thread_entry() raises them without linking the signal code into a
- * program that never sends one. */
-extern void (*__pthread_raise_early_signals)(struct __pthread *);
+/* The target and its APCs share a thread, so the barriers order the
+ * compiler's accesses around the volatile phase without inter-thread atomics.
+ * In particular, readiness must expose the final TLS and inherited mask. */
+static inline void __pthread_apc_set_ready(struct __pthread *thread, sig_atomic_t ready)
+{
+	__asm__ __volatile__("" : : : "memory");
+	thread->apc_ready = ready;
+	__asm__ __volatile__("" : : : "memory");
+}
+
+static inline int __pthread_apc_is_ready(const struct __pthread *thread)
+{
+	sig_atomic_t ready = thread->apc_ready;
+	__asm__ __volatile__("" : : : "memory");
+	return ready != 0;
+}
 
 #ifdef _WIN32
 /* The caller holds __plat_fast_lock() around registry updates. */
@@ -87,13 +98,6 @@ void __pthread_clock_reset_after_fork(struct __pthread *);
 
 extern __thread struct __pthread *__pthread_self_control;
 struct __pthread *__pthread_current(void);
-/* self required: __sig_current_mask_install(&self->sigmask) at the end
- * of this function's own body dereferences it whenever
- * __pthread_self_control != self, which is every real call except the
- * narrow "already adopted" identity check right above it -- not a
- * documented NULL-tolerant case, just an early-out for repeat calls
- * with the same already-known thread. */
-void __pthread_adopt_current(struct __pthread *) __attribute__((nonnull(1)));
 int __pthread_is_current(struct __pthread *);
 /* self required: dereferenced unconditionally at entry
  * (`if (!self->specific) return;`). */

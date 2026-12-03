@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <signal.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -31,6 +32,9 @@
 #include <sys/resource.h>
 #include <sys/times.h>
 #include <time.h>
+#if defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+#include "../src/internal/darwin/abi.h"
+#endif
 
 extern char **environ;
 int __spawn(const char *path, char *const argv[], char *const envp[]);
@@ -989,6 +993,130 @@ static void test_exec_drops_exit_handlers(const char *self)
 	remove(STDIO_MARKER);
 }
 
+#if defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+/* Inspect the native thread mask as well as the libc mask on the
+ * returning path. A leaked temporary block is invisible to sigprocmask. */
+extern int (*__k_pthread_sigmask)(int, const unsigned *, unsigned *);
+
+static int check_exec_mask(void)
+{
+	unsigned native = 0;
+	sigset_t mask;
+
+	if (sigprocmask(SIG_SETMASK, NULL, &mask) < 0) {
+		perror("sigprocmask");
+		return 1;
+	}
+	CHECK(sigismember(&mask, SIGALRM) == 1);
+	CHECK(sigismember(&mask, SIGUSR1) == 1);
+	CHECK(sigismember(&mask, SIGTERM) == 0);
+	CHECK(__k_pthread_sigmask(DW_SIG_SETMASK, NULL, &native) == 0);
+	CHECK(native & (1u << (DW_SIGINFO - 1)));
+	return fails != 0;
+}
+
+static int test_exec_mask_role(const char *self)
+{
+	static const char invalid_image[] = "not an executable\n";
+	char invalid[] = "./spicule-exec-mask-XXXXXX";
+	char *args[] = {(char *)self, (char *)"--check-exec-mask", NULL};
+	const unsigned native_only = 1u << (DW_SIGINFO - 1);
+	unsigned before = 0, after = 0;
+	sigset_t mask;
+	int error;
+	int fd = mkstemp(invalid);
+
+	if (fd < 0) { perror("mkstemp"); return 1; }
+	CHECK(write(fd, invalid_image, sizeof invalid_image - 1) == sizeof invalid_image - 1);
+	CHECK(fchmod(fd, 0700) == 0);
+	CHECK(close(fd) == 0);
+	CHECK(sigemptyset(&mask) == 0);
+	CHECK(sigaddset(&mask, SIGALRM) == 0);
+	CHECK(sigaddset(&mask, SIGUSR1) == 0);
+	CHECK(sigprocmask(SIG_SETMASK, &mask, NULL) == 0);
+	CHECK(__k_pthread_sigmask(DW_SIG_BLOCK, &native_only, NULL) == 0);
+	CHECK(__k_pthread_sigmask(DW_SIG_SETMASK, NULL, &before) == 0);
+	CHECK(execve(invalid, args, environ) == -1);
+	error = errno;
+	CHECK(unlink(invalid) == 0);
+	CHECK(error == ENOEXEC);
+	CHECK(__k_pthread_sigmask(DW_SIG_SETMASK, NULL, &after) == 0);
+	CHECK(before == after);
+	if (check_exec_mask()) return 1;
+
+	execve(self, args, environ);
+	perror("execve");
+	return RC_EXEC_RETURNED;
+}
+
+static char *handler_exec_args[3];
+
+static void exec_from_handler(int sig)
+{
+	sigset_t mask;
+
+	if (sigprocmask(SIG_SETMASK, NULL, &mask) < 0 || sigismember(&mask, sig))
+		_exit(1);
+	execve(handler_exec_args[0], handler_exec_args, environ);
+	_exit(RC_EXEC_RETURNED);
+}
+
+static int check_handler_exec_mask(void)
+{
+	sigset_t mask;
+
+	CHECK(sigprocmask(SIG_SETMASK, NULL, &mask) == 0);
+	if (!fails) CHECK(sigismember(&mask, SIGUSR1) == 0);
+	return fails != 0;
+}
+
+static void test_handler_exec_mask(char *self)
+{
+	int ready[2], status;
+	char byte;
+	pid_t child;
+
+	if (pipe(ready) < 0) { CHECK(0); return; }
+	child = fork();
+	if (child == 0) {
+		struct sigaction action = {0};
+		sigset_t unblock;
+
+		close(ready[0]);
+		handler_exec_args[0] = self;
+		handler_exec_args[1] = "--check-handler-exec-mask";
+		sigemptyset(&action.sa_mask);
+		sigemptyset(&unblock);
+		sigaddset(&unblock, SIGUSR1);
+		action.sa_handler = exec_from_handler;
+		action.sa_flags = SA_NODEFER;
+		if (sigprocmask(SIG_UNBLOCK, &unblock, NULL) < 0 ||
+		    sigaction(SIGUSR1, &action, NULL) < 0 ||
+		    write(ready[1], "1", 1) != 1)
+			_exit(2);
+		close(ready[1]);
+		for (;;) pause();
+	}
+	close(ready[1]);
+	CHECK(child > 0);
+	if (child > 0) {
+		/* Delivery from another process enters the native trampoline,
+		 * whose temporary block must not enter the new image. */
+		ssize_t n = read(ready[0], &byte, 1);
+		CHECK(n == 1);
+		if (n == 1) {
+			int sent = kill(child, SIGUSR1);
+			CHECK(sent == 0);
+			if (sent < 0) kill(child, SIGKILL);
+		}
+		pid_t reaped = waitpid(child, &status, 0);
+		CHECK(reaped == child);
+		if (reaped == child) CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	}
+	close(ready[0]);
+}
+#endif
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && !strcmp(argv[1], "--exit")) return atoi(argv[2]);
@@ -1010,11 +1138,21 @@ int main(int argc, char **argv)
 	if (argc > 2 && !strcmp(argv[1], "--report-pid"))
 		return (long)getpid() == atol(argv[2]) ? RC_OK : RC_PID_MISMATCH;
 #endif
+#if defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+	if (argc > 1 && !strcmp(argv[1], "--check-exec-mask")) return check_exec_mask();
+	if (argc > 1 && !strcmp(argv[1], "--exec-mask")) return test_exec_mask_role(argv[0]);
+	if (argc > 1 && !strcmp(argv[1], "--check-handler-exec-mask"))
+		return check_handler_exec_mask();
+#endif
 	if (argc > 1 && !strncmp(argv[1], "--exec-", 7)) return exec_child(argv[0], argv[1]);
 
 	CHECK(run_role(argv[0], "--exec-v") == 0);
 	CHECK(run_role(argv[0], "--exec-vp") == 0);
 	CHECK(run_role(argv[0], "--exec-ve") == 0);
+#if defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+	CHECK(run_role(argv[0], "--exec-mask") == 0);
+	test_handler_exec_mask(argv[0]);
+#endif
 	CHECK(run_role(argv[0], "--exec-vpe") == 0);
 #if (defined(__linux__) || defined(__APPLE__)) && !defined(_SPICULE_NATIVE_BUILD)
 	/* src/process/exec.c's real, in-place execve() on Linux: getpid()

@@ -26,7 +26,9 @@
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
 #include <stdlib.h>
+#include <wchar.h>
 #include "libc.h"
+#include "ownership_stubs.h"
 #include "plat_exit.h"
 #include "rtlib.h"
 
@@ -167,47 +169,110 @@ fail:
 	return -1;
 }
 
+static size_t environment_entry_length(
+	const unsigned char *s withtok(readable_span(cap)), size_t cap)
+{
+	return wcsnlen((const WCHAR *)s, cap / sizeof(WCHAR));
+}
+
 /* The environment block is a sequence of NUL-terminated UTF-16 strings
  * ended by an empty one.  Windows keeps some "=C:=C:\dir" entries for
  * per-drive current directories; those are kept too, the way msvcrt and
  * Cygwin keep them, since a child may need them. */
 withtok(internal_heap_allocated)
-static char **build_environ(const WCHAR *env);
+static char **build_environ(
+	const unsigned char *env withtok(readable_span(cap)), size_t cap)
+    SPICULE_REQUIRES(__spicule_peb_lock_token);
 withtok(internal_heap_allocated)
-static char **build_environ(const WCHAR *env)
+static char **build_environ(
+	const unsigned char *env withtok(readable_span(cap)), size_t cap)
 {
 	size_t count = 0, i, slots, bytes;
-	const WCHAR *p;
-	char **ev;
+	size_t pos = 0, len;
+	char **ev elements_withtok(internal_heap_allocated, i);
 
 	if (!env) {
 		ev = (char **)__malloc(sizeof(char *));
 		if (ev) ev[0] = 0;
 		return ev;
 	}
-	for (p = env; *p; p += wcslen_(p) + 1) count++;
+	while (pos < cap) {
+		len = environment_entry_length(env + pos, cap - pos);
+		if (len >= (cap - pos) / sizeof(WCHAR))
+			__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+		if (!len) break;
+		pos += (len + 1) * sizeof(WCHAR);
+		count++;
+	}
+	if (pos == cap)
+		__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
 	if (!__size_add_checked(count, 1, &slots) ||
 	    !__size_mul_checked(slots, sizeof *ev, &bytes)) return 0;
 	ev = (char **)__malloc(bytes);
 	if (!ev) return 0;
-	for (p = env, i = 0; *p; p += wcslen_(p) + 1) {
-		ev[i] = __utf16_to_utf8(p, wcslen_(p));
+	for (pos = 0, i = 0; i < count; i++) {
+		const WCHAR *entry;
+		if (pos >= cap) __plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+		len = environment_entry_length(env + pos, cap - pos);
+		if (!len || len >= (cap - pos) / sizeof(WCHAR))
+			__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+		entry = (const WCHAR *)(env + pos);
+		if (!entry) __plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+		ev[i] = __utf16_to_utf8(entry, len);
 		if (!ev[i]) {
 			while (i > 0) __free(ev[--i]);
 			__free((void *)ev);
 			return 0;
 		}
-		i++;
+		pos += (len + 1) * sizeof(WCHAR);
 	}
 	ev[i] = 0;
 	return ev;
+}
+
+/* Older process-parameter layouts end before EnvironmentSize.
+ * The loader supplies a terminated block in readable memory. Bound the
+ * scan by the contiguous region reported at startup. The region can
+ * also contain other allocations. */
+static size_t environment_capacity(const WCHAR *env)
+    SPICULE_REQUIRES(__spicule_peb_lock_token);
+static size_t environment_capacity(const WCHAR *env)
+{
+	MEMORY_BASIC_INFORMATION mbi = {0};
+	uintptr_t base, address, offset;
+
+	if (!env) return 0;
+	if (!NT_SUCCESS(NtQueryVirtualMemory(NtCurrentProcess(), (void *)env,
+	    MemoryBasicInformation, &mbi, sizeof mbi, 0)) ||
+	    mbi.State != MEM_COMMIT)
+		__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+	switch (mbi.Protect) {
+	case PAGE_READONLY:
+	case PAGE_READWRITE:
+	case PAGE_EXECUTE_READ:
+	case PAGE_EXECUTE_READWRITE:
+	case PAGE_WRITECOPY:
+	case PAGE_EXECUTE_WRITECOPY:
+		break;
+	default:
+		__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+	}
+	address = (uintptr_t)env;
+	base = (uintptr_t)mbi.BaseAddress;
+	if (address < base || address % sizeof *env)
+		__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+	offset = address - base;
+	if (offset >= mbi.RegionSize)
+		__plat_terminate(STATUS_INVALID_IMAGE_FORMAT);
+	return mbi.RegionSize - offset;
 }
 
 void __libc_start_main(void)
 {
 	static const WCHAR empty[] = { 0 };
 	PRTL_USER_PROCESS_PARAMETERS pp;
-	const WCHAR *command, *image;
+	const WCHAR *command, *image, *environment;
+	size_t environment_bytes;
 	char **argv = 0;
 	int rc;
 
@@ -265,7 +330,16 @@ void __libc_start_main(void)
 	__progname = argv[0];
 	__progname_full = __utf16_to_utf8(image ? image : empty, pp->ImagePathName.Length / sizeof(WCHAR));
 	if (!__progname_full) __plat_terminate(STATUS_NO_MEMORY);
-	__environ = build_environ(pp->Environment);
+	/* NT environment setters hold the PEB lock. Use the real NT pair
+	 * before pthread initialization so the borrowed block cannot move
+	 * during the query and copy. */
+	(RtlAcquirePebLock)();
+	environment = pp->Environment;
+	environment_bytes = environment_capacity(environment);
+	/* The startup region query establishes this borrowed input extent. */
+	unsafe_assume_readable_span(environment, environment_bytes);
+	__environ = build_environ((const unsigned char *)environment, environment_bytes);
+	(RtlReleasePebLock)();
 	if (!__environ) __plat_terminate(STATUS_NO_MEMORY);
 
 	__fd_init();

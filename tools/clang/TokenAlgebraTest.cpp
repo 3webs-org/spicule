@@ -314,6 +314,12 @@ int int_sentinel_return(void)
 long long_sentinel_return(void)
   __attribute__((annotate("qual:long_sentinel=-2")));
 int no_sentinel_return(void);
+typedef struct { char byte; } byte_span
+  __attribute__((annotate("qual:extent_at_least"), annotate("qual:zero_vacuous")));
+typedef struct { char byte; } element_span
+  __attribute__((annotate("qual:element_extent"), annotate("qual:zero_vacuous")));
+typedef struct { char byte; } disjoint_span
+  __attribute__((annotate("qual:disjoint_extent"), annotate("qual:zero_vacuous")));
 int malformed_sentinel_return(void)
   __attribute__((annotate("qual:integer_sentinel=not-a-number")));
 void sentinel_param(int value __attribute__((annotate("qual:integer_sentinel=-1"))));
@@ -328,6 +334,30 @@ void sentinel_param(int value __attribute__((annotate("qual:integer_sentinel=-1"
   const TokenSort *Dynamic = findTokenSort(Context, "dynamic_token");
   bool Passed = testSparseTokenState() && testTransitionTable() &&
                 testTransferTable() && testElementRelations();
+  for (const char *Family : {"byte_span", "element_span"}) {
+    const TokenSort *Span = findTokenSort(Context, Family);
+    Passed &= require(requiredSpanProvesNonNull(Span, ProofStatus::Proved),
+                      "positive span did not prove a nonnull carrier");
+    Passed &= require(!requiredSpanProvesNonNull(Span, ProofStatus::Refuted) &&
+                      !requiredSpanProvesNonNull(Span, ProofStatus::Unproved),
+                      "vacuous or unproved span proved a nonnull carrier");
+  }
+  Passed &= require(!requiredSpanProvesNonNull(
+                        findTokenSort(Context, "disjoint_span"),
+                        ProofStatus::Proved),
+                    "disjointness proved a nonnull carrier");
+  for (const char *Family : {"byte_span", "element_span", "disjoint_span"}) {
+    const TokenSort *Span = findTokenSort(Context, Family);
+    bool IsElementSpan = llvm::StringRef(Family) == "element_span";
+    Passed &= require(
+        requiredElementSpanProvesExtent(Span, ProofStatus::Proved) ==
+            IsElementSpan,
+        "a proven element index accepted the wrong extent unit");
+    Passed &= require(
+        !requiredElementSpanProvesExtent(Span, ProofStatus::Unproved) &&
+            !requiredElementSpanProvesExtent(Span, ProofStatus::Refuted),
+        "an unproved or out-of-range element index supplied an extent");
+  }
   Passed &= require(Dynamic != nullptr, "nominal token typedef not found");
   Passed &= require(hasQualifier(Dynamic, "qual:dynamic_storage"),
                     "exact qualifier not found");

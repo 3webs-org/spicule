@@ -1013,12 +1013,10 @@ void __sig_dispatch_kernel(int, const void *)
 void __sig_sync_timer_delivery(int sig);
 #endif
 int __sig_queue_process_info(int, const void *);
-/* How many times a signal-catching function has been entered process-wide. */
-unsigned long __sig_caught_count(void);
 /* Handler entries on the calling thread, used by alertable waits to detect EINTR. */
-unsigned long __sig_thread_caught_count(void);
+unsigned long __sig_thread_caught_count(void) signal_thread_accounting;
 /* Subset of that count whose installed action requested SA_RESTART. */
-unsigned long __sig_thread_restart_count(void);
+unsigned long __sig_thread_restart_count(void) signal_thread_accounting;
 /* Deliver pending signals which the calling thread can accept. */
 void __sig_drain_pending(void);
 /* Per-thread signal state shared with the pthread implementation. */
@@ -1170,6 +1168,10 @@ NTSTATUS __sig_wait_delivery(LARGE_INTEGER *timeout);
 void __sig_notify_delivery(void);
 int __sig_try_deliver_remote(int pid, int sig);
 int __sig_try_deliver_remote_nondefault(int pid, int sig);
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
+/* Returns zero when NT should perform its normal console default action. */
+int __sig_console_interrupt(int native_default);
+#endif
 int __sig_disposition_is_default(int sig)
     SPICULE_REQUIRES(__spicule_sig_lock_token);
 int __sig_consume_child_stop(int pid);
