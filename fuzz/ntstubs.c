@@ -2270,22 +2270,10 @@ NTSTATUS NTAPI NtQueryInformationFile(HANDLE h, PIO_STATUS_BLOCK io, PVOID buf,
 		 * nothing. */
 		pli->ReadDataAvailable = f->writer ? 0 : (ULONG)avail;
 
-		/* WriteQuotaAvailable is answered for real here, because it is
-		 * now load-bearing in src/select/select.c and neither of the
-		 * other two environments can exercise it: wine-9.0 (what
-		 * `make check` runs against) hardcodes it to 0, so select.c's
-		 * wqa_works() probe disables the path there entirely.  This
-		 * native build is therefore the only oracle outside real-NT
-		 * CI, and a 0 here would silently disable the very logic the
-		 * ASan run exists to cover.
-		 *
-		 * Follows the rule measured on Windows Server 2025 build
-		 * 26100: an end's WriteQuotaAvailable is its write-direction
-		 * quota minus the bytes currently buffered in that direction.
-		 * The host pipe carries exactly one direction (writer -> reader),
-		 * so the write end's buffered count is the host FIONREAD and
-		 * the read end -- whose write direction is never used by
-		 * src/unistd/pipe.c -- sits at its full quota. */
+		/* Model WriteQuotaAvailable as measured on Windows Server
+		 * 2025 build 26100. The write end reports its quota minus
+		 * the queued bytes from FIONREAD. The read end's unused
+		 * write direction retains its full quota. */
 		pli->InboundQuota = PIPE_QUOTA;
 		pli->OutboundQuota = PIPE_QUOTA;
 		pli->NamedPipeEnd = f->writer ? FILE_PIPE_CLIENT_END : FILE_PIPE_SERVER_END;

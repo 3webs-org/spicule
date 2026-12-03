@@ -147,6 +147,12 @@ name, and selectors on runtime/architecture/capability, so a new
 platform starts every case unannotated instead of silently inheriting
 another platform's results.
 
+Wine CI declares `capability.pipe_write_quota=yes` to test pipe
+writability as the buffer fills and drains. Set that term in
+`TEST_PROFILE` for local `make check` runs on a Wine build whose pipe
+write quota reflects queued bytes. The native Windows and sanitizer
+suites run the test directly.
+
 Two external corpora run through that same policy machinery, as pinned
 submodules: musl's **libc-test** (`third_party/libc-test`; `make
 libc-test`, `-pedantic`, `-strict`) and the **Open POSIX Test Suite**,
