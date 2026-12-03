@@ -30,6 +30,7 @@
 #include "plat_mem.h"
 #include "plat_stat.h"
 #include "unsafe_pointer.h"
+#include "syscall_result.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
  * <sys/syscall.h> rather than assumed; x86_64/i386 confirmed against
@@ -159,11 +160,6 @@ static long mmap_off_arg(off_t off) { return (long)off; }
  * return is a mapped address, which can itself be a huge unsigned
  * value without being an error; the [-4095,-1] window is what
  * distinguishes the two. */
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
-
 int __plat_mem_reserve(void **base_inout, size_t len, int prot)
 {
 	/* The PROT_ and MAP_ constants are spicule's own <sys/mman.h>

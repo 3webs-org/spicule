@@ -25,6 +25,7 @@
 #include <errno.h>
 #include "plat_fd.h"
 #include "unsafe_pointer.h"
+#include "syscall_result.h"
 
 /* Linux syscall numbers, confirmed against arch/x86/entry/syscalls/
  * syscall_{64,32}.tbl (x86_64/i386) and this host's own headers
@@ -138,11 +139,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 	return ret;
 }
 #endif
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 static int unbox(__plat_handle_t h)
 {

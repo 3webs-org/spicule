@@ -50,6 +50,7 @@
 #include <errno.h>
 #include "libc.h"
 #include "plat_time.h"
+#include "syscall_result.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
  * <sys/syscall.h>/<time.h>/<sys/resource.h> via a throwaway host-glibc
@@ -211,11 +212,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 /* A raw Linux syscall returns the result on success, or -errno (as an
  * unsigned value in [-4095, -1]) on failure -- see plat_mem.c's own
  * comment on this same helper. */
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
-
 void __plat_realtime_get(long long *nt_ticks)
 {
 	/* Zero-initialized so a (realistically unreachable -- clock_gettime()

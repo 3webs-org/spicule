@@ -48,6 +48,7 @@
  * so hosted include ownership and unused-include advice do not apply. */
 // NOLINTBEGIN(misc-include-cleaner)
 #include <poll.h>
+#include "syscall_result.h"
 #include <errno.h>
 #include <string.h>
 #include <sys/select.h>
@@ -61,11 +62,6 @@
 #define SYS_nanosleep     101
 
 extern long syscall(long number, ...);
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 static int unbox(__plat_handle_t h) { return (int)((long)h - 1); }
 

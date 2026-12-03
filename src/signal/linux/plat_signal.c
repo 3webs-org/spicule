@@ -44,6 +44,7 @@
 #include "plat_signal.h"
 #include "linux/sync.h"
 #include "unsafe_pointer.h"
+#include "syscall_result.h"
 
 /* Linux syscall numbers -- aarch64 confirmed via a throwaway host
  * program printing the SYS_* macros from <sys/syscall.h>, the same
@@ -177,11 +178,6 @@ static long raw_syscall(long number, long a1, long a2, long a3,
 	return ret;
 }
 #endif
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 /* ---- event create/wait/peek -----------------------------------------
  *

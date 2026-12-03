@@ -42,6 +42,7 @@
 #include "plat_process.h"
 #include "plat_thread.h"
 #include "unsafe_pointer.h"
+#include "syscall_result.h"
 
 /* Linux syscall numbers -- aarch64 confirmed against this host's own
  * <sys/syscall.h>; x86_64/i386 confirmed against a real x86_64-linux-gnu
@@ -185,11 +186,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 	return ret;
 }
 #endif
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 static int box_pid(int pid) { return pid; }   /* documentation no-op: see this file's banner */
 static int unbox_pid(__plat_handle_t h) { return (int)(long)h; }

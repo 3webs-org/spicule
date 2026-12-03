@@ -47,6 +47,7 @@
 #include "linux/dirfd.h"
 #include "plat_unistd.h"
 #include "unsafe_pointer.h"
+#include "syscall_result.h"
 
 /* Linux syscall numbers, confirmed against this host's own
  * <sys/syscall.h> (aarch64) / a real x86_64-linux-gnu glibc's asm/
@@ -221,11 +222,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 /* A raw Linux syscall returns the result on success, or -errno (an
  * unsigned value in [-4095, -1]) on failure -- see plat_mem.c's banner
  * for the full statement of this convention. */
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
-
 /* syscall(): unlike the rest of this file, which exists to satisfy
  * plat_unistd.h's own __plat_*() seam, this is the plain POSIX front door
  * itself, since Linux (unlike NT) has a real stable syscall ABI. Every

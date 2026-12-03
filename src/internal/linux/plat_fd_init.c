@@ -50,6 +50,7 @@
 #include <string.h>
 #include "libc.h"
 #include "unsafe_pointer.h"
+#include "syscall_result.h"
 
 #if defined(__aarch64__)
 #define SYS_statx 291
@@ -137,11 +138,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 	return ret;
 }
 #endif
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 struct __lx_statx_timestamp { // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- spelling mirrors the Linux kernel ABI layout
 	long long tv_sec;

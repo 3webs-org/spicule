@@ -26,6 +26,7 @@
 #include <limits.h>
 #include <string.h>
 #include "libc.h"
+#include "syscall_result.h"
 
 /* Same 6-argument raw syscall trampoline every Linux backend defines
  * for itself. File-scoped by convention, not shared, the same as every
@@ -103,11 +104,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #else
 #error "handle_path.c: unsupported architecture (expected __aarch64__, __x86_64__ or __i386__)"
 #endif
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 /* HANDLE here is always this backend's own boxed (fd + 1) encoding
  * (src/unistd/linux/plat_fd.c's banner) -- every caller of this function

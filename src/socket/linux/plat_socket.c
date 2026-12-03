@@ -36,6 +36,7 @@
 #include <errno.h>
 #include "plat_socket.h"
 #include "unsafe_pointer.h"
+#include "syscall_result.h"
 
 /* aarch64/x86_64 Linux syscall numbers, confirmed against each host's own
  * <sys/syscall.h>. Neither arch has a separate SYS_recv/SYS_send: glibc's
@@ -153,11 +154,6 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 	return ret;
 }
 #endif
-
-static int is_sys_error(long ret)
-{
-	return (unsigned long)ret >= (unsigned long)-4095L;
-}
 
 /* Matches src/unistd/linux/plat_fd.c's unbox() exactly. */
 static int unbox(__plat_handle_t h)
