@@ -40,9 +40,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Probe exited $LASTEXITCODE" }
           .\probe-nt-thread-stack-edges.exe | Tee-Object -FilePath nt-thread-stack-edges.txt
           if ($LASTEXITCODE -ne 0) { throw "Edge probe exited $LASTEXITCODE" }
+          $batch32 = Join-Path $env:RUNNER_TEMP 'build-nt-stack-x86.cmd'
+          @"
+          @echo off
+          call "$vs\VC\Auxiliary\Build\vcvars32.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /W4 tools\probe-nt-thread-stack-edges.c /Fe:probe-nt-thread-stack-edges-x86.exe
+          exit /b %errorlevel%
+          "@ | Set-Content -Path $batch32 -Encoding ascii
+          cmd.exe /d /c $batch32
+          if ($LASTEXITCODE -ne 0) { throw "x86 probe build exited $LASTEXITCODE" }
+          .\probe-nt-thread-stack-edges-x86.exe | Tee-Object -FilePath nt-thread-stack-edges-x86.txt
+          if ($LASTEXITCODE -ne 0) { throw "x86 edge probe exited $LASTEXITCODE" }
       - uses: actions/upload-artifact@v7
         with:
           name: nt-thread-stack
           path: |
             nt-thread-stack.txt
             nt-thread-stack-edges.txt
+            nt-thread-stack-edges-x86.txt
