@@ -215,6 +215,7 @@
 #include <sys/mman.h>
 #include <pthread.h>
 #include "libc.h"
+#include "linux/elf.h"
 #include "plat_dlfcn.h"
 #include "unsafe_pointer.h"
 #include "util.h"
@@ -432,54 +433,10 @@ static int raw_mprotect(void *addr, size_t len, int prot)
 	return 0;
 }
 
-/* ---- minimal local ELF32/ELF64 shapes ---------------------------------
- *
- * This project ships no <elf.h> yet -- the same gap crt/linux/crt1.c's
- * own local `struct elf64_phdr` already lives with, for the same
- * reason (a real one is separate future work, and nothing outside one
- * file needs more than a fragment of the format today). This file
- * needs a much larger fragment than crt1.c's TLS bootstrap does
- * (section headers, the dynamic section, symbol/relocation tables, not
- * just program headers), so it keeps its own, deliberately NOT shared
- * with crt1.c's: merging them would mean either growing crt1.c's
- * minimal set for this file's sake or reaching into this file from
- * crt1.c's very early, allocator-free bootstrap context, and neither
- * is worth the coupling for what would still only be a handful of
- * struct definitions duplicated once. Field widths/order below are
- * each ELFCLASS's own, architecture-independent within a class (same
- * caveat crt1.c's own comment already states for its Phdr shape) --
- * confirmed field-for-field, including the real on-disk field ORDER
- * (which genuinely differs between the two classes -- see Elf32_Phdr's
- * own comment below), against this host's own /nix/store glibc-dev
- * <elf.h>.
- *
- * i386 is a real ELFCLASS32 target, not just a narrower ELFCLASS64:
- * Elf_Ehdr/Phdr/Shdr/Dyn/Sym below resolve to either width via the
- * Elf_* typedefs just past them, since every FIELD those five carry
- * has a straightforward same-name 32-vs-64-bit counterpart. Relocation
- * entries do not: i386's psABI uses SHT_REL (Elf32_Rel, no r_addend
- * field -- the addend is implicit, packed into the word already sitting
- * at the relocation target) where aarch64/x86_64 use SHT_RELA (Elf64_Rela,
- * an explicit r_addend field) -- a real format difference, not a width
- * difference, so Elf32_Rel/Elf64_Rela are kept as two genuinely separate
- * types with no shared Elf_Rel alias; apply_reloc_table()/apply_irelative_
- * table() below normalize both into one common `struct reloc` before
- * calling into the (fully shared) per-relocation appliers. */
-typedef struct {
-	unsigned char e_ident[16];
-	uint16_t e_type, e_machine;
-	uint32_t e_version;
-	uint64_t e_entry, e_phoff, e_shoff;
-	uint32_t e_flags;
-	uint16_t e_ehsize, e_phentsize, e_phnum;
-	uint16_t e_shentsize, e_shnum, e_shstrndx;
-} Elf64_Ehdr;
-
-typedef struct {
-	uint32_t p_type, p_flags;
-	uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align;
-} Elf64_Phdr;
-
+/* Program, dynamic and symbol layouts are shared with the kernel vDSO
+ * resolver. Section headers and relocations are needed only by this loader.
+ * i386 uses REL inputs whereas LP64 uses RELA, so keep their addend
+ * formats distinct until the relocation code normalizes them. */
 typedef struct {
 	uint32_t sh_name, sh_type;
 	uint64_t sh_flags, sh_addr, sh_offset, sh_size;
@@ -488,41 +445,9 @@ typedef struct {
 } Elf64_Shdr;
 
 typedef struct {
-	int64_t d_tag;
-	uint64_t d_val;
-} Elf64_Dyn;
-
-typedef struct {
-	uint32_t st_name;
-	unsigned char st_info, st_other;
-	uint16_t st_shndx;
-	uint64_t st_value, st_size;
-} Elf64_Sym;
-
-typedef struct {
 	uint64_t r_offset, r_info;
 	int64_t r_addend;
 } Elf64_Rela;
-
-typedef struct {
-	unsigned char e_ident[16];
-	uint16_t e_type, e_machine;
-	uint32_t e_version;
-	uint32_t e_entry, e_phoff, e_shoff;
-	uint32_t e_flags;
-	uint16_t e_ehsize, e_phentsize, e_phnum;
-	uint16_t e_shentsize, e_shnum, e_shstrndx;
-} Elf32_Ehdr;
-
-/* Elf32_Phdr's own field ORDER genuinely differs from Elf64_Phdr's above
- * (p_flags sits right after p_type on ELFCLASS64, but after p_memsz on
- * ELFCLASS32) -- confirmed against the real header, not assumed; this
- * struct's field order below matches ELFCLASS32's real on-disk layout,
- * which is what makes a plain pread() into it correct. */
-typedef struct {
-	uint32_t p_type;
-	uint32_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_flags, p_align;
-} Elf32_Phdr;
 
 typedef struct {
 	uint32_t sh_name, sh_type;
@@ -530,22 +455,6 @@ typedef struct {
 	uint32_t sh_link, sh_info;
 	uint32_t sh_addralign, sh_entsize;
 } Elf32_Shdr;
-
-typedef struct {
-	int32_t d_tag;
-	uint32_t d_val;
-} Elf32_Dyn;
-
-/* Elf32_Sym's field order differs from Elf64_Sym's above too (name,
- * value, size, info, other, shndx -- info/other/shndx move to the END
- * on ELFCLASS32, confirmed against the real header) -- same "order
- * matters for a raw pread()" reasoning as Elf32_Phdr just above. */
-typedef struct {
-	uint32_t st_name;
-	uint32_t st_value, st_size;
-	unsigned char st_info, st_other;
-	uint16_t st_shndx;
-} Elf32_Sym;
 
 /* SHT_REL, not SHT_RELA -- see this section's own banner: i386's addend
  * is implicit (packed into the relocated word itself), so this struct,
@@ -555,17 +464,9 @@ typedef struct {
 } Elf32_Rel;
 
 #if defined(__i386__)
-typedef Elf32_Ehdr Elf_Ehdr;
-typedef Elf32_Phdr Elf_Phdr;
 typedef Elf32_Shdr Elf_Shdr;
-typedef Elf32_Dyn  Elf_Dyn;
-typedef Elf32_Sym  Elf_Sym;
 #else
-typedef Elf64_Ehdr Elf_Ehdr;
-typedef Elf64_Phdr Elf_Phdr;
 typedef Elf64_Shdr Elf_Shdr;
-typedef Elf64_Dyn  Elf_Dyn;
-typedef Elf64_Sym  Elf_Sym;
 #endif
 
 #define EI_CLASS 4

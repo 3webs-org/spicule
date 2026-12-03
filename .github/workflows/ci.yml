@@ -205,9 +205,9 @@ jobs:
       - name: Run Linux backend integration tests
         if: matrix.arch == 'aarch64'
         run: |
-          nix develop --command make -j"$(nproc)" obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe
+          nix develop --command make -j"$(nproc)" obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe
           nix develop --command python3 tools/run-tests.py --runner env --timeout 120 --profile runtime=linux --profile target_arch=aarch64 \
-            obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe
+            obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe
       - name: Build and run cross-architecture CRT
         if: matrix.arch != 'aarch64'
         run: nix develop --command tools/linux-build-crt-cross.sh ${{ matrix.arch }}

@@ -36,6 +36,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <signal.h>
+#include <stdint.h>
 #include "plat_fd.h"
 
 static int failures;
@@ -75,6 +76,14 @@ static void onstack_handler(int sig)
 int main(int argc, char **argv, char **envp)
 {
 	int fd;
+
+#if defined(__i386__)
+	/* EBP points at the saved caller frame pointer, immediately below
+	 * the return address. The caller's stack was aligned before CALL. */
+	uintptr_t frame = (uintptr_t)__builtin_frame_address(0);
+	report((frame + 2 * sizeof(void *)) % 16 == 0,
+	       "i386 C call sites preserve 16-byte stack alignment");
+#endif
 
 	report(argc >= 1, "argc is at least 1 (this program's own name)");
 	report(argv != 0 && argv[0] != 0, "argv is non-null and argv[0] is non-null");
