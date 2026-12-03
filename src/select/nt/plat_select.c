@@ -110,13 +110,38 @@ void __plat_socket_probe(__plat_handle_t h, int *canread, int *canwrite, int *hu
 
 void __plat_wait_multiple(const __plat_handle_t *handles, int nhandles, long long wait_ticks, int infinite) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
-	LARGE_INTEGER t;
-	if (infinite) {
-		NtWaitForMultipleObjects((ULONG)nhandles, (HANDLE *)handles, 1 /* WaitAny */, 0, 0);
-		return;
+	enum { MAX_WAIT_HANDLES = 64 };
+	HANDLE distinct[MAX_WAIT_HANDLES];
+	LARGE_INTEGER timeout;
+	NTSTATUS status;
+	int n = 0, i;
+
+	for (i = 0; i < nhandles; i++) {
+		int j;
+		if (!handles[i]) continue;
+		for (j = 0; j < n && distinct[j] != handles[i]; j++) {}
+		if (j < n) continue;
+		if (n == MAX_WAIT_HANDLES) {
+			/* A later probe still checks every console. */
+			if (infinite || wait_ticks > __FD_POLL_INTERVAL_TICKS)
+				wait_ticks = __FD_POLL_INTERVAL_TICKS;
+			infinite = 0;
+			break;
+		}
+		distinct[n++] = handles[i];
 	}
-	t = -wait_ticks;
-	NtWaitForMultipleObjects((ULONG)nhandles, (HANDLE *)handles, 1 /* WaitAny */, 0, &t);
+	timeout = -wait_ticks;
+	if (n) {
+		status = NtWaitForMultipleObjects((ULONG)n, distinct, 1 /* WaitAny */,
+		                                 TRUE, infinite ? NULL : &timeout);
+		if (NT_SUCCESS(status)) return;
+	}
+
+	/* An unusable wait handle must not turn the readiness scan into
+	 * a busy loop. The caller will rescan signals and all descriptors. */
+	if (infinite || wait_ticks > __FD_POLL_INTERVAL_TICKS)
+		timeout = -__FD_POLL_INTERVAL_TICKS;
+	NtDelayExecution(TRUE, &timeout);
 }
 
 void __plat_delay(long long wait_ticks, int infinite) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
@@ -138,9 +163,13 @@ void __plat_delay(long long wait_ticks, int infinite) // NOLINT(bugprone-easily-
 
 long long __plat_now_100ns(void)
 {
-	LARGE_INTEGER t;
-	NtQuerySystemTime(&t);
-	return t;
+	LARGE_INTEGER count, frequency;
+	if (!NT_SUCCESS(NtQueryPerformanceCounter(&count, &frequency)) || frequency <= 0) {
+		NtQuerySystemTime(&count);
+		return count;
+	}
+	return (count / frequency) * 10000000LL +
+	       (count % frequency) * 10000000LL / frequency;
 }
 
 // NOLINTEND(misc-include-cleaner)

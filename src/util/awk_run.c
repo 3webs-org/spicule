@@ -120,7 +120,7 @@ static long long d2ll(double d)
 	return (long long)d;
 }
 
-static void oom(void)
+static __attribute__((noreturn)) void oom(void)
 {
 	__util_diagf("awk: out of memory\n");
 	awk_unwind_fatal();

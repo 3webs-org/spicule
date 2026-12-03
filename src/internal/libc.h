@@ -483,20 +483,14 @@ __wraps static inline unsigned long long __fnv1a64(const void *data, size_t n)
 	return h;
 }
 
-/* The "wait" half: block for up to wait_ticks 100ns units (relative),
- * waking early if any of the `ncons` console handles becomes signalled,
- * or indefinitely if `infinite` is non-zero (wait_ticks is then
- * ignored).  Used as the sleep between __fd_probe() polls of pipes --
- * see the caller for how the interval is chosen. */
-/* console_handles required: subscripted unconditionally
- * (`console_handles[i]`) whenever ncons >= 1, with no NULL check
- * anywhere in this function's body. Both real call sites
- * (src/select/select.c's select_core(), src/select/poll.c's own loop)
- * always pass console_h, the address of their own fixed-size local
- * array, never NULL -- ncons can be 0, but the pointer itself is never
- * absent. */
-void __fd_wait_or_delay(__plat_handle_t *console_handles, int ncons, long long wait_ticks, int infinite)
+/* Wait for console readiness or a private signal notification. Pipes and
+ * sockets without waitable handles get a bounded poll interval. */
+void __fd_wait_or_delay(__plat_handle_t *console_handles, int ncons,
+                        long long ticks, int infinite, int have_poll)
     __attribute__((nonnull(1)));
+
+long long __fd_wait_deadline(long long ticks);
+long long __fd_wait_remaining(long long deadline);
 
 /* ---- children ---------------------------------------------------------- */
 /* The size of the statically allocated part of the child table.  It is
@@ -1160,8 +1154,18 @@ void __pthread_cancel_defer_leave(void);
  * caller already holds this lock rather than taking it -- see
  * sigdelivery.c's banner for why. */
 void __sig_delivery_init(void);
+/* Linux replaces the lock held by the caller with a fresh unlocked one. */
+#ifdef __linux__
+void __sig_delivery_reinit_after_fork(void)
+    SPICULE_RELEASE(__spicule_sig_lock_token);
+#else
 void __sig_delivery_reinit_after_fork(void);
+#endif
 __plat_handle_t __sig_delivery_event(void);
+void __sig_prepare_wait(void);
+__plat_handle_t __sig_current_wait_event(void);
+void __sig_wait_thread_exit(void);
+void __sig_wait_reset_after_fork(void);
 NTSTATUS __sig_wait_delivery(LARGE_INTEGER *timeout);
 void __sig_notify_delivery(void);
 int __sig_try_deliver_remote(int pid, int sig);

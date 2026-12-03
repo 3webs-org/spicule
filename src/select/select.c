@@ -34,7 +34,7 @@
  * console reads are outstanding, NtWaitForMultipleObjects waits the
  * full remaining timeout and wakes instantly on input; if a pipe or
  * socket is pending (no waitable object behind either), the sleep is
- * capped at POLL_INTERVAL_TICKS (20ms) and re-probed on that timer --
+ * capped at __FD_POLL_INTERVAL_TICKS (20ms) and re-probed on that timer --
  * chosen to bound pipe-readiness latency and CPU cost without a
  * busy-loop.
  *
@@ -50,20 +50,11 @@
  * honest exceptional-condition signal.
  *
  * EINTR (select.html ERRORS) is returned only when a signal is
- * actually CAUGHT during the wait (a real handler runs), tracked by
- * comparing src/signal/signal.c's __sig_caught_count() across the wait
- * -- not merely pending. SA_RESTART does not suppress this; POSIX
- * leaves the interaction implementation-defined and this matches Linux
- * (EINTR always). A signal arriving blocked just sets `pending` and
- * does not interrupt the wait.
- *
- * pselect()'s sigmask is installed/restored atomically around the wait
- * via the same sigprocmask() path used elsewhere. One known race
- * remains: sigprocmask()'s drain of newly-unblocked pending signals
- * happens strictly before select_core() captures its "caught so far"
- * baseline, so a cross-process signal delivered in that narrow window
- * runs its handler correctly but is not reported as EINTR here. Left
- * open rather than silently assumed fixed.
+ * caught by the waiting thread. The caller's handler interrupts the wait
+ * even with SA_RESTART, matching Linux. Process-directed signals wake
+ * this thread through its own event; each waiter applies its own mask.
+ * pselect() takes its handler-count baseline before installing the
+ * temporary mask so a newly unblocked pending signal earns EINTR.
  *
  * select() and poll() (src/select/poll.c) share __fd_probe() and
  * __fd_wait_or_delay() (declared in src/internal/libc.h) but not one
@@ -79,13 +70,12 @@
 #include <sys/select.h>
 #include <signal.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 #include "libc.h"
 #include "plat_select.h"
 
 /* 20ms, in 100ns units (see file banner for why). */
-#define POLL_INTERVAL_TICKS 200000LL
-
 /* Is FILE_PIPE_LOCAL_INFORMATION's WriteQuotaAvailable populated on this
  * platform? A 0 there is ambiguous: "completely full" on an
  * implementation that populates it, or just the field's permanent
@@ -175,33 +165,51 @@ void __fd_probe(struct __fd *f, int *canread, int *canwrite, int *hup)
 	}
 }
 
-/* See src/internal/libc.h for the contract.
- *
- * Also waits on src/signal/sigdelivery.c's per-process "a packet
- * arrived" event when this process has one -- the mechanism behind
- * select()/pselect()'s EINTR path: without it, a cross-process signal
- * would not be noticed until the wait next woke up on its own, up to
- * POLL_INTERVAL_TICKS or the full timeout later (or never, for an
- * infinite console-and-pipe-free wait). Folding it into the same
- * NtWaitForMultipleObjects call costs nothing when unsignalled. */
-void __fd_wait_or_delay(__plat_handle_t *console_handles, int ncons, long long wait_ticks, int infinite) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+long long __fd_wait_deadline(long long ticks)
 {
-	__plat_handle_t handles[FD_SETSIZE + 1];
-	__plat_handle_t sigev = __sig_delivery_event();
-	int n = 0, i;
+	long long now;
+	if (!ticks) return 0;
+	now = __plat_now_100ns();
+	return ticks > LLONG_MAX - now ? LLONG_MAX : now + ticks;
+}
 
-	/* console_handles[] holds the descriptors' own handles; what is
-	 * actually waitable for a console read may be something else
-	 * entirely once this library runs that console's line discipline
-	 * (plat_select.h's __plat_console_wait()). */
-	for (i = 0; i < ncons; i++) handles[n++] = __plat_console_wait(console_handles[i]);
-	if (sigev) handles[n++] = sigev;
+long long __fd_wait_remaining(long long deadline)
+{
+	long long now;
+	if (!deadline) return 0;
+	now = __plat_now_100ns();
+	return now < deadline ? deadline - now : 0;
+}
 
-	if (n > 0) {
-		__plat_wait_multiple(handles, n, wait_ticks, infinite);
-		return;
+void __fd_wait_or_delay(__plat_handle_t *console_handles, int ncons,
+                        long long ticks, int infinite, int have_poll)
+{
+	__plat_handle_t event = __sig_current_wait_event();
+	int timed = !infinite || have_poll || !event;
+
+	if ((have_poll || !event) && (infinite || ticks > __FD_POLL_INTERVAL_TICKS))
+		ticks = __FD_POLL_INTERVAL_TICKS;
+	/* Backends may convert relative ticks to nanoseconds. */
+	if (ticks > LLONG_MAX / 100) ticks = LLONG_MAX / 100;
+
+	if (ncons) {
+		__plat_handle_t handles[FD_SETSIZE + 1];
+		int n = 0, i;
+		LARGE_INTEGER zero = 0;
+
+		/* Keep the signal event in the native set if its backend must
+		 * truncate the consoles and rely on periodic readiness probes. */
+		if (event) handles[n++] = event;
+		for (i = 0; i < ncons; i++) handles[n++] = __plat_console_wait(console_handles[i]);
+		__plat_wait_multiple(handles, n, ticks, !timed);
+		/* POSIX descriptor waits only peek at readiness. Consume the
+		 * private notification before the caller's next pending scan. */
+		if (event) __sig_wait_delivery(&zero);
+	} else {
+		LARGE_INTEGER timeout = -ticks;
+		__sig_wait_delivery(timed ? &timeout : NULL);
 	}
-	__plat_delay(wait_ticks, infinite);
+
 }
 
 /* One poll pass: build fresh output sets from the (unchanging) snapshot
@@ -210,7 +218,7 @@ void __fd_wait_or_delay(__plat_handle_t *console_handles, int ncons, long long w
  * left in console_h/console_fd for the caller to wait on. *have_poll
  * is set when a requested pipe or socket is still outstanding -- since
  * neither has a waitable NT object, the caller must cap its sleep at
- * POLL_INTERVAL_TICKS rather than wait the full timeout. */
+ * __FD_POLL_INTERVAL_TICKS rather than wait the full timeout. */
 /* in_r/in_w/in_e are deliberately not nonnull: rfds/wfds/efds are
  * genuinely optional per POSIX, and each is only touched behind its
  * own `in_r &&` guard. console_h/console_fd aren't required either,
@@ -274,19 +282,15 @@ static int poll_pass(int nfds, const fd_set *in_r, const fd_set *in_w, const fd_
 }
 
 /* The shared core: nfds/timeout range validation is the caller's job;
- * EBADF is checked here, once, before the first poll pass. *remaining
- * is the timeout budget in 100ns ticks, ignored when infinite is set. */
-static int select_core(int nfds, fd_set *rfds, fd_set *wfds, fd_set *efds, long long *remaining, int infinite)
+ * EBADF is checked here, once, before the first poll pass. Timeout is
+ * the initial budget in 100ns ticks, ignored when infinite is set. */
+static int select_core(int nfds, fd_set *rfds, fd_set *wfds, fd_set *efds, long long timeout, int infinite, unsigned long caught)
 {
 	fd_set in_r, in_w, in_e, out_r, out_w;
 	__plat_handle_t console_h[FD_SETSIZE];
 	int console_fd[FD_SETSIZE];
 	int d, total, have_poll, ncons;
-	/* __sig_caught_count() only advances when a signal-catching
-	 * function actually runs, never for SIG_IGN or a still-pending
-	 * blocked signal -- see file banner's EINTR note. */
-	unsigned long sig_start = __sig_caught_count();
-
+	long long deadline = __fd_wait_deadline(timeout);
 	FD_ZERO(&in_r); FD_ZERO(&in_w); FD_ZERO(&in_e);
 	if (rfds) in_r = *rfds;
 	if (wfds) in_w = *wfds;
@@ -298,51 +302,18 @@ static int select_core(int nfds, fd_set *rfds, fd_set *wfds, fd_set *efds, long 
 		}
 	}
 
+	if (infinite || timeout) __sig_prepare_wait();
 	for (;;) {
+		long long remaining;
 		__sig_drain_pending();
-		if (__sig_caught_count() != sig_start) { errno = EINTR; return -1; }
+		if (__sig_thread_caught_count() != caught) { errno = EINTR; return -1; }
 		total = poll_pass(nfds, rfds ? &in_r : 0, wfds ? &in_w : 0, efds ? &in_e : 0,
 		                   &out_r, &out_w, &have_poll, console_h, console_fd, &ncons);
 		if (total > 0) break;
-		if (!infinite && *remaining == 0) break;  /* "to effect a poll": return promptly, nothing ready */
+		remaining = __fd_wait_remaining(deadline);
+		if (!infinite && !remaining) break;
 
-		{
-			long long wait_ticks;
-			int wait_infinite;
-			long long before, after;
-
-			if (infinite) {
-				wait_infinite = !have_poll;
-				wait_ticks = have_poll ? POLL_INTERVAL_TICKS : 0;
-			} else {
-				wait_infinite = 0;
-				wait_ticks = have_poll && *remaining > POLL_INTERVAL_TICKS ? POLL_INTERVAL_TICKS : *remaining;
-			}
-			/* Real elapsed time, not wait_ticks: __fd_wait_or_delay()
-			 * can return early, woken by sigdelivery.c's wake_event
-			 * for a blocked/ignored signal. Charging the full
-			 * wait_ticks regardless would let a spurious wakeup
-			 * exhaust the whole timeout budget in one step. */
-			if (!infinite) before = __plat_now_100ns();
-			__fd_wait_or_delay(console_h, ncons, wait_ticks, wait_infinite);
-			if (!infinite) {
-				long long elapsed;
-				after = __plat_now_100ns();
-				elapsed = after - before;
-				if (elapsed < 0) elapsed = 0;
-				if (elapsed > *remaining) elapsed = *remaining;
-				*remaining -= elapsed;
-			}
-		}
-
-		/* __fd_wait_or_delay() also waits on sigdelivery.c's
-		 * wake_event, so a cross-process signal wakes this promptly.
-		 * The empty lock/unlock rendezvous with the publishing
-		 * thread before the drain runs any eligible handler here. */
-		__sig_lock();
-		__sig_unlock();
-		__sig_drain_pending();
-		if (__sig_caught_count() != sig_start) { errno = EINTR; return -1; }
+		__fd_wait_or_delay(console_h, ncons, remaining, infinite, have_poll);
 	}
 
 	if (rfds) *rfds = out_r;
@@ -366,7 +337,8 @@ int select(int nfds, fd_set *__restrict rfds, fd_set *__restrict wfds, fd_set *_
 		remaining = 0;
 		infinite = 1;
 	}
-	return select_core(nfds, rfds, wfds, efds, &remaining, infinite);
+	return select_core(nfds, rfds, wfds, efds, remaining, infinite,
+	                   __sig_thread_caught_count());
 }
 
 int pselect(int nfds, fd_set *__restrict rfds, fd_set *__restrict wfds, fd_set *__restrict efds,
@@ -374,6 +346,7 @@ int pselect(int nfds, fd_set *__restrict rfds, fd_set *__restrict wfds, fd_set *
 {
 	long long remaining;
 	int infinite, r;
+	unsigned long caught;
 	sigset_t omask;
 
 	if (nfds < 0 || nfds > FD_SETSIZE) { errno = EINVAL; return -1; }
@@ -386,9 +359,14 @@ int pselect(int nfds, fd_set *__restrict rfds, fd_set *__restrict wfds, fd_set *
 		infinite = 1;
 	}
 
+	caught = __sig_thread_caught_count();
 	if (sigmask) sigprocmask(SIG_SETMASK, sigmask, &omask);
-	r = select_core(nfds, rfds, wfds, efds, &remaining, infinite);
-	if (sigmask) sigprocmask(SIG_SETMASK, &omask, 0);
+	r = select_core(nfds, rfds, wfds, efds, remaining, infinite, caught);
+	if (sigmask) {
+		int saved_errno = errno;
+		sigprocmask(SIG_SETMASK, &omask, 0);
+		errno = saved_errno;
+	}
 	return r;
 }
 

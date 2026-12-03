@@ -102,6 +102,7 @@ void __pthread_run_specific_destructors(struct __pthread *self) { (void)self; }
 /* pthread_create()'s own path (__pthread_adopt_current()), unreached by
  * this test, which spawns workers via __plat_thread_spawn() directly. */
 void __sig_current_mask_install(const sigset_t *mask) { (void)mask; }
+void __sig_wait_thread_exit(void) {}
 
 /* src/thread/pthread_cancel.c is linked here for real now (pthread.c's
  * pthread_join() calls its __pthread_testcancel()), so

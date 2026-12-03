@@ -93,6 +93,33 @@ __plat_handle_t __plat_sigevent_create(int initially_signalled)
 	return __darwin_box(kq);
 }
 
+__plat_handle_t __plat_sigwait_event_create(void)
+{
+	struct dw_kevent ev;
+	int kq = __k_kqueue();
+	if (kq < 0) return __PLAT_HANDLE_NULL;
+	__k_fcntl(kq, DW_F_SETFD, DW_FD_CLOEXEC);
+	kq = move_high(kq);
+	if (kq < 3) {
+		__k_close(kq);
+		return __PLAT_HANDLE_NULL;
+	}
+	memset(&ev, 0, sizeof ev);
+	ev.ident = 1;
+	ev.filter = DW_EVFILT_USER;
+	ev.flags = DW_EV_ADD | DW_EV_CLEAR;
+	if (__k_kevent(kq, &ev, 1, 0, 0, 0) < 0) {
+		__k_close(kq);
+		return __PLAT_HANDLE_NULL;
+	}
+	return __darwin_box(kq);
+}
+
+void __plat_sigwait_event_close(__plat_handle_t event)
+{
+	__k_close(__darwin_unbox(event));
+}
+
 /* Called from signal handlers: one kevent(2), nothing else. */
 int __plat_sigevent_set(__plat_handle_t ev)
 {

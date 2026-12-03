@@ -83,7 +83,9 @@ void __plat_wait_multiple(const __plat_handle_t *handles, int nhandles, long lon
 		pfds[i].events = DW_POLLIN;
 		pfds[i].revents = 0;
 	}
-	__k_poll(pfds, (unsigned)n, infinite ? -1 : poll_ms(wait_ticks));
+	if (!__darwin_run_apcs())
+		__k_poll(pfds, (unsigned)n, infinite ? -1 : poll_ms(wait_ticks));
+	__darwin_run_apcs();
 }
 
 void __plat_delay(long long wait_ticks, int infinite)
