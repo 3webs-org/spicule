@@ -1515,10 +1515,86 @@ static void test_locale_is_thread_local(void)
 }
 #endif
 
+#if !SPICULE_TEST_POLICY_PROBE
+#include <semaphore.h>
+
+struct stream_contender {
+	FILE *stream;
+	sem_t attempted;
+	int competing_try;
+	int formatted;
+};
+
+static void *write_contended_stream(void *arg)
+{
+	struct stream_contender *test = arg;
+	test->competing_try = ftrylockfile(test->stream);
+	if (!test->competing_try) funlockfile(test->stream);
+	if (sem_post(&test->attempted) != 0) return arg;
+	test->formatted = fprintf(test->stream, "%s:%d\n", "worker", 23);
+	return NULL;
+}
+
+static void test_stdio_stream_lock(void)
+{
+	char *text = NULL;
+	size_t size = 0;
+	struct stream_contender test;
+	pthread_t worker;
+	void *result = NULL;
+	int started;
+
+	test.stream = open_memstream(&text, &size);
+	test.formatted = -1;
+	CHECK(test.stream != NULL);
+	if (!test.stream) return;
+	if (sem_init(&test.attempted, 0, 0) != 0) {
+		CHECK(0);
+		CHECK(fclose(test.stream) == 0);
+		free(text);
+		return;
+	}
+
+	flockfile(test.stream);
+	CHECK(ftrylockfile(test.stream) == 0);
+	funlockfile(test.stream);
+	started = pthread_create(&worker, NULL, write_contended_stream, &test);
+	CHECK(started == 0);
+	if (started == 0) {
+		struct timespec deadline;
+		int waited;
+		waited = clock_gettime(CLOCK_REALTIME, &deadline);
+		if (!waited) {
+			deadline.tv_sec += 3;
+			do {
+				waited = sem_timedwait(&test.attempted, &deadline);
+			} while (waited && errno == EINTR);
+		}
+		CHECK(waited == 0);
+		if (waited == 0) CHECK(test.competing_try != 0);
+		CHECK(fprintf(test.stream, "%s:%d\n", "owner", 42) == 9);
+	}
+	funlockfile(test.stream);
+	if (started == 0) {
+		CHECK(pthread_join(worker, &result) == 0);
+		CHECK(result == NULL);
+		CHECK(test.formatted == 10);
+	}
+	CHECK(sem_destroy(&test.attempted) == 0);
+	CHECK(fclose(test.stream) == 0);
+	if (started == 0) {
+		CHECK(size == 19);
+		CHECK(text && strcmp(text, "owner:42\nworker:23\n") == 0);
+	}
+	free(text);
+}
+#endif
+
 int main(void)
 {
 	/* tools/test-policy.py runs each fenced case separately. */
 #if !SPICULE_TEST_POLICY_PROBE
+	test_stdio_stream_lock();
 	test_locale_is_thread_local();
 	test_mutex_realtime_deadline();
 	test_cond_deadline(CLOCK_REALTIME);

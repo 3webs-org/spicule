@@ -20,8 +20,10 @@
 #include <unistd.h>
 #include <errno.h>
 #include "stdio_impl.h"
+#include "plat_thread.h"
 
-FILE *__stdio_files;
+static FILE *stdio_files;
+static volatile int stdio_list_lock;
 
 static unsigned char stdin_buf[BUFSIZ], stdout_buf[BUFSIZ];
 
@@ -32,6 +34,241 @@ static FILE stderr_f = { .fd = 2, .bufmode = _IONBF, .writable = 1, .no_close = 
 FILE *const stdin = &stdin_f;
 FILE *const stdout = &stdout_f;
 FILE *const stderr = &stderr_f;
+
+/* The PE build uses TinyCC, which does not provide the GCC atomic
+ * builtins. Use the same 32-bit primitives as the pthread locks. */
+static int atomic_compare(volatile int *address, int expected, int desired)
+{
+#if defined(__i386__) || defined(__x86_64__)
+	int previous;
+	__asm__ __volatile__("lock; cmpxchgl %2, %1"
+	    : "=a"(previous), "+m"(*address)
+	    : "r"(desired), "0"(expected) : "memory");
+	return previous;
+#elif defined(__aarch64__) && defined(_WIN32)
+	extern int __spicule_aarch64_cas32(volatile int *, int, int);
+	return __spicule_aarch64_cas32(address, expected, desired);
+#else
+	__atomic_compare_exchange_n(address, &expected, desired, 0,
+	    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+	return expected;
+#endif
+}
+
+static int atomic_add(volatile int *address, int change)
+{
+#if defined(__i386__) || defined(__x86_64__)
+	__asm__ __volatile__("lock; xaddl %0, %1"
+	    : "+r"(change), "+m"(*address) : : "memory");
+	return change;
+#elif defined(__aarch64__) && defined(_WIN32)
+	extern int __spicule_aarch64_xadd32(volatile int *, int);
+	return __spicule_aarch64_xadd32(address, change);
+#else
+	return __atomic_fetch_add(address, change, __ATOMIC_SEQ_CST);
+#endif
+}
+
+static int atomic_word(volatile int *address)
+{
+#if defined(__i386__) || defined(__x86_64__)
+	int value;
+	/* An aligned x86 word load is indivisible. The memory clobber also
+	 * stops the compiler from moving surrounding operations across it. */
+	__asm__ __volatile__("movl %1, %0" : "=r"(value) : "m"(*address) : "memory");
+	return value;
+#elif defined(__aarch64__) && defined(_WIN32)
+	return atomic_compare(address, 0, 0);
+#else
+	return __atomic_load_n(address, __ATOMIC_SEQ_CST);
+#endif
+}
+
+static int try_list_lock(void)
+{
+	return atomic_compare(&stdio_list_lock, 0, 1) == 0;
+}
+
+static void lock_list(void)
+{
+	while (!try_list_lock())
+		__plat_shared_word_wait(&stdio_list_lock, 1, 100000);
+}
+
+static void unlock_list(void)
+{
+	(void)atomic_compare(&stdio_list_lock, 1, 0);
+	__plat_shared_word_wake(&stdio_list_lock, 0);
+}
+
+void __stdio_register(FILE *f)
+{
+	__pthread_cancel_defer_enter();
+	lock_list();
+	f->next = stdio_files;
+	f->list_closing = 0;
+	stdio_files = f;
+	unlock_list();
+	__pthread_cancel_defer_leave();
+}
+
+/* A closing stream stays linked until traversal pins are dropped, so
+ * a traversal can safely pin its successor before releasing it. No
+ * list lock is held while obtaining a FILE lock or doing I/O. */
+static void unlink_stream(FILE *f)
+{
+	FILE **link;
+	for (;;) {
+		int pins;
+		lock_list();
+		(void)atomic_compare(&f->list_closing, 0, 1);
+		pins = f->list_pins;
+		if (!pins) break;
+		if (atomic_word(&f->lock_waiters))
+			__plat_shared_word_wake(&f->lock_owner, 1);
+		unlock_list();
+		__plat_shared_word_wait(&f->list_pins, pins, 100000);
+	}
+	for (link = &stdio_files; *link; link = &(*link)->next) {
+		if (*link == f) {
+			*link = f->next;
+			break;
+		}
+	}
+	unlock_list();
+}
+
+static void unpin_stream(FILE *f)
+{
+	if (--f->list_pins == 0 && f->list_closing)
+		__plat_shared_word_wake(&f->list_pins, 1);
+}
+
+static FILE *pin_next(FILE *previous, int terminating)
+{
+	FILE *next;
+	if (terminating) {
+		/* If a sibling owns the list, termination still proceeds. A
+		 * retained pin needs no cleanup when the process is dying. */
+		if (!try_list_lock()) return NULL;
+	} else {
+		lock_list();
+	}
+	next = previous ? previous->next : stdio_files;
+	while (next && next->list_closing) next = next->next;
+	if (next) next->list_pins++;
+	if (previous) unpin_stream(previous);
+	unlock_list();
+	return next;
+}
+
+static void unpin_on_cancel(void *stream)
+{
+	lock_list();
+	unpin_stream(stream);
+	unlock_list();
+}
+
+static int flush_exiting_stream(FILE *f)
+{
+	int result = 0;
+	/* A fatal signal can interrupt another thread's stream operation.
+	 * Waiting for that owner would hang a process already exiting. */
+	if (atomic_word(&f->lock_owner) == 0 &&
+	    ftrylockfile(f) == 0) {
+		result = __fflush_locked(f);
+		funlockfile(f);
+	}
+	return result;
+}
+
+static void wait_stream_unlock(FILE *f, int closing_can_wake)
+{
+	int owner;
+	(void)atomic_add(&f->lock_waiters, 1);
+	owner = atomic_word(&f->lock_owner);
+	if (owner && (!closing_can_wake ||
+	    !atomic_word(&f->list_closing)))
+		__plat_shared_word_wait(&f->lock_owner, owner, 100000);
+	(void)atomic_add(&f->lock_waiters, -1);
+}
+
+/* A closer may already own this FILE through an explicit flockfile().
+ * Let it proceed with close when it marks the stream unavailable rather
+ * than keeping its pinned traversal blocked on the same owner. */
+static int flush_pinned_stream(FILE *f)
+{
+	int result;
+	for (;;) {
+		if (atomic_word(&f->list_closing)) return 0;
+		if (!ftrylockfile(f)) break;
+		wait_stream_unlock(f, 1);
+	}
+	STDIO_CLEANUP_PUSH(__stdio_unlock, f);
+	__pthread_cancel_defer_leave();
+	result = __fflush_locked(f);
+	__pthread_cancel_defer_enter();
+	STDIO_CLEANUP_POP(1);
+	return result;
+}
+
+int __stdio_flush_all(int include_stdin)
+{
+	FILE *f;
+	int result = 0;
+	if (include_stdin && fflush(stdin) < 0) result = EOF;
+	if (fflush(stdout) < 0) result = EOF;
+	if (fflush(stderr) < 0) result = EOF;
+
+	__pthread_cancel_defer_enter();
+	for (f = pin_next(NULL, 0); f; f = pin_next(f, 0)) {
+		STDIO_CLEANUP_PUSH(unpin_on_cancel, f);
+		if (flush_pinned_stream(f) < 0) result = EOF;
+		STDIO_CLEANUP_POP(0);
+	}
+	__pthread_cancel_defer_leave();
+	return result;
+}
+
+/* Hold only the list lock across the clone so the copied links and
+ * traversal counts are coherent. A child has no sibling walkers or
+ * stream owners, and its kernel thread ID may differ from the parent. */
+void __stdio_fork_prepare(void)
+{
+	__pthread_cancel_defer_enter();
+	lock_list();
+}
+
+void __stdio_fork_parent(void)
+{
+	unlock_list();
+	__pthread_cancel_defer_leave();
+}
+
+static void reset_stream_owner(FILE *f, int parent_tid, int child_tid)
+{
+	f->lock_waiters = 0;
+	if (f->lock_owner == parent_tid) f->lock_owner = child_tid;
+	else {
+		f->lock_owner = 0;
+		f->lock_depth = 0;
+	}
+}
+
+void __stdio_fork_child(int parent_tid)
+{
+	FILE *f;
+	int child_tid = gettid();
+	stdio_list_lock = 0;
+	for (f = stdio_files; f; f = f->next) {
+		f->list_pins = 0;
+		f->list_closing = 0;
+		reset_stream_owner(f, parent_tid, child_tid);
+	}
+	reset_stream_owner(stdin, parent_tid, child_tid);
+	reset_stream_owner(stdout, parent_tid, child_tid);
+	reset_stream_owner(stderr, parent_tid, child_tid);
+}
 
 /* fopen's mode string turned into open()'s flags.  "b" is accepted and
  * ignored (everything here is binary already); "x" (C11) maps to O_EXCL. */
@@ -77,22 +314,23 @@ FILE *__file_new(int fd, int flags) // NOLINT(bugprone-easily-swappable-paramete
 	case O_RDWR: f->readable = f->writable = 1; break;
 	}
 	f->bufmode = isatty(fd) ? _IOLBF : _IOFBF;
-	f->next = __stdio_files;
-	__stdio_files = f;
+	__stdio_register(f);
 	return f;
 }
 
-void __file_free(FILE *f)
+static void free_stream_buffers(FILE *f)
 {
-	FILE **pp;
-	for (pp = &__stdio_files; *pp; pp = &(*pp)->next) {
-		if (*pp == f) { *pp = f->next; break; }
-	}
 	/* buf/mem_buf are separate heap_allocated buffers, not the FILE
 	 * struct itself; releasing f's own file_stream_open token is each
 	 * caller's own following __free(f) call (see stdio_impl.h). */
 	if (f->buf && !f->user_buf) free(f->buf);
 	if (f->is_mem && f->mem_owned && f->mem_buf) free(f->mem_buf);
+}
+
+void __file_free(FILE *f)
+{
+	unlink_stream(f);
+	free_stream_buffers(f);
 }
 
 withtok(file_stream_open)
@@ -135,13 +373,13 @@ FILE *fdopen(int fd, const char *mode)
 	return f;
 }
 
-FILE *freopen(const char *__restrict path, const char *__restrict mode, FILE *__restrict f) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+static FILE *reopen_stream(const char *path, const char *mode, FILE *f, int *discard)
 {
 	int flags = __fmodeflags(mode);
 	int fd, oldfd;
 
 	if (flags < 0) return 0;
-	(void)fflush(f);
+	(void)__fflush_locked(f);
 	oldfd = f->fd;
 
 	if (path) {
@@ -152,12 +390,12 @@ FILE *freopen(const char *__restrict path, const char *__restrict mode, FILE *__
 			(void)close(oldfd);
 		}
 		fd = open(path, flags, 0666);
-		if (fd < 0) { __file_free(f); __free(f); return 0; }
+		if (fd < 0) { *discard = 1; return 0; }
 		f->fd = fd;
 	} else {
 		/* Reopening the same file with a new mode: just re-derive flags.
 		 * f->fd already is oldfd, so there is nothing to reassign. */
-		if (oldfd < 0) { __file_free(f); __free(f); return 0; }
+		if (oldfd < 0) { *discard = 1; return 0; }
 	}
 
 	f->readable = f->writable = 0;
@@ -181,12 +419,35 @@ FILE *freopen(const char *__restrict path, const char *__restrict mode, FILE *__
 	return f;
 }
 
+FILE *freopen(const char *__restrict path, const char *__restrict mode, FILE *__restrict f) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+{
+	FILE *result;
+	int discard = 0;
+	__pthread_cancel_defer_enter();
+	flockfile(f);
+	STDIO_CLEANUP_PUSH(__stdio_unlock, f);
+	result = reopen_stream(path, mode, f, &discard);
+	STDIO_CLEANUP_POP(1);
+	if (discard && !f->no_close) {
+		__file_free(f);
+		__free(f);
+	}
+	__pthread_cancel_defer_leave();
+	return result;
+}
+
 int fclose(FILE *f consume(file_stream_open))
 {
-	int r = fflush(f);
+	int r;
+	__pthread_cancel_defer_enter();
+	if (!f->no_close) unlink_stream(f);
+	flockfile(f);
+	STDIO_CLEANUP_PUSH(__stdio_unlock, f);
+	r = __fflush_locked(f) < 0 ? EOF : 0;
 	if (!f->is_mem && !f->no_close && f->fd >= 0) {
 		if (close(f->fd) < 0) r = EOF;
 	}
+	STDIO_CLEANUP_POP(0);
 	if (f->no_close) {
 		/* stdin/stdout/stderr are never freed; just reset them.
 		 *
@@ -211,29 +472,74 @@ int fclose(FILE *f consume(file_stream_open))
 		 * fopen()/fclose() pairing across the tree as a leak instead. */
 		f->rpos = f->rend = f->wpos = 0;
 		f->nunget = 0;
+		funlockfile(f);
+		__pthread_cancel_defer_leave();
 		return r;
 	}
-	__file_free(f);
+	funlockfile(f);
+	free_stream_buffers(f);
 	__free(f);
+	__pthread_cancel_defer_leave();
 	return r;
 }
 
-int fileno(FILE *f)
+static int fileno_unlocked(FILE *f)
 {
 	if (f->is_mem || f->fd < 0) { errno = EBADF; return -1; }
 	return f->fd;
 }
 
-int feof(FILE *f) { return f->eof != 0; }
-int ferror(FILE *f) { return f->err != 0; }
-void clearerr(FILE *f) { f->eof = f->err = 0; }
+int fileno(FILE *f)
+{
+	STDIO_LOCKED_RETURN(int, f, fileno_unlocked(f));
+}
 
-/* flockfile/funlockfile: there is no threading here (libpthread.a is an
- * empty placeholder archive), so a FILE needs no real lock -- these exist
- * only so that programs written against a threaded libc still link. */
-void flockfile(FILE *f) { (void)f; }
-int ftrylockfile(FILE *f) { (void)f; return 0; }
-void funlockfile(FILE *f) { (void)f; }
+int feof(FILE *f) { STDIO_LOCKED_RETURN(int, f, f->eof != 0); }
+int ferror(FILE *f) { STDIO_LOCKED_RETURN(int, f, f->err != 0); }
+void clearerr(FILE *f)
+{
+	STDIO_LOCKED_BEGIN(f);
+	f->eof = f->err = 0;
+	STDIO_LOCKED_END();
+}
+
+static int try_stream_lock(FILE *f, int tid)
+{
+	int owner = atomic_word(&f->lock_owner);
+	if (owner == tid) {
+		f->lock_depth++;
+		return 0;
+	}
+	if (owner || atomic_compare(&f->lock_owner, 0, tid) != 0)
+		return 1;
+	f->lock_depth = 1;
+	return 0;
+}
+
+void flockfile(FILE *f)
+{
+	int tid = gettid();
+	while (try_stream_lock(f, tid)) wait_stream_unlock(f, 0);
+}
+
+int ftrylockfile(FILE *f)
+{
+	return try_stream_lock(f, gettid());
+}
+
+void funlockfile(FILE *f)
+{
+	if (--f->lock_depth == 0) {
+		(void)atomic_compare(&f->lock_owner, gettid(), 0);
+		if (atomic_word(&f->lock_waiters))
+			__plat_shared_word_wake(&f->lock_owner, 0);
+	}
+}
+
+void __stdio_unlock(void *stream)
+{
+	funlockfile(stream);
+}
 
 /* exit() calls this to flush and close everything still open.
  *
@@ -247,18 +553,13 @@ void funlockfile(FILE *f) { (void)f; }
  * not per-FILE, since a second entry has nothing new to flush that the
  * first isn't already inside of; this deliberately leaves later streams
  * unflushed on that path, which is still closer to POSIX than the crash. */
+static int exiting;
+
 void __stdio_exit(void)
 {
-	static int in_progress;
-	FILE *f;
 
-	if (in_progress) return;
-	in_progress = 1;
-
-	(void)fflush(stdout);
-	(void)fflush(stderr);
-	for (f = __stdio_files; f; f = f->next)
-		(void)fflush(f);
+	if (atomic_compare(&exiting, 0, 1)) return;
+	(void)__stdio_flush_all(0);
 	/* Buffers are not freed and fds not closed: the process is about to
 	 * end and NtTerminateProcess reclaims everything at once. Flushing
 	 * is the only observable effect that matters. */
@@ -267,6 +568,18 @@ void __stdio_exit(void)
 	 * every caller is on its way to __exit_internal().  Clearing it would only
 	 * re-arm the recursion for a second fatal signal arriving during the
 	 * same shutdown. */
+}
+
+/* SIGABRT can interrupt a thread holding a stream or list lock.
+ * Preserve the usual flush when locks are available. */
+void __stdio_abort(void)
+{
+	FILE *f;
+	if (atomic_compare(&exiting, 0, 1)) return;
+	(void)flush_exiting_stream(stdout);
+	(void)flush_exiting_stream(stderr);
+	for (f = pin_next(NULL, 1); f; f = pin_next(f, 1))
+		(void)flush_exiting_stream(f);
 }
 
 // NOLINTEND(misc-include-cleaner)

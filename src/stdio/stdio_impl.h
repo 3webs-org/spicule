@@ -22,11 +22,15 @@
 #define _SPICULE_STDIO_IMPL_H
 
 #include <stdio.h>
+#include <pthread.h>
 #include <sys/types.h>
 #include <wchar.h>
 #include "libc.h"
 
 struct _IO_FILE {
+	volatile int lock_owner;
+	int lock_waiters;
+	unsigned lock_depth;
 	int fd;                 /* -1 for a memory-backed FILE */
 	unsigned char eof;
 	unsigned char err;
@@ -76,6 +80,8 @@ struct _IO_FILE {
 
 	pid_t pid;               /* >0 if popen()ed: pclose waits for it */
 
+	volatile int list_pins;
+	int list_closing;
 	struct _IO_FILE *next;   /* every open FILE, for __stdio_exit */
 };
 
@@ -134,8 +140,40 @@ long long __file_seek(FILE *f, long long off, int whence) __attribute__((nonnull
  * src/stdio/wide.c's getwc_core()). */
 wint_t __fgetwc_n(FILE *f, int *nbytes) __attribute__((nonnull(1)));
 
-/* The list of every FILE currently open, for __stdio_exit. */
-extern FILE *__stdio_files;
+/* Cancellation between locking and publishing the cleanup frame (or
+ * popping it and unlocking) must never strand a stream lock.  The I/O
+ * itself remains cancellable.  Use this at a call boundary, with the
+ * FILE argument already evaluated and any aliases routed to that boundary. */
+void __stdio_unlock(void *stream);
+void __pthread_cleanup_push_current(struct __pthread_cleanup *);
+void __pthread_cleanup_pop_current(struct __pthread_cleanup *);
+#define STDIO_CLEANUP_PUSH(routine, argument) do { \
+	struct __pthread_cleanup cleanup = { (routine), (argument), NULL }; \
+	__pthread_cleanup_push_current(&cleanup)
+#define STDIO_CLEANUP_POP(execute) \
+	__pthread_cleanup_pop_current(&cleanup); \
+	if (execute) cleanup.__routine(cleanup.__argument); \
+} while (0)
+#define STDIO_LOCKED_BEGIN(stream) \
+	__pthread_cancel_defer_enter(); \
+	flockfile(stream); \
+	STDIO_CLEANUP_PUSH(__stdio_unlock, stream); \
+	__pthread_cancel_defer_leave()
+#define STDIO_LOCKED_END() \
+	__pthread_cancel_defer_enter(); \
+	STDIO_CLEANUP_POP(1); \
+	__pthread_cancel_defer_leave()
+#define STDIO_LOCKED_RETURN(type, stream, call) do { \
+	type result; \
+	STDIO_LOCKED_BEGIN(stream); \
+	result = (call); \
+	STDIO_LOCKED_END(); \
+	return result; \
+} while (0)
+
+/* Register a dynamic stream once all fields needed by fflush are ready. */
+void __stdio_register(FILE *f);
+int __stdio_flush_all(int include_stdin);
 
 /* The core formatter/parser every printf/scanf variant calls into.
  * __vfprintf/__vfwprintf both dereference f unconditionally

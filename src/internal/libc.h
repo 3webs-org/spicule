@@ -939,6 +939,10 @@ static inline long long __duration_ticks(long long seconds, long nseconds)
 int __alertable_delay(long long ticks, long long *left, const char *operation);
 
 /* ---- stdio internals --------------------------------------------------- */
+void __stdio_fork_prepare(void);
+void __stdio_fork_parent(void);
+void __stdio_fork_child(int parent_tid);
+void __stdio_abort(void);
 void __stdio_exit(void);                     /* flush everything at exit */
 
 /* ---- exit -------------------------------------------------------------- */

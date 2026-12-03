@@ -2409,42 +2409,9 @@ static void test_ctermid(void)
  * success and non-zero to indicate that the lock cannot be acquired."
  * ERRORS: "No errors are defined."
  *
- * N/A, with the mechanism named, for every clause that distinguishes a
- * real lock from a no-op -- the suspension rule, the "a single thread
- * owns" rule, and ftrylockfile()'s non-zero return.  spicule has no
- * threads at all: there is no <pthread.h> in include/ (POSIX-GAP-
- * ACCOUNTING.md lists all 102 pthread interfaces as Absent), and
- * lib/libpthread.a is an 8-byte empty archive -- the "!<arch>\n"
- * magic and nothing else -- built purely so that `-lpthread` links.
- * With exactly one thread of control, the lock count can only ever be
- * incremented by its owner, so the "Otherwise, the calling thread shall
- * be suspended" branch is unreachable, ftrylockfile() can never fail,
- * and src/stdio/file.c's no-ops are indistinguishable from a correct
- * recursive mutex by any conforming program.  That is N/A by mechanism,
- * not UNIMPL: nothing was declined, the distinguishing observation does
- * not exist on this platform.
- *
- * What remains and is asserted: ftrylockfile()'s success return, that
- * nesting is permitted, and that the intervening stdio calls the page
- * requires to work inside a held lock ("All functions that reference
- * (FILE *) objects, except those with names ending in _unlocked, shall
- * behave as if they use flockfile() and funlockfile() internally")
- * really do -- a no-op that had accidentally become a self-deadlocking
- * real lock would hang exactly here, and a hang is a CI job timeout
- * rather than a clean failure.
- *
- * EXPIRY CONDITION, written down because this N/A can stop being one.
- * Every clause marked N/A above is N/A *only* for as long as
- * lib/libpthread.a stays an empty archive and include/ has no
- * <pthread.h>.  This is a no-op that is correct today and would be
- * wrong the day a second thread of control exists.  If <pthread.h>
- * ever lands, all of those clauses become reachable at once and
- * src/stdio/file.c's three functions become BUGs without a single line
- * of them changing -- which is exactly the kind of regression nobody
- * goes looking for, because no diff introduces it.  Whoever adds
- * threading to this libc has to come back here.  The same condition is
- * recorded in test/POSIX-COVERAGE.md's group K rows, so it is not
- * carried by this comment alone. */
+ * This case checks recursive ownership and verifies that ordinary
+ * stream operations work inside an explicit lock. The two-thread
+ * contention and formatted-write test lives in test/posix-pthread.c. */
 static void test_flockfile_nesting(const char *name)
 {
 	FILE *f;

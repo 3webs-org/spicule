@@ -256,7 +256,10 @@ FILE *popen(const char *cmd, const char *mode) // NOLINT(bugprone-easily-swappab
 int pclose(FILE *f consume(piped_stream_open))
 {
 	int status;
-	pid_t pid = f->pid;
+	pid_t pid;
+	STDIO_LOCKED_BEGIN(f);
+	pid = f->pid;
+	STDIO_LOCKED_END();
 	(void)fclose(f);
 	if (pid < 0) { errno = ECHILD; return -1; }
 	if (waitpid(pid, &status, 0) < 0) return -1;
