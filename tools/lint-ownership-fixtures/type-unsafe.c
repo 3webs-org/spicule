@@ -82,6 +82,15 @@ void overwrite_live_linear_token(void)
 	inspect_owner(destination); /* ownership-expect: occupied-havoc */
 } /* ownership-expect: occupied-drop-unproven */
 
+void move_into_explicitly_unknown_destination(void)
+{
+	void *source withhandle(heap) withtok(heap_free) = make_owner();
+	void *destination withhandle(heap) withtok(heap_free) = make_owner();
+	destination = source; /* ownership-expect: occupied-destination */
+	void *replacement withhandle(heap) withtok(heap_free) = make_owner();
+	destination = replacement; /* ownership-expect-reason: ownership destination token state is not proven */
+} /* ownership-expect: unknown-drop-unproven */
+
 void copy_around_strict_linear_token(void)
 {
 	void *owner withhandle(strict) withtok(strict_once) withtok(strict_view) =

@@ -52,27 +52,10 @@ REGISTER_TRAIT_WITH_PROGRAMSTATE(LastCapableStream, const MemRegion *)
  * recognise as safe afterward. */
 REGISTER_MAP_WITH_PROGRAMSTATE(SavedErrnoVar, const MemRegion *, bool)
 
-/* Mirrors OwnershipChecker.cpp's own CarrierCapabilityKind/CarrierCapabilityMap
- * exactly (same four states, same "absent map entry reads as Absent, not
- * Unknown" convention), keyed by token family alone instead of by a
- * MemRegion/SymbolRef carrier: this checker is built as its own standalone
- * plugin (tools/lint.sh's stage_errno compiles only this .cpp, separately
- * from stage_ownership's OwnershipChecker.cpp), so it cannot literally
- * share OwnershipChecker.cpp's C++ definitions across that boundary -- the
- * same reason LockDisciplineChecker.cpp's familyId() re-derives, rather
- * than imports, OwnedConstructChecker::familyId()'s own logic. A
- * family-only key is exactly what errno_grounds below needs: whether
- * *some* call or assignment on this path could have set errno at all is a
- * fact about the path, not about any one call's return value or the
- * assignment's own MemRegion. */
-enum class CarrierCapabilityKind : unsigned char {
-  Unknown,
-  Absent,
-  Linear,
-  Duplicable
-};
+/* Keyed by family because errno_grounds is a path fact about the thread,
+ * independent of the call or assignment that established it. */
 REGISTER_MAP_WITH_PROGRAMSTATE(ThreadCapabilityMap, const IdentifierInfo *,
-                               CarrierCapabilityKind)
+                               spicule::algebra::TokenState)
 
 namespace {
 
@@ -81,6 +64,7 @@ using spicule::algebra::contains;
 using spicule::algebra::TokenEvent;
 using spicule::algebra::TokenOperation;
 using spicule::algebra::TokenState;
+using spicule::algebra::tokenStateOrAbsent;
 using spicule::algebra::TokenTransition;
 
 constexpr unsigned SlotDiagnosed = 0;
@@ -124,34 +108,7 @@ constexpr unsigned SlotPendingFailOnFalseDiagnosis = 3;
 
 static TokenState threadTokenState(ProgramStateRef State,
                                    const IdentifierInfo *Family) {
-  const CarrierCapabilityKind *Kind = State->get<ThreadCapabilityMap>(Family);
-  if (!Kind)
-    return TokenState::Absent;
-  switch (*Kind) {
-  case CarrierCapabilityKind::Unknown:
-    return TokenState::Unknown;
-  case CarrierCapabilityKind::Absent:
-    return TokenState::Absent;
-  case CarrierCapabilityKind::Linear:
-    return TokenState::Linear;
-  case CarrierCapabilityKind::Duplicable:
-    return TokenState::Duplicable;
-  }
-  return TokenState::Unknown;
-}
-
-static CarrierCapabilityKind fromTokenState(TokenState State) {
-  switch (State) {
-  case TokenState::Unknown:
-    return CarrierCapabilityKind::Unknown;
-  case TokenState::Absent:
-    return CarrierCapabilityKind::Absent;
-  case TokenState::Linear:
-    return CarrierCapabilityKind::Linear;
-  case TokenState::Duplicable:
-    return CarrierCapabilityKind::Duplicable;
-  }
-  return CarrierCapabilityKind::Unknown;
+  return tokenStateOrAbsent(State->get<ThreadCapabilityMap>(Family));
 }
 
 /* errno_grounds is granted Duplicable -- never consumed, never granted
@@ -168,8 +125,7 @@ static ProgramStateRef grantThreadDuplicable(ProgramStateRef State,
   TokenTransition Transition =
       applyTokenOperation(threadTokenState(State, Family),
                           TokenOperation::GrantDuplicable);
-  return State->set<ThreadCapabilityMap>(Family,
-                                         fromTokenState(Transition.After));
+  return State->set<ThreadCapabilityMap>(Family, Transition.After);
 }
 
 /* The TU-wide family this checker's one thread-scoped fact is filed under;
