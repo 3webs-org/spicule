@@ -2254,7 +2254,7 @@ stage_signals() {
 	# clang --analyze checker, so clang never predefines __clang_analyzer__
 	# here (see stage_totality's identical note) -- without
 	# -DSPICULE_OWNERSHIP_ANALYSIS, include/ownership.h's async_signal_safe
-	# annotation goes dark and asyncSafe() finds nothing on any callee.
+	# annotation goes dark and no callee has a proven safety token.
 	for fixture in tools/lint-signal-safety-fixtures/*.c; do
 		clang-18 -fsyntax-only -Xclang -load -Xclang "$plugin" \
 			-Xclang -add-plugin -Xclang spicule-signal-safety \
@@ -2262,6 +2262,51 @@ stage_signals() {
 			>> "$fixture_log" 2>&1 || any=1
 	done
 	tools/lint-signal-safety.py --fixtures "$fixture_log" || any=1
+	# Exercise strict registration discovery independently of the warning oracle.
+	strict_log=$builddir/signal-safety-strict.log
+	clang-18 -fsyntax-only -Xclang -load -Xclang "$plugin" \
+		-Xclang -add-plugin -Xclang spicule-signal-safety \
+		-Xclang -plugin-arg-spicule-signal-safety -Xclang expect-handler=safe_handler \
+		-DSPICULE_OWNERSHIP_ANALYSIS tools/lint-signal-safety-fixtures/safe.c \
+		> "$strict_log" 2>&1 || { cat "$strict_log"; any=1; }
+	if clang-18 -fsyntax-only -Xclang -load -Xclang "$plugin" \
+		-Xclang -add-plugin -Xclang spicule-signal-safety \
+		-Xclang -plugin-arg-spicule-signal-safety -Xclang expect-handler=handler \
+		tools/lint-signal-safety-fixtures/unresolved.c > "$strict_log" 2>&1 ||
+	   ! grep -Fq 'error: unresolved registered signal handler [spicule.SignalSafety]' "$strict_log"; then
+		note 'signal safety: expected an unresolved registration error'
+		cat "$strict_log"
+		any=1
+	fi
+
+	# Enroll clean LTP sources at the pinned revision. The ordinary source
+	# walk does not include submodules. Use the POSIX runner's NT x86-64
+	# header and feature-test settings, including its suite headers.
+	ltp_suite=third_party/ltp/testcases/open_posix_testsuite
+	ltp_log=$builddir/ltp.signal-safety.log
+	: > "$ltp_log"
+	if [ ! -f "$ltp_suite/include/posixtest.h" ]; then
+		note 'signal safety: initialize third_party/ltp before checking the pinned fixtures'
+		any=1
+	elif gen_alltypes x86_64; then
+		for case_name in 22-19 25-6; do
+			source=$ltp_suite/conformance/interfaces/sigaction/$case_name.c
+			clang-18 --target=x86_64-w64-mingw32 -fsyntax-only \
+				-std=c99 -nostdinc -fno-builtin -D_GNU_SOURCE -DSPICULE_OWNERSHIP_ANALYSIS \
+				-Iarch/x86_64 -Iarch/generic -I"$builddir/x86_64/include" \
+				-Iinclude -I"$ltp_suite/include" -I"$ltp_suite" \
+				-Xclang -load -Xclang "$plugin" \
+				-Xclang -add-plugin -Xclang spicule-signal-safety \
+				-Xclang -plugin-arg-spicule-signal-safety -Xclang expect-handler=handler \
+				"$source" >> "$ltp_log" 2>&1 || any=1
+		done
+		if ! tools/lint-signal-safety.py --fixtures "$fixture_log" "$ltp_log"; then
+			any=1
+		fi
+		if grep -q 'error:' "$ltp_log"; then cat "$ltp_log"; fi
+	else
+		any=1
+	fi
 	analyzed=0
 	for arch in $LINT_ARCHS; do
 		gen_alltypes "$arch" || { any=1; continue; }
