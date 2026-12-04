@@ -29,7 +29,7 @@ EXPECTED = ROOT / "test" / "posix-opts-expected.txt"
 CAPABILITY_MANIFEST = IFACES / "optional-capabilities.tsv"
 CAPABILITIES = {
     "sporadic-server", "thread-sporadic-server",
-    "thread-cputime", "thread-priority-scheduling",
+    "thread-cputime", "thread-priority-scheduling", "priority-scheduling",
 }
 CENSUS = 1608
 COUNTS_PROFILE = ("runtime=wine", "target_arch=x86_64", "kernel32=no")
@@ -485,7 +485,7 @@ def main() -> int:
         present = dataclasses.replace(observed, expected_observation="PASS")
         probe_output = (
             "sporadic-server=no\nthread-sporadic-server=yes\n"
-            "thread-cputime=no\nthread-priority-scheduling=yes\n"
+            "thread-cputime=no\nthread-priority-scheduling=yes\npriority-scheduling=no\n"
         )
         checks += [
             not accepted("normal", observed),
@@ -497,6 +497,7 @@ def main() -> int:
             read_capability_probe("PASS", probe_output, 0) == {
                 "sporadic-server": False, "thread-sporadic-server": True,
                 "thread-cputime": False, "thread-priority-scheduling": True,
+                "priority-scheduling": False,
             },
             parse_capability_manifest(
                 f"{case}\tsporadic-server|thread-sporadic-server", {case},
@@ -504,9 +505,13 @@ def main() -> int:
             parse_capability_manifest(
                 f"{case}\tthread-cputime|thread-priority-scheduling", {case},
             ) == {case: {"thread-cputime", "thread-priority-scheduling"}},
+            parse_capability_manifest(
+                "sem_post/8-1.c\tpriority-scheduling", {"sem_post/8-1.c"},
+            ) == {"sem_post/8-1.c": {"priority-scheduling"}},
         ]
         for outcome, output, status in (
             ("UNSUPPORTED", probe_output, 4),
+            ("PASS", probe_output.replace("priority-scheduling=no\n", ""), 0),
             ("TIMEOUT", probe_output, None),
             ("PASS", "sporadic-server=no", 0),
         ):
