@@ -244,7 +244,7 @@ static int sync_try(struct spicule_darwin_sync *obj)
 	return 0;
 }
 
-static long long now_ns(void)
+static long long realtime_ns(void)
 {
 	uint64_t abs_time, cont;
 	struct dw_timespec ts = {0, 0};
@@ -252,9 +252,17 @@ static long long now_ns(void)
 	return ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
+static long long monotonic_ns(void)
+{
+	long long count, frequency;
+	/* Darwin's performance counter is already expressed in nanoseconds. */
+	__plat_perfcounter_get(&count, &frequency);
+	return count;
+}
+
 static long long wait_deadline_ns(long long relative_ticks)
 {
-	long long now = now_ns();
+	long long now = monotonic_ns();
 	long long duration;
 	/* A far-future timeout may exceed the nanosecond range. */
 	if (relative_ticks > LLONG_MAX / 100 || relative_ticks < -(LLONG_MAX / 100))
@@ -280,7 +288,7 @@ int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout,
 		if (alertable && __darwin_run_apcs()) return __PLAT_WAIT_INTR;
 		if (sync_try(obj)) return __PLAT_WAIT_OK;
 		if (has_timeout) {
-			left = deadline - now_ns();
+			left = deadline - monotonic_ns();
 			if (left <= 0) return __PLAT_WAIT_TIMEOUT;
 		}
 		/* An alertable wait blocks in bounded slices: an APC's wake
@@ -527,7 +535,7 @@ int __plat_wait_any(__plat_handle_t *handles, unsigned count, int alertable,
 			}
 			if (sync_try((struct spicule_darwin_sync *)handles[i])) return __PLAT_WAIT_OK;
 		}
-		if (has_timeout && deadline - now_ns() <= 0) return __PLAT_WAIT_TIMEOUT;
+		if (has_timeout && deadline - monotonic_ns() <= 0) return __PLAT_WAIT_TIMEOUT;
 		__darwin_sleep_ns(1000000LL);
 	}
 }
@@ -897,7 +905,7 @@ void __plat_thread_alertable_yield(void)
 
 long long __plat_query_system_time(void)
 {
-	return now_ns() / 100LL + 116444736000000000LL;
+	return realtime_ns() / 100LL + 116444736000000000LL;
 }
 
 ssize_t __plat_thread_file_io(__plat_handle_t h, void *buf, size_t count,

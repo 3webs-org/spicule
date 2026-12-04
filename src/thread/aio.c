@@ -20,6 +20,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include "libc.h"
 #include "plat_thread.h"
@@ -550,20 +551,22 @@ static int suspend_list_ready(const struct aiocb *const list[], int count,
 	return 0;
 }
 
-/* The `now`-relative deadline, in 100ns ticks, for a POSIX timespec
- * timeout -- saturating at LLONG_MAX rather than overflowing, both when
- * converting the timespec itself to ticks and when adding it to `now`. */
-static long long timeout_deadline(const struct timespec *timeout, long long now)
-    __attribute__((nonnull(1)));
-static long long timeout_deadline(const struct timespec *timeout, long long now)
+/* A relative AIO timeout is measured against CLOCK_MONOTONIC, including
+ * when an alertable platform wait returns before the deadline. */
+static void timeout_deadline(struct timespec *deadline, const struct timespec *timeout)
+    __attribute__((nonnull(1, 2)));
+static void timeout_deadline(struct timespec *deadline, const struct timespec *timeout)
 {
-	long long subsecond = (timeout->tv_nsec + 99) / 100;
-	long long ticks;
-	if (timeout->tv_sec > (LLONG_MAX - subsecond) / 10000000LL)
-		ticks = LLONG_MAX;
-	else
-		ticks = (long long)timeout->tv_sec * 10000000LL + subsecond;
-	return ticks > LLONG_MAX - now ? LLONG_MAX : now + ticks;
+	long nseconds = deadline->tv_nsec + timeout->tv_nsec;
+	int carry = nseconds >= 1000000000L;
+
+	if (timeout->tv_sec > LLONG_MAX - deadline->tv_sec - carry) {
+		deadline->tv_sec = LLONG_MAX;
+		deadline->tv_nsec = 999999999L;
+		return;
+	}
+	deadline->tv_sec += timeout->tv_sec + carry;
+	deadline->tv_nsec = nseconds - carry * 1000000000L;
 }
 
 static void remove_waiter_locked(struct aio_waiter *waiter)
@@ -579,15 +582,15 @@ int aio_suspend(const struct aiocb *const list[], int count,
 	const struct timespec *timeout)
 {
 	struct aio_waiter waiter;
-	long long start = 0, deadline = 0;
+	struct timespec deadline = {0, 0};
 	__plat_handle_t handles[2];
 	__plat_handle_t signal_event;
 	unsigned long caught = __sig_thread_caught_count();
 	int any, handle_count, status = __PLAT_WAIT_INTR;
 	if (count < 0 || !list || !timeout_valid(timeout)) { errno = EINVAL; return -1; }
 	if (timeout) {
-		start = __plat_query_system_time();
-		deadline = timeout_deadline(timeout, start);
+		if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) return -1;
+		timeout_deadline(&deadline, timeout);
 	}
 
 	/* Avoids creating an event on the synchronous fallback path, where every
@@ -614,7 +617,7 @@ int aio_suspend(const struct aiocb *const list[], int count,
 		__plat_close(waiter.event);
 		return 0;
 	}
-	if (timeout && deadline <= start) {
+	if (timeout && timeout->tv_sec == 0 && timeout->tv_nsec == 0) {
 		__sig_unlock();
 		__plat_close(waiter.event);
 		errno = EAGAIN;
@@ -630,7 +633,7 @@ int aio_suspend(const struct aiocb *const list[], int count,
 	if (signal_event) handles[handle_count++] = signal_event;
 	for (;;) {
 		long long remaining = 0;
-		int expired = 0;
+		int expired = 0, clock_error = 0;
 		int timed = timeout != NULL || !signal_event;
 
 		if (signal_event) {
@@ -648,16 +651,22 @@ int aio_suspend(const struct aiocb *const list[], int count,
 			return 0;
 		}
 		if (timeout) {
-			long long now = __plat_query_system_time();
-			expired = now >= deadline;
-			if (!expired) remaining = deadline - now;
+			struct timespec now;
+			if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) {
+				clock_error = errno;
+			} else {
+				remaining = __timespec_diff_ticks(deadline.tv_sec, deadline.tv_nsec,
+				                                  now.tv_sec, now.tv_nsec);
+				expired = remaining == 0;
+			}
 		}
-		if (__sig_thread_caught_count() != caught || expired ||
+		if (__sig_thread_caught_count() != caught || expired || clock_error ||
 		    status == __PLAT_WAIT_ERROR) {
 			remove_waiter_locked(&waiter);
 			__sig_unlock();
 			__plat_close(waiter.event);
-			errno = expired ? EAGAIN : status == __PLAT_WAIT_ERROR ? EINVAL : EINTR;
+			errno = clock_error ? clock_error : expired ? EAGAIN :
+			        status == __PLAT_WAIT_ERROR ? EINVAL : EINTR;
 			return -1;
 		}
 		__sig_unlock();
