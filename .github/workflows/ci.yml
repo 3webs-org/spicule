@@ -276,10 +276,18 @@ jobs:
       - name: Check generated files with BSD sed
         if: matrix.arch == 'aarch64' && !matrix.llvm
         run: tools/check-generated.sh
-      - name: Install Nix
-        if: matrix.llvm
+      - name: Install Nix (Apple silicon)
+        if: matrix.llvm && matrix.arch == 'aarch64'
         uses: cachix/install-nix-action@v32
         with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Nix (Intel)
+        if: matrix.llvm && matrix.arch == 'x86_64'
+        uses: cachix/install-nix-action@v32
+        with:
+          # Nix 2.36 distributes no x86_64-darwin binary.
+          install_url: https://releases.nixos.org/nix/nix-2.35.2/install
+          install_sha256: 9adda97297d9e8ab360df95c729eabff4f4f93d6db091953c3a68f29e3fb130c
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Configure (Apple Clang)
         if: '!matrix.llvm'
