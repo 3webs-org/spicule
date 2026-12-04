@@ -187,6 +187,13 @@ jobs:
           nix develop --fallback --command python3 tools/run-tests.py --runner env --timeout 120 --profile runtime=linux --profile target_arch=aarch64 \
             obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe \
             obj/test/posix-signal-thread-wait.exe obj/test/posix-aio-signal.exe obj/test/posix-select-signal.exe obj/test/posix-sched-state.exe obj/test/posix-exec-sigmask-linux.exe
+      - name: Run Linux name service fixtures
+        if: matrix.arch == 'aarch64'
+        run: |
+          tests=(obj/test/posix-netdb.exe obj/test/pwd.exe obj/test/posix-grp.exe)
+          nix develop --fallback --command make -j"$(nproc)" "${tests[@]}"
+          nix develop --fallback --command python3 tools/run-tests.py --runner env --timeout 120 \
+            --profile runtime=linux --profile target_arch=aarch64 "${tests[@]}"
       - name: Build and run the x86 CRT
         if: matrix.arch != 'aarch64'
         env:
@@ -209,6 +216,19 @@ jobs:
           nix develop "$source_dir" --fallback --command python3 "$source_dir/tools/run-tests.py" \
             --runner env --timeout 120 --profile runtime=linux --profile target_arch="$SPICULE_ARCH" \
             obj/test/posix-signal-thread-wait.exe obj/test/posix-select-signal.exe obj/test/posix-vdso-linux.exe obj/test/posix-sched-state.exe obj/test/posix-exec-sigmask-linux.exe
+      - name: Check Linux signal restorer has no C unwind frame
+        env:
+          SPICULE_ARCH: ${{ matrix.arch }}
+        run: |
+          obj_dir=obj
+          if [ "$SPICULE_ARCH" != aarch64 ]; then
+            obj_dir="obj/linux-crt-cross-build-$SPICULE_ARCH/obj"
+          fi
+          sections=$(nix develop --fallback --command readelf -SW "$obj_dir/src/signal/linux/sigreturn_trampoline.o")
+          if printf '%s\n' "$sections" | grep -Eq '[[:space:]]\.(eh_frame|debug_frame)[[:space:]]'; then
+            echo 'The Linux signal restorer must leave the kernel signal frame to the unwinder.' >&2
+            exit 1
+          fi
       - name: Build and run x86_64 ELF loader
         if: matrix.arch == 'x86_64'
         env:
