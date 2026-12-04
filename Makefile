@@ -491,10 +491,6 @@ ifeq ($(ARCH),aarch64)
 # helpers. Keep the rest of the native Windows ARM suite buildable and visible.
 TEST_SRCS := $(filter-out $(srcdir)/test/alloca.c $(srcdir)/test/posix-math.c $(srcdir)/test/rtlib.c,$(TEST_SRCS))
 endif
-# ARM64 native context redirection is implemented on Darwin and NT.
-ifeq ($(filter aarch64:darwin aarch64:nt,$(ARCH):$(PLATFORM)),)
-TEST_SRCS := $(filter-out $(srcdir)/test/pthread-cancel-entry.c,$(TEST_SRCS))
-endif
 TEST_EXES = $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 WINE_TEST_EXCLUDES = %-win.exe
 TEST_RUN = $(filter-out $(WINE_TEST_EXCLUDES),$(TEST_EXES))
@@ -1217,6 +1213,15 @@ obj/test/posix-timer-clock.exe: $(srcdir)/test/timer-clock-fixture-src/main.c ob
 	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/timer-clock-backend.o -Llib $(TESTPROG_LIBS)
 
 -include obj/test/timer-clock-backend.d
+
+# The cancellation entry probe redirects an ARM64 NT or Darwin context.
+# Keep it out of the portable test source glob used by the sanitizer builds.
+ifneq ($(filter aarch64:darwin aarch64:nt,$(ARCH):$(PLATFORM)),)
+TEST_EXES += obj/test/pthread-cancel-entry.exe
+
+obj/test/pthread-cancel-entry.exe: $(srcdir)/test/pthread-cancel-entry-fixture-src/main.c $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
+endif
 
 # The native console probe is launched in an isolated console by the
 # Windows diagnostic harness, not by the normal test runner.
