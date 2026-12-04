@@ -77,7 +77,7 @@
  * syscall_{64,32}.tbl (x86_64/i386) and this host's own headers
  * (aarch64). i386's SYS_fcntl (55, not fcntl64=221) and SYS_ftruncate
  * (93, not ftruncate64=194) are the plain 32-bit-offset syscalls. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_fcntl     25
 #define SYS_fallocate 47
 #define SYS_ftruncate 46
@@ -170,6 +170,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 /* See crt/linux/crt1.c's own raw_syscall() banner for the full per-arch
  * calling-convention rationale -- duplicated here per this tree's own

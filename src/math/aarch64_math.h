@@ -309,6 +309,39 @@ static inline double __aa64_rndint(double x, int rc)
 	}
 }
 
+#elif defined(__riscv)
+static inline double __aa64_sqrt(double x)
+{
+	double result;
+	__asm__("fsqrt.d %0, %1, dyn" : "=f"(result) : "f"(x));
+	return result;
+}
+
+static inline double __aa64_rndint(double x, int rc)
+{
+	uint64_t bits = __aa64_asuint64(x);
+	uint64_t magnitude = bits & 0x7fffffffffffffffULL;
+	long integer;
+	double result;
+
+	/* Only magnitudes below 2^52 have fractional bits. Larger finite
+	 * values, infinities and quiet NaNs need no integer conversion. */
+	if (magnitude >= 0x4330000000000000ULL) {
+		if (magnitude > 0x7ff0000000000000ULL) return x + x;
+		return x;
+	}
+	switch (rc) {
+	case 0: __asm__ volatile("fcvt.l.d %0, %1, rne" : "=r"(integer) : "f"(x)); break;
+	case 1: __asm__ volatile("fcvt.l.d %0, %1, rdn" : "=r"(integer) : "f"(x)); break;
+	case 2: __asm__ volatile("fcvt.l.d %0, %1, rup" : "=r"(integer) : "f"(x)); break;
+	case 3: __asm__ volatile("fcvt.l.d %0, %1, rtz" : "=r"(integer) : "f"(x)); break;
+	default: __asm__ volatile("fcvt.l.d %0, %1, dyn" : "=r"(integer) : "f"(x)); break;
+	}
+	if (integer == 0) return __aa64_asdouble(bits & 0x8000000000000000ULL);
+	__asm__("fcvt.d.l %0, %1, rne" : "=f"(result) : "r"(integer));
+	return result;
+}
+
 #else /* !__TINYC__: real hardware, e.g. the Linux/aarch64 build under clang */
 
 static inline double __aa64_sqrt(double x)

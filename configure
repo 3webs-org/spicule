@@ -17,7 +17,7 @@ Usage: $0 [OPTION]... [VAR=VALUE]...
   --includedir=DIR        include files for the C compiler [PREFIX/include]
   --syslibdir=DIR         unused, accepted for musl compatibility
   --host=HOST             the system spicule will RUN on: i386-win32,
-                          x86_64-win32, aarch64-linux, x86_64-linux,
+                          x86_64-win32, aarch64-linux, x86_64-linux, riscv64-linux,
                           aarch64-darwin or x86_64-darwin [guess from CC]
   --target=TARGET         accepted as an alias of --host, for musl
                           compatibility.  Autoconf's --target means "what
@@ -255,7 +255,9 @@ if [ "$platform" = linux ] ; then
 # target. Confirmed empirically, not theoretical.
 cat > "$tmpc" <<'EOC'
 #undef linux
-#if defined(__aarch64__)
+#if defined(__riscv) && __riscv_xlen == 64
+riscv64-linux
+#elif defined(__aarch64__)
 aarch64-linux
 #elif defined(__x86_64__)
 x86_64-linux
@@ -295,6 +297,18 @@ case "$target" in
 i386*|i486*|i586*|i686*|x86) ARCH=i386 ;;
 x86_64*|amd64*) ARCH=x86_64 ;;
 aarch64*|arm64*) ARCH=aarch64 ;;
+riscv64*)
+	[ "$platform" = linux ] || fail "$0: riscv64 is supported only on Linux"
+	ARCH=riscv64
+	cat > "$tmpc" <<'EOC'
+#if !defined(__linux__) || !defined(__riscv) || __riscv_xlen != 64 || !defined(__riscv_float_abi_double) || !defined(__riscv_atomic)
+#error RISC-V requires a Linux RV64 LP64D compiler target with atomic instructions
+#endif
+EOC
+	# shellcheck disable=SC2086
+	$CC $CPPFLAGS $CFLAGS -E "$tmpc" >/dev/null ||
+		fail "$0: use a Linux RV64 LP64D compiler target with atomic instructions"
+	;;
 *) fail "$0: unknown or unsupported target \"$target\"" ;;
 esac
 

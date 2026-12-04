@@ -71,7 +71,7 @@
  * "behaves exactly like semop()" per its own man page, and struct
  * sembuf's own layout (already arch-independent, per this file's
  * banner) needs no adjustment either way. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_msgget     186
 #define SYS_msgctl     187
 #define SYS_msgrcv     188
@@ -134,6 +134,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {

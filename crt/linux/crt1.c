@@ -69,6 +69,10 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 }
 #define SYS_mmap 222
 #define SYS_write 64
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
+#define SYS_mmap 222
+#define SYS_write 64
 #elif defined(__x86_64__)
 /* System V AMD64 syscall convention: rax = number, rdi/rsi/rdx/r10/r8/
  * r9 = up to 6 arguments (r10, not rcx -- `syscall` itself clobbers
@@ -228,25 +232,13 @@ static struct elf_phdr *find_tls_phdr(long *auxv, unsigned long *load_bias_out)
 	return tls;
 }
 
-#if defined(__aarch64__) || defined(__arm__)
-/* ARM and AArch64 use a variant I TLS layout: the thread pointer
- * addresses a two-pointer TCB header, and the module's TLS
- * data begins right after it at tp + 16, rounded up to alignment. The
- * compiler/linker already bake `tp + 16 + <link-time offset>` into
- * every access (R_AARCH64_TLSLE_* relocations); this function's job is
- * making sure `tp + 16` lands on a correctly-initialized copy of
- * PT_TLS's data.
+#if defined(__aarch64__) || defined(__arm__) || (defined(__riscv) && __riscv_xlen == 64)
+/* ARM and AArch64 local-exec TLS addresses start after a two-pointer
+ * TCB header, rounded up to the image's alignment. RV64 local-exec
+ * relocations address the TLS image directly through tp.
  *
- * The dtv slot is real: src/dlfcn/linux/plat_dlfcn.c builds per-
- * dlopen()'d-object TLS on top of it, with module 1 reserved for the
- * main image (dtv[1] = tp, set inside __spicule_linux_tls_block_create()
- * below).
- *
- * A TCB (with real DTV) is ALWAYS installed, even with no PT_TLS
- * segment: a later dlopen() of a PT_TLS-bearing object still needs a
- * real TPIDR_EL0/DTV to register into, and this is the only place that
- * runs before any dlopen() could. `tls` being NULL just means an empty
- * main-image TLS block.
+ * AArch64 always installs a TCB and DTV, even without PT_TLS, for
+ * the dynamically loaded modules handled by src/dlfcn/linux/.
  *
  * The actual block construction (raw mmap() of the TCB+DTV, copying
  * PT_TLS's data in) lives in src/internal/linux/tls_setup.c's
@@ -273,9 +265,11 @@ static void linux_setup_tls(long *auxv)
 	__spicule_linux_tls_layout.align = tls ? tls->p_align : 0;
 
 	tp = __spicule_linux_tls_block_create();
-	if (!tp) return; /* bootstrap alloc failed -- leave TPIDR_EL0 unset */
+	if (!tp) return; /* bootstrap allocation failed */
 
-#if defined(__arm__)
+#if defined(__riscv)
+	__asm__ volatile("mv tp, %0" : : "r"(tp) : "memory");
+#elif defined(__arm__)
 	if (__spicule_linux_arm_set_tls(tp) < 0) __plat_terminate(111);
 #else
 	__asm__ volatile("msr tpidr_el0, %0" : : "r"(tp) : "memory");

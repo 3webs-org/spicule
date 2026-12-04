@@ -64,7 +64,7 @@
  * glibc's own asm/unistd_64.h, a genuinely different table, not
  * aarch64's numbers plus a fixed offset (see src/signal/linux/
  * plat_signal.c's own updated banner for the same warning). */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_mmap   222
 #define SYS_munmap 215
 #define SYS_futex  98
@@ -129,6 +129,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {
@@ -595,7 +597,7 @@ void __plat_thread_tls_release(void)
 {
 }
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_gettid 178
 #elif defined(__x86_64__)
 #define SYS_gettid 186
@@ -630,7 +632,7 @@ __plat_handle_t __plat_thread_duplicate_self(void)
  * like RtlAcquirePebLock() would on NT. */
 static int fast_lock_word;
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_sched_yield 124
 #elif defined(__x86_64__)
 #define SYS_sched_yield 24
@@ -681,7 +683,7 @@ void __plat_fast_unlock(void)
  * is therefore treated as a boxed fd and read via a zero-timeout
  * ppoll(POLLIN) peek, matching the EVENT-kind branch below (also peek-only;
  * aio_suspend()'s __sig_drain_pending() call actually consumes it). */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_nanosleep_wa 101
 #define SYS_ppoll_wa     73
 #elif defined(__x86_64__)
@@ -769,7 +771,7 @@ int __plat_wait_any(__plat_handle_t *handles, unsigned count, int alertable, // 
  * gets the same property: open/create a small backing file sized to one
  * struct spicule_linux_sync and MAP_SHARED it, so every process that opens
  * the same path sees the same futex word. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_openat    56
 #define SYS_ftruncate 46
 #define SYS_close     57
@@ -1054,7 +1056,7 @@ int __plat_thread_resume(__plat_handle_t h)
 	return 0;
 }
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_kill_lx    129
 #define SYS_getpid_lx  172
 #define SYS_exit_lx    93
@@ -1175,7 +1177,7 @@ long long __plat_query_system_time(void)
 
 /* mqueue.c's positioned queue-file transfer via pread64(2)/pwrite64(2):
  * explicit offset, no side effect on the file position. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_pread64_lx  67
 #define SYS_pwrite64_lx 68
 #elif defined(__x86_64__)

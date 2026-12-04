@@ -43,7 +43,7 @@
  * <sys/syscall.h>. Neither arch has a separate SYS_recv/SYS_send: glibc's
  * own recv()/send() are thin wrappers over recvfrom/sendto with a NULL
  * address argument, which is exactly what this file does too. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_recvfrom     207
 #define SYS_sendto       206
 #define SYS_socket       198
@@ -112,6 +112,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {

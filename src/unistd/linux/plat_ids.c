@@ -38,7 +38,7 @@
  * i386 16-bit-vs-*32 split the way getuid/setuid etc. do: they were
  * introduced with 32-bit uid_t support already in place, so there is
  * only ever one number per call on every arch. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_setresuid   147
 #define SYS_getresuid   148
 #define SYS_setresgid   149
@@ -76,6 +76,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {

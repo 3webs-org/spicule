@@ -75,7 +75,7 @@
  * fchmodat2 is 452 on every arch here -- a recent addition sharing the
  * same cross-arch numbering scheme plat_misc.c's own banner documents
  * for pidfd_open/pidfd_send_signal. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_fchmod    52
 #define SYS_fchmodat  53
 #define SYS_fchmodat2 452
@@ -140,6 +140,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {

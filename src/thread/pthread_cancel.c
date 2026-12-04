@@ -126,6 +126,11 @@ static int redirect_async_cancel(struct __pthread *thread)
     __attribute__((nonnull(1)));
 static int redirect_async_cancel(struct __pthread *thread)
 {
+#if defined(__riscv) && defined(__linux__)
+	/* The Linux backend has no capability to redirect a running thread. */
+	(void)thread;
+	return 0;
+#else
 	int handled = 0;
 	int unsafe = 0;
 	const char *unsafe_region = 0;
@@ -172,6 +177,7 @@ static int redirect_async_cancel(struct __pthread *thread)
 	__plat_thread_resume(thread->handle);
 	if (unsafe) cancel_unsafe_abort(unsafe_region);
 	return handled;
+#endif
 }
 
 static _Noreturn void cancel_current_claimed(void)

@@ -689,7 +689,7 @@ jobs:
           # own per-row reasoning further down) wherever nixpkgs does not
           # carry a drop-in equivalent, or carries a *different* one whose
           # findings provably disagree with what CI runs today.
-          - { stage: warn, via: apt, packages: "clang gcc-aarch64-linux-gnu gcc-mingw-w64-i686 gcc-mingw-w64-x86-64" }
+          - { stage: warn, via: apt, packages: "clang gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu gcc-mingw-w64-i686 gcc-mingw-w64-x86-64" }
           - { stage: analyze, via: nix, packages: "" }
           # cppcheck was kept on apt during the rest of this migration:
           # nixpkgs' cppcheck (2.21.1) reported a real uninitvar finding at

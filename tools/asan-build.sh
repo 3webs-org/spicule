@@ -644,7 +644,7 @@ not_native()
 		echo "requires Linux exec and the Linux CRT to carry the kernel signal mask, exercised by the native Linux CI job" ;;
 	posix-dl-darwin)
 		echo "loads Mach-O dylib fixtures (test/dl-darwin-fixtures/) that only the PLATFORM=darwin build produces, through src/dlfcn/darwin/plat_dlfcn.c, which this NT-backend build does not compile. Covered by the macOS CI legs" ;;
-	posix-dl-linux|posix-realtime-linux|posix-signal-fault-linux)
+	posix-dl-linux|posix-linux-abi|posix-realtime-linux|posix-signal-fault-linux)
 		echo "exercises the Linux backend and its fixtures in the native Linux CI job" ;;
 	fork-fds)
 		echo "checks that fork() and waitpid() leave each descriptor naming the same kernel object, the POSIX backends' invariant. The NT backend this build links re-duplicates every handle around the clone on purpose (RtlCloneUserProcess copies only inheritable handles; see src/process/fork.c), and here the child's fstat() of the duplicated pipe handles does not match the parent's (measured in CI), so the test would assert a POSIX property against NT's handle model as this shim presents it. Covered natively on Linux and macOS, and by the real-Windows legs" ;;

@@ -53,7 +53,7 @@
  * genuinely different tables from aarch64's (and each other), not a
  * fixed offset. i386 has a real, direct getdents64(2) at 220 in this
  * kernel ABI generation -- no legacy getdents(2) fallback needed. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_getdents64 61
 #define SYS_lseek      62
 #elif defined(__x86_64__)
@@ -88,6 +88,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {

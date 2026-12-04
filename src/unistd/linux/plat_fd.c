@@ -32,7 +32,7 @@
  * syscall_{64,32}.tbl (x86_64/i386) and this host's own headers
  * (aarch64). Only pread64/pwrite64 differ in ARGUMENT SHAPE on i386 (see
  * __plat_pread()/__plat_pwrite() below), not in having a syscall number. */
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_close  57
 #define SYS_lseek  62
 #define SYS_read   63
@@ -98,6 +98,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {

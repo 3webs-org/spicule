@@ -11,7 +11,8 @@
  * the exact same code path rather than a second, hand-copied one that
  * could silently drift out of sync.
  *
- * The compiler/linker bake `tp + 16 + <link-time offset>` into every
+ * On RISC-V, `tp` addresses the TLS image itself. On AArch64 the
+ * compiler/linker bake `tp + 16 + <link-time offset>` into every
  * Local-Exec `__thread` access (R_AARCH64_TLSLE_* relocations); this
  * function's whole job is handing back a `tp` for which that address is
  * a correctly-initialized copy of PT_TLS's data. dtv[1] = tp additionally
@@ -29,17 +30,19 @@
 #include "linux/tls.h"
 #include "unsafe_pointer.h"
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 
 struct spicule_linux_tls_layout __spicule_linux_tls_layout;
 
-#define SYS_mmap 222 /* aarch64 only -- this whole file is aarch64-only,
-                      * see linux/tls.h's own #if defined(__aarch64__) */
+#define SYS_mmap 222 /* Linux generic syscall ABI */
 #define PROT_READ     0x1
 #define PROT_WRITE    0x2
 #define MAP_PRIVATE   0x02
 #define MAP_ANONYMOUS 0x20
 
+#if defined(__riscv)
+#include "linux/riscv64_syscall.h"
+#else
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6) // NOLINT(bugprone-easily-swappable-parameters) -- raw syscall ABI slots are positional and semantically distinct
 {
 	register long x8 __asm__("x8") = nr;
@@ -55,6 +58,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 		: "memory", "cc");
 	return x0;
 }
+
+#endif
 
 /* Must equal src/dlfcn/linux/plat_dlfcn.c's own TLS_DTV_INITIAL_CAPACITY
  * -- a numeric contract duplicated across the two files rather than
@@ -73,7 +78,7 @@ void *__spicule_linux_tls_block_create(void)
 	unsigned long tls_memsz = __spicule_linux_tls_layout.memsz;
 	unsigned long data_align = __spicule_linux_tls_layout.align > 16
 		? __spicule_linux_tls_layout.align : 16;
-	unsigned long tcb_size = 16; /* dtv + reserved, fixed by the ABI */
+	unsigned long tcb_size = 16; /* two pointer slots preceding the TLS image */
 	unsigned long alloc_size = tcb_size + tls_memsz + data_align; /* slack for alignment */
 	long mm, dtv_mm;
 	unsigned char *base, *data, *tp;
@@ -128,10 +133,16 @@ void *__spicule_linux_tls_block_create(void)
 	for (i = 0; i < TLS_DTV_INITIAL_CAPACITY; i++) dtv[i] = 0;
 
 	tp = data - tcb_size;
-	dtv[1] = tp; /* module 1 == the main image, see this file's own banner */
 	((void **)tp)[0] = dtv;
 	((void **)tp)[1] = 0; /* reserved */
+#if defined(__riscv)
+	/* RISC-V local-exec relocations address the TLS image directly. */
+	dtv[1] = data;
+	return data;
+#else
+	dtv[1] = tp; /* module 1 == the main image, see this file's own banner */
 	return tp;
+#endif
 }
 
 #endif

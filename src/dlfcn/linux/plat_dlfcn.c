@@ -336,6 +336,11 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 #define SYS_mmap     222
 #define SYS_munmap   215
 #define SYS_mprotect 226
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "linux/riscv64_syscall.h"
+#define SYS_mmap     222
+#define SYS_munmap   215
+#define SYS_mprotect 226
 #elif defined(__x86_64__)
 static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {
@@ -1191,16 +1196,18 @@ static int apply_one_reloc(struct dlobj *obj, const struct reloc *r,
 static int apply_one_reloc(struct dlobj *obj, const struct reloc *r,
                             unsigned long lo, unsigned long hi)
 {
-	unsigned long *loc;
-
 	if (r->r_offset < lo || r->r_offset >= hi) {
 		seterr("dlopen: relocation offset 0x%llx outside mapped object",
 		       (unsigned long long)r->r_offset);
 		return -1;
 	}
+#if defined(__aarch64__) || defined(__x86_64__) || defined(__i386__)
 	/* ADDR() reconstruction -- see apply_one_irelative() below. Bounds
 	 * of r->r_offset are already proven inside [lo, hi) above. */
-	loc = unsafe_assume_valid_pointer(ADDR(obj, r->r_offset));
+	unsigned long *loc = unsafe_assume_valid_pointer(ADDR(obj, r->r_offset));
+#else
+	(void)obj;
+#endif
 
 	switch (r->r_type) {
 #if defined(__aarch64__)
@@ -1772,7 +1779,9 @@ static struct dlobj *load_object(const char *file withtok(null_terminated), int 
 	Elf_Phdr *phdrs = NULL;
 	size_t phdr_bytes;
 	Elf_Phdr *pt_dynamic = NULL;
+#if defined(__aarch64__)
 	Elf_Phdr *pt_tls = NULL;
+#endif
 	Elf_Phdr *pt_relro = NULL;
 	unsigned long lo = (unsigned long)-1, hi = 0;
 	void *map_base = MAP_FAILED;
@@ -1808,7 +1817,11 @@ static struct dlobj *load_object(const char *file withtok(null_terminated), int 
 		errno = ENOEXEC;
 		goto fail;
 	}
-#if defined(__aarch64__)
+#if defined(__riscv) && __riscv_xlen == 64
+	seterr("dlopen: RISC-V shared object loading is unsupported");
+	errno = ENOSYS;
+	goto fail;
+#elif defined(__aarch64__)
 	if (eh.e_machine != EM_AARCH64) {
 		seterr("dlopen: %s: wrong machine type (this build only supports EM_AARCH64=%d, see this file's own banner)", file, EM_AARCH64);
 		errno = ENOEXEC;

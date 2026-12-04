@@ -8,6 +8,10 @@
 static const char vdso_clock_name[] = "__kernel_clock_gettime";
 static const char vdso_clock_version[] = "LINUX_2.6.39";
 #define VDSO_ELF_MACHINE 183
+#elif defined(__riscv) && __riscv_xlen == 64
+static const char vdso_clock_name[] = "__vdso_clock_gettime";
+static const char vdso_clock_version[] = "LINUX_4.15";
+#define VDSO_ELF_MACHINE 243
 #elif defined(__i386__)
 static const char vdso_clock_name[] = "__vdso_clock_gettime64";
 static const char vdso_clock_version[] = "LINUX_2.6";

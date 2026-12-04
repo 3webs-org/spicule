@@ -10,7 +10,7 @@
 #include <errno.h>
 #include "libc.h"
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define SYS_getitimer 102
 #define SYS_setitimer 103
 #elif defined(__x86_64__)

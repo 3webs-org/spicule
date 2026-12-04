@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: (C) 2026 Gavin John
  * SPDX-License-Identifier: GPL-3.0-or-later */
 
+#if !defined(__riscv) || __riscv_xlen != 64
 /* The handler returns here with the kernel's signal frame at SP.
  * rt_sigreturn reads that frame directly. Define the entry at file
  * scope so the compiler cannot add a prologue or C unwind metadata.
@@ -34,3 +35,6 @@ __asm__(
 	SIGRETURN_INSTRUCTIONS
 	".size __spicule_sigreturn_trampoline, .-__spicule_sigreturn_trampoline\n"
 );
+#else
+/* RV64 receives its signal return entry from the kernel vDSO. */
+#endif
