@@ -221,7 +221,7 @@ if [ -z "$LINT_JOBS" ]; then
 fi
 
 # Every arch/ subdirectory except the generic fallback header tree, each
-# under its default platform (aarch64: Linux; i386/x86_64: NT), plus the
+# under its default platform (aarch64/riscv64: Linux; i386/x86_64: NT), plus the
 # macOS backend on both of its architectures -- without these two the
 # src/*/darwin/ sources were never linted at all.
 if [ -z "${LINT_ARCHS:-}" ]; then
@@ -426,16 +426,14 @@ cppflags_for() {
 # file has no aarch64 arm and was never supposed to be compiled under it
 # in the first place -- `make`, via PLATFORM=linux, never puts it in
 # lib/libc.a for a Linux build. This function is what has to agree with
-# that. There is no arch this tree builds under platform=nt other than
-# the two win32 ones, and no arch under platform=linux other than
-# aarch64 today, so the mapping is a plain per-arch table, not derived
+# that. The mapping is a per-architecture table, not derived
 # from triple_for() (a different axis -- see its own comment) or
 # inferred from whether a mingw triple exists.
 platform_for() {
 	case $1 in
 	*-*)         echo "${1#*-}" ;;
 	i386|x86_64) echo nt ;;
-	aarch64)     echo linux ;;
+	aarch64|riscv64) echo linux ;;
 	esac
 }
 
@@ -484,6 +482,7 @@ triple_for() {
 	i386)   echo i686-w64-mingw32 ;;
 	x86_64) echo x86_64-w64-mingw32 ;;
 	aarch64) echo aarch64-linux-gnu ;;
+	riscv64) echo riscv64-linux-gnu ;;
 	aarch64-darwin) echo arm64-apple-macos11 ;;
 	x86_64-darwin) echo x86_64-apple-macos11 ;;
 	esac
@@ -504,7 +503,7 @@ pick_cc() {
 		echo "clang --target=$triple"
 	elif [ -n "$triple" ] && command -v "$triple-$base" >/dev/null 2>&1; then
 		echo "$triple-$base"
-	elif [ "$arch" != aarch64 ] && command -v "$base" >/dev/null 2>&1; then
+	elif [ "$arch" != aarch64 ] && [ "$arch" != riscv64 ] && command -v "$base" >/dev/null 2>&1; then
 		echo "$base $bits"
 	fi
 }
@@ -534,7 +533,7 @@ stage_warn() {
 			# the same LINT_ALLOW_MISSING decision every other stage uses.
 			[ -n "$cc" ] || { report_missing "no usable $base for $arch (tried a mingw-w64 $base, clang --target=, and plain $base)"; continue; }
 			case $cc in
-			*--target=*|*-w64-mingw32*) ;;
+			*--target=*|*-w64-mingw32*|*-linux-gnu-*) ;;
 			*) note "note: $cc targets the host, not $arch-win32;" \
 				"install a mingw-w64 gcc for an ABI-faithful pass" ;;
 			esac
@@ -824,13 +823,17 @@ stage_cppcheck() {
 			# `__asm__ volatile (...)` remains visible to its parser.
 			asm_define='-D__asm__(x)='
 			;;
+		riscv64)
+			arch_define='-D__riscv=1 -D__riscv_xlen=64'
+			asm_define='-D__asm__(x)='
+			;;
 		esac
 		# shellcheck disable=SC2046,SC2086
 		cppcheck --quiet --enable=warning,portability --std=c99 --max-configs=12 \
 			--inline-suppr --suppressions-list="$suppr" \
 			--error-exitcode=0 -j "$LINT_JOBS" \
 			-DSPICULE_LINT=1 -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL \
-			"$arch_define" $plat_define $asm_define \
+			$arch_define $plat_define $asm_define \
 			-Iarch/"$(arch_of "$arch")" -Iarch/generic -I"$builddir/$arch/include" \
 			-Iinclude -Isrc/internal \
 			$(sources_for "$arch") > "$out" 2>&1 || {
