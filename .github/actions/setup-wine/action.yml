@@ -102,3 +102,8 @@ runs:
       run: |
         wine --version
         wineserver --version
+
+    - name: Verify Wine can run a Windows command
+      if: inputs.build != 'true'
+      shell: bash
+      run: tools/wine-ready.sh "$PWD/result-wine/bin/wine"
