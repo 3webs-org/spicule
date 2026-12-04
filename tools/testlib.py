@@ -24,6 +24,7 @@ class CapturedProcess:
     returncode: int | None
     output: str
     timed_out: bool
+    stderr: str = ""
 
 
 def _terminate_tree(process: subprocess.Popen[bytes]) -> None:
@@ -53,7 +54,8 @@ def _terminate_tree(process: subprocess.Popen[bytes]) -> None:
 
 
 def run_captured(command: list[str], *, cwd: Path,
-                 env: dict[str, str], timeout: int) -> CapturedProcess:
+                 env: dict[str, str], timeout: int,
+                 separate_stderr: bool = False) -> CapturedProcess:
     """Capture output without waiting for every descendant to close it."""
     # An escaped descendant can keep an inherited pipe open after the
     # root exits. A file lets us take a snapshot of the output without
@@ -62,10 +64,11 @@ def run_captured(command: list[str], *, cwd: Path,
     temp = tempfile.mkdtemp(prefix="spicule-test-output.")
     try:
         capture_path = Path(temp) / "output"
-        with capture_path.open("wb") as capture:
+        error_path = Path(temp) / "stderr"
+        with capture_path.open("wb") as capture, error_path.open("wb") as errors:
             process = subprocess.Popen(
                 command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                stdout=capture, stderr=subprocess.STDOUT,
+                stdout=capture, stderr=errors if separate_stderr else subprocess.STDOUT,
                 start_new_session=os.name != "nt",
             )
         timed_out = False
@@ -85,10 +88,15 @@ def run_captured(command: list[str], *, cwd: Path,
         with capture_path.open("rb") as capture:
             size = os.fstat(capture.fileno()).st_size
             output = capture.read(size).decode("utf-8", "replace")
+        stderr = ""
+        if separate_stderr:
+            with error_path.open("rb") as errors:
+                size = os.fstat(errors.fileno()).st_size
+                stderr = errors.read(size).decode("utf-8", "replace")
     finally:
         shutil.rmtree(temp, ignore_errors=os.name == "nt")
     return CapturedProcess(None if timed_out else process.returncode,
-                           output, timed_out)
+                           output, timed_out, stderr)
 
 
 @dataclasses.dataclass(frozen=True)
