@@ -795,7 +795,9 @@ static inline int __file_allocation_blocks(long long allocation,
 	return 1;
 }
 
+capacity_on_success(result, left, right)
 static inline int __size_add_checked(size_t left, size_t right, size_t *result) __attribute__((nonnull(3)));
+capacity_on_success(result, left, right)
 static inline int __size_add_checked(size_t left, size_t right, size_t *result)
 {
 	if (right > (size_t)-1 - left) return 0;
