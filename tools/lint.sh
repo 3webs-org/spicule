@@ -2090,7 +2090,8 @@ stage_lockset() {
 	printf '%s\n' "$unsafe_out" >> "$fixture_log"
 	for expected in "writing variable 'g_counter' requires holding mutex" \
 	                "reading variable 'timer_wake' requires holding mutex" \
-	                "calling function 'timer_snapshot' requires holding mutex"; do
+	                "calling function 'timer_snapshot' requires holding mutex" \
+	                "calling function 'read_interval_deadline' requires holding mutex"; do
 		if ! printf '%s\n' "$unsafe_out" | grep -Fq "$expected"; then
 			note "lockset: FAILED -- missing fixture diagnostic: $expected"
 			any=1

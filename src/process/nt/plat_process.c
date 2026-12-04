@@ -446,56 +446,28 @@ static HANDLE closed_placeholder(HANDLE *out)
 	return *out;
 }
 
-int __plat_process_spawn(const char *path, char *const argv[], char *const envp[], // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
-                         const __plat_handle_t std[3], __plat_handle_t *out_process,
-                         __plat_handle_t *out_usage)
+struct spawn_image {
+	UNICODE_STRING path, dos, command, directory;
+};
+
+static int launch_image(struct spawn_image *image, WCHAR *wenv,
+                        const __plat_handle_t std[3], __plat_handle_t *out_process,
+                        __plat_handle_t *out_usage, const struct __itimer_exec_state *timer)
+    __attribute__((nonnull(1, 2, 3, 4, 5)));
+
+static int launch_image(struct spawn_image *image, WCHAR *wenv,
+                        const __plat_handle_t std[3], __plat_handle_t *out_process,
+                        __plat_handle_t *out_usage, const struct __itimer_exec_state *timer)
 {
-	struct __ntpath np;
 	__plat_handle_t inherited_std[3] = { std[0], std[1], std[2] };
 	RTL_USER_PROCESS_PARAMETERS *pp = 0;
 	RTL_USER_PROCESS_INFORMATION info;
-	UNICODE_STRING imageDos, cmdLine, cur, runtimeUS;
-	WCHAR *wcmd = 0, *wenv = 0, *wimage = 0;
-	WCHAR curbuf[4096];
-	void *runtime = 0;
+	UNICODE_STRING runtimeUS;
+	void *runtime;
 	size_t runtime_len = 0;
 	HANDLE ph[3] = { 0, 0, 0 };
 	NTSTATUS st;
 	int pid = -1, i;
-	ULONG curlen;
-	size_t cmdlen;
-
-	if (__ntpath(path, &np, OBJ_CASE_INSENSITIVE) < 0) return -1;
-
-	wimage = __utf8_to_utf16(path, 0);
-	if (!wimage) { errno = ENOMEM; goto out; }
-	{ size_t k; for (k = 0; wimage[k]; k++) if (wimage[k] == '/') wimage[k] = '\\'; }
-	if (!argv) { errno = EFAULT; goto out; }
-	wcmd = build_cmdline(argv);
-	if (!wcmd) goto out;   /* errno set by build_cmdline */
-	wenv = build_env_block(envp);
-	if (!wenv) goto out;   /* errno set by build_env_block */
-
-	/* Everything below goes into a UNICODE_STRING, whose Length is a
-	 * USHORT counting *bytes*.  A longer string does not truncate, it
-	 * wraps: the child would be handed a random prefix of its own
-	 * command line and split that.  So each length is checked against
-	 * what the field can hold before it is narrowed. */
-	cmdlen = wcslen_(wcmd);
-	if (cmdlen > __US_MAX_WCHARS) { errno = E2BIG; goto out; }
-
-	RtlInitUnicodeString(&imageDos, wimage);
-	cmdLine.Buffer = wcmd;
-	cmdLine.Length = (USHORT)(cmdlen * sizeof(WCHAR));
-	cmdLine.MaximumLength = (USHORT)(cmdLine.Length + sizeof(WCHAR));
-	curlen = RtlGetCurrentDirectory_U(sizeof curbuf, curbuf);
-	/* RtlGetCurrentDirectory_U reports the size it needed when the buffer
-	 * was too small, so a long enough directory would leave curlen past
-	 * the end of curbuf as well as past a USHORT. */
-	if (curlen > sizeof curbuf - sizeof(WCHAR)) { errno = ENAMETOOLONG; goto out; }
-	cur.Buffer = curbuf;
-	cur.Length = (USHORT)curlen;
-	cur.MaximumLength = sizeof curbuf;
 
 	/* The inheritable descriptor table, built *before* the parameters
 	 * block so it can be handed to RtlCreateProcessParametersEx as the
@@ -504,12 +476,13 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 	 * (moved from here) for why a field set *after* creation to point
 	 * outside the block is not safe -- the intermittent parent-address
 	 * bug that used to be. */
-	runtime = __fd_runtime_data(&runtime_len, inherited_std);
+	runtime = __fd_runtime_data(&runtime_len, inherited_std, timer);
+	if (timer && !runtime) { errno = ENOMEM; return -1; }
 	runtimeUS.Buffer = (PWSTR)runtime;
 	runtimeUS.Length = (USHORT)runtime_len;
 	runtimeUS.MaximumLength = (USHORT)runtime_len;
 
-	st = RtlCreateProcessParametersEx(&pp, &imageDos, 0, &cur, &cmdLine, wenv, 0, 0, 0,
+	st = RtlCreateProcessParametersEx(&pp, &image->dos, 0, &image->directory, &image->command, wenv, 0, 0, 0,
 	                                  runtime ? &runtimeUS : 0,
 	                                  RTL_USER_PROC_PARAMS_NORMALIZED);
 	if (!NT_SUCCESS(st)) { __set_errno_status(st); goto out; }
@@ -537,7 +510,7 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 
 	memset(&info, 0, sizeof info);
 	info.Length = sizeof info;
-	st = RtlCreateUserProcess(&np.nt, OBJ_CASE_INSENSITIVE, pp, 0, 0, 0, TRUE, 0, 0, &info);
+	st = RtlCreateUserProcess(&image->path, OBJ_CASE_INSENSITIVE, pp, 0, 0, 0, TRUE, 0, 0, &info);
 	/* Whatever closed_placeholder() duplicated was only ever needed to
 	 * get a real, non-NULL handle value into *this* process's copy of
 	 * the parameter block for RtlCreateUserProcess to copy onward -- this
@@ -577,17 +550,96 @@ int __plat_process_spawn(const char *path, char *const argv[], char *const envp[
 		if (__spawn_pending_priority(&nice_value))
 			__plat_priority_set(info.Process, 0, nice_value);
 	}
-	NtResumeThread(info.Thread, 0);
+	st = NtResumeThread(info.Thread, 0);
 	NtClose(info.Thread);
+	if (!NT_SUCCESS(st)) {
+		NtTerminateProcess(info.Process, st);
+		NtClose(info.Process);
+		if (*out_usage) NtClose(*out_usage);
+		*out_usage = __PLAT_HANDLE_NULL;
+		__set_errno_status(st);
+		pid = -1;
+		goto out;
+	}
 	*out_process = info.Process;
 
 out:
 	if (pp) RtlDestroyProcessParameters(pp);
+	if (runtime) __free(runtime);
+	return pid;
+}
+
+int __plat_process_spawn(const char *path, char *const argv[], char *const envp[], // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
+                         const __plat_handle_t std[3], __plat_handle_t *out_process,
+                         __plat_handle_t *out_usage, int replace)
+{
+	struct __ntpath np;
+	struct spawn_image image;
+	WCHAR *wcmd = 0, *wenv = 0, *wimage = 0;
+	WCHAR curbuf[4096];
+	int pid = -1;
+	ULONG curlen;
+	size_t cmdlen;
+
+	if (__ntpath(path, &np, OBJ_CASE_INSENSITIVE) < 0) return -1;
+
+	wimage = __utf8_to_utf16(path, 0);
+	if (!wimage) { errno = ENOMEM; goto out; }
+	{ size_t k; for (k = 0; wimage[k]; k++) if (wimage[k] == '/') wimage[k] = '\\'; }
+	if (!argv) { errno = EFAULT; goto out; }
+	wcmd = build_cmdline(argv);
+	if (!wcmd) goto out;   /* errno set by build_cmdline */
+	wenv = build_env_block(envp);
+	if (!wenv) goto out;   /* errno set by build_env_block */
+
+	/* Everything below goes into a UNICODE_STRING, whose Length is a
+	 * USHORT counting *bytes*.  A longer string does not truncate, it
+	 * wraps: the child would be handed a random prefix of its own
+	 * command line and split that.  So each length is checked against
+	 * what the field can hold before it is narrowed. */
+	cmdlen = wcslen_(wcmd);
+	if (cmdlen > __US_MAX_WCHARS) { errno = E2BIG; goto out; }
+
+	image.path = np.nt;
+	RtlInitUnicodeString(&image.dos, wimage);
+	image.command.Buffer = wcmd;
+	image.command.Length = (USHORT)(cmdlen * sizeof(WCHAR));
+	image.command.MaximumLength = (USHORT)(image.command.Length + sizeof(WCHAR));
+	curlen = RtlGetCurrentDirectory_U(sizeof curbuf, curbuf);
+	/* RtlGetCurrentDirectory_U reports the size it needed when the buffer
+	 * was too small, so a long enough directory would leave curlen past
+	 * the end of curbuf as well as past a USHORT. */
+	if (curlen > sizeof curbuf - sizeof(WCHAR)) { errno = ENAMETOOLONG; goto out; }
+	image.directory.Buffer = curbuf;
+	image.directory.Length = (USHORT)curlen;
+	image.directory.MaximumLength = sizeof curbuf;
+
+#ifdef _SPICULE_NATIVE_BUILD
+	/* The sanitizer shim starts a host executable without RuntimeData. */
+	(void)replace;
+	pid = launch_image(&image, wenv, std, out_process, out_usage, 0);
+#else
+	if (replace) {
+		struct __itimer_exec_state timer;
+		/* No observer can change or consume the schedule between its
+		 * snapshot and retiring it. The child's initial thread cannot
+		 * run until launch_image successfully resumes it. */
+		__sig_lock();
+		if (__itimer_exec_snapshot(&timer) == 0) {
+			pid = launch_image(&image, wenv, std, out_process, out_usage, &timer);
+			if (pid >= 0) __itimer_exec_retire();
+		}
+		__sig_unlock();
+	} else {
+		pid = launch_image(&image, wenv, std, out_process, out_usage, 0);
+	}
+#endif
+
+out:
 	__ntpath_free(&np);
 	if (wimage) __free(wimage);
 	if (wcmd) free(wcmd);
 	if (wenv) free(wenv);
-	if (runtime) __free(runtime);
 	return pid;
 }
 

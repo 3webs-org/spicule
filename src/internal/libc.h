@@ -402,7 +402,9 @@ void __mq_fd_replaced(int, __plat_handle_t);  /* follow fork/fcntl handle remake
  * its handle, update any matching standard-handle snapshot too, so the
  * process parameters do not retain the now-closed old value.  NULL with
  * errno on failure. */
-void *__fd_runtime_data(size_t *len, __plat_handle_t std[3])
+struct __itimer_exec_state;
+void *__fd_runtime_data(size_t *len, __plat_handle_t std[3],
+                        const struct __itimer_exec_state *timer)
     __attribute__((nonnull(1, 2)));
 
 /* Resolve a path in the fixed POSIX namespace.  __VFS_NONE means the path
@@ -577,6 +579,9 @@ void __rusage_children_reset(void);
 /* Start a program: the equivalent of posix_spawn.  Returns the child pid
  * (tracked in __children) or -1 with errno. */
 int __spawn(const char *path, char *const argv[], char *const envp[]);
+#ifdef _WIN32
+int __spawn_exec(const char *path, char *const argv[], char *const envp[]);
+#endif
 /* Resolve a program name the way execvp does: PATH search plus the .exe
  * suffix Windows wants.  Returns a malloc'd absolute path or NULL. */
 /* name is required: dereferenced unconditionally at entry
@@ -1177,6 +1182,34 @@ int __sig_disposition_is_default(int sig)
 int __sig_consume_child_stop(int pid);
 void __sigchld_job_control(struct __child *, int sig);
 void __sig_pending_reset_after_fork(void);
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
+/* RuntimeData inherits the REAL absolute deadline and the remaining
+ * budgets of the two CPU timers; a replacement has fresh CPU counters. */
+struct __itimer_exec_schedule {
+	long long value;
+	long long interval;
+	uint32_t flags;
+};
+struct __itimer_exec_state {
+	struct __itimer_exec_schedule real, virtual, prof;
+};
+enum {
+	__ITIMER_EXEC_APC = 1,
+	__ITIMER_EXEC_BLOCKED = 2,
+	__ITIMER_EXEC_IGNORED = 4,
+	__ITIMER_EXEC_PENDING = 8,
+	__ITIMER_EXEC_FLAGS = 15
+};
+void __sig_queue_itimer_signal(int signo) SPICULE_REQUIRES(__spicule_sig_lock_token);
+uint32_t __sig_itimer_exec_flags(int sig) SPICULE_REQUIRES(__spicule_sig_lock_token);
+void __sig_itimer_exec_restore(int sig, uint32_t flags) SPICULE_REQUIRES(__spicule_sig_lock_token);
+void __sig_itimer_exec_retire(int sig) SPICULE_REQUIRES(__spicule_sig_lock_token);
+int __itimer_exec_snapshot(struct __itimer_exec_state *state)
+    __attribute__((nonnull(1))) SPICULE_REQUIRES(__spicule_sig_lock_token);
+void __itimer_exec_retire(void) SPICULE_REQUIRES(__spicule_sig_lock_token);
+void __itimer_exec_stage(const struct __itimer_exec_state *state) __attribute__((nonnull(1)));
+int __itimer_exec_startup(void);
+#endif
 void __sig_queue_timer_signal(const void *info) __attribute__((nonnull(1)))
     SPICULE_REQUIRES(__spicule_sig_lock_token);
 void __sig_discard_timer_signal(int timerid)

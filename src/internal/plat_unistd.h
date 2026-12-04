@@ -19,7 +19,7 @@
  * an alertable APC is armed) lives entirely inside the backend function's
  * body.  Front-door bookkeeping that is this library's own POSIX-
  * satisfying strategy -- src/unistd/ids.c's pgid/sid statics,
- * src/unistd/sleep.c's alarm_due/alarm_seq generation counter -- is NOT
+ * the alarm generation counters in timer.c and sleep.c -- is NOT
  * part of this interface and stays in the front door, unchanged.
  */
 #ifndef _SPICULE_PLAT_UNISTD_H
@@ -36,29 +36,23 @@
  * seconds, 100ns ticks since the platform epoch.  Never fails. */
 long long __plat_time_now(void);
 
-/* Delivered when the process-wide alarm timer __plat_alarm_arm() armed
- * expires, on the thread that armed it, only while that thread is in an
- * alertable wait -- see sleep.c's banner for exactly what that does and
- * does not reach.  `seq` is whatever __plat_alarm_arm() was called with;
- * the front door uses it to tell a punctual expiry from one already
- * superseded by a later alarm()/alarm(0) (see sleep.c's alarm_apc
- * comment for why that identity check, not the clock, is the only
- * correct test). */
+/* Arm or withdraw the process-wide native alarm. On NT the callback
+ * enters timer.c's shared ITIMER_REAL state with the supplied generation,
+ * and programming the non-inheritable timer requires the signal lock. */
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
+#include "thread_annotations.h"
+#ifdef SPICULE_LOCKSET_ANALYSIS
+extern __spicule_lock_capability __spicule_sig_lock_token;
+#endif
+int __plat_alarm_arm(long long due, unsigned long seq)
+    SPICULE_REQUIRES(__spicule_sig_lock_token);
+void __plat_alarm_cancel(void) SPICULE_REQUIRES(__spicule_sig_lock_token);
+void __timer_alarm_apc_fire(unsigned long seq);
+#else
 typedef void (*__plat_alarm_fn)(unsigned long seq);
-
-/* Arm the process-wide alarm timer -- created lazily on first use and
- * kept for the life of the process, non-inheritable so fork()'s child
- * can simply forget it (see __plat_alarm_reset_after_fork) -- to call
- * `deliver(seq)` at absolute time `due`.  0 on success, -1 if the timer
- * could not be created or armed (alarm() has nowhere to report that;
- * see its own comment on why the caller treats this the same as "no
- * alarm could be honoured"). */
 int __plat_alarm_arm(long long due, unsigned long seq, __plat_alarm_fn deliver);
-
-/* Withdraw a pending request armed by __plat_alarm_arm(), if any.  Never
- * fails: alarm.html gives alarm() no error to report one with, and a
- * timer that was never created has nothing to withdraw. */
 void __plat_alarm_cancel(void);
+#endif
 
 /* fork()'s child side: forget the timer handle without closing it (it
  * was created non-inheritable, so the value was never duplicated into

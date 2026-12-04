@@ -1,8 +1,7 @@
 /* SPDX-FileCopyrightText: (C) 2026 Gavin John
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * ualarm(): "undefined-ok" on NT for the same reason getitimer()/
- * setitimer() are. ualarm.html's DESCRIPTION is ITIMER_REAL in different
+ * ualarm.html's DESCRIPTION is ITIMER_REAL in different
  * units, so this is built directly on setitimer(ITIMER_REAL, ...)
  * (src/time/linux/plat_itimer.c) rather than a second raw mechanism.
  */
@@ -43,7 +42,9 @@ unsigned ualarm(unsigned useconds, unsigned interval)
 	 * UINT_MAX microseconds (~71.5 minutes) cannot be represented in
 	 * ualarm()'s own unsigned-microseconds return at all, and reporting
 	 * the wrapped low bits would be a wrong answer, not an honest one. */
-	if (old.it_value.tv_sec > (time_t)(0xFFFFFFFFU / 1000000U)) return 0xFFFFFFFFU;
+	if (old.it_value.tv_sec > (time_t)(0xFFFFFFFFU / 1000000U) ||
+	    (old.it_value.tv_sec == (time_t)(0xFFFFFFFFU / 1000000U) &&
+	     old.it_value.tv_usec > 0xFFFFFFFFU % 1000000U)) return 0xFFFFFFFFU;
 	return (unsigned)old.it_value.tv_sec * 1000000U + (unsigned)old.it_value.tv_usec;
 }
 

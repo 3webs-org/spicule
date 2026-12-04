@@ -1156,6 +1156,48 @@ static int pending_timer_index(int timerid)
 	return -1;
 }
 
+#if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
+uint32_t __sig_itimer_exec_flags(int sig)
+{
+	uint32_t flags = 0;
+	if (sigismember(&blocked, sig)) flags |= __ITIMER_EXEC_BLOCKED;
+	if (handlers[sig] == SIG_IGN) flags |= __ITIMER_EXEC_IGNORED;
+	if (pending_member(sig)) flags |= __ITIMER_EXEC_PENDING;
+	return flags;
+}
+
+void __sig_itimer_exec_restore(int sig, uint32_t flags)
+{
+	if (flags & __ITIMER_EXEC_BLOCKED) sigaddset(&blocked, sig);
+	if (flags & __ITIMER_EXEC_IGNORED) handlers[sig] = SIG_IGN;
+	if (flags & __ITIMER_EXEC_PENDING) __sig_queue_itimer_signal(sig);
+}
+
+void __sig_itimer_exec_retire(int sig)
+{
+	discard_pending_signo(&process_pending, sig);
+	discard_pending_signo(&thread_pending, sig);
+}
+
+void __sig_queue_itimer_signal(int signo)
+{
+	siginfo_t info = {0};
+	if (sigismember(&process_pending.set, signo)) return;
+	if (process_pending.ordinary_count < SIGQUEUE_MAX) {
+		info.si_signo = signo;
+		info.si_code = SI_KERNEL;
+		append_pending_to(&process_pending, &info, 0);
+	} else {
+		/* A standard interval timer signal still becomes pending when the sigqueue
+		 * payload budget is full. The bit-only fallback is consumed
+		 * by take_pending_signal_from(). */
+		sigaddset(&process_pending.set, signo);
+		notify_signal_waiters();
+		__sig_notify_delivery();
+	}
+}
+#endif
+
 void __sig_queue_timer_signal(const void *data)
 {
 	const siginfo_t *si = data;

@@ -4731,6 +4731,9 @@ NOTIMPL(NtCreateThreadEx, (PHANDLE a, ACCESS_MASK b, POBJECT_ATTRIBUTES c, HANDL
 	PVOID e, PVOID f, ULONG g, SIZE_T h, SIZE_T i, SIZE_T j, PVOID k))
 NOTIMPL(NtTerminateThread, (HANDLE a, NTSTATUS b))
 NOTIMPL(NtQueryInformationThread, (HANDLE a, THREADINFOCLASS b, PVOID c, ULONG d, PULONG e))
+/* The native harness has neither NT thread priorities nor a scheduler
+ * that implements their semantics. Refuse changes just like queries. */
+NOTIMPL(NtSetInformationThread, (HANDLE a, THREADINFOCLASS b, const void *c, ULONG d))
 /* pthread_cancel() queues deferred cancellation through the target's NT
  * thread handle and redirects its context for asynchronous cancellation.
  * Native pthread creation is deliberately refused above, so no such handle

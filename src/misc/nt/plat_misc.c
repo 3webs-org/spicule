@@ -16,6 +16,7 @@
 #include <sys/resource.h>
 #include "libc.h"
 #include "plat_misc.h"
+#include "plat_process.h"
 #include "plat_fd.h"
 
 void __plat_yield(void)
@@ -44,12 +45,29 @@ static int open_process(pid_t pid, ACCESS_MASK want, __plat_handle_t *out) // NO
 	return 0;
 }
 
-int __plat_process_open_checked(pid_t pid, __plat_handle_t *out)
+int __plat_process_exists_checked(pid_t pid)
 {
-	int r = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION, out);
-	if (r == 0) return 0;
-	errno = r == -2 ? EPERM : ESRCH;
-	return -1;
+	OBJECT_ATTRIBUTES oa;
+	CLIENT_ID cid;
+	HANDLE process;
+	NTSTATUS status;
+	int exited;
+
+	InitializeObjectAttributes(&oa, 0, 0, 0, 0);
+	cid.UniqueProcess = (HANDLE)(ULONG_PTR)pid;
+	cid.UniqueThread = 0;
+	status = NtOpenProcess(&process, SYNCHRONIZE, &oa, &cid);
+	if (!NT_SUCCESS(status)) {
+		errno = status == (NTSTATUS)STATUS_ACCESS_DENIED ? EPERM : ESRCH;
+		return 0;
+	}
+	/* A process can exit with code STATUS_PENDING. The object's
+	 * signaled state distinguishes that exit from a live process. */
+	exited = __plat_process_wait(process, __PLAT_WAIT_NOHANG);
+	(void)NtClose(process);
+	if (exited == 0) return 1;
+	errno = ESRCH;
+	return 0;
 }
 
 int __plat_process_open(pid_t pid, __plat_handle_t *out)
