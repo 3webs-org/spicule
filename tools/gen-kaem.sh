@@ -92,23 +92,20 @@
 #   - CRT: nt's crt/crt1.c defines _start itself, in C -- tcc's PE linker
 #     accepts a plain C function named _start as the entry point with
 #     -nostdlib, so one object is the whole story. linux's real ELF entry
-#     point cannot be C at all (the kernel hands the new process's first
+#     point cannot use a C function prologue (the kernel hands the first
 #     thread a bare stack pointer with argc/argv/envp/auxv on it and no
-#     return address -- see crt/linux/aarch64/start.S's own header for why
+#     return address -- see crt/linux/aarch64/start.c's own header for why
 #     that boundary needs hand-written assembly the same way musl and
 #     glibc keep it), so PLATFORM=linux's real crt is two objects,
 #     crt/linux/crt1.c (argv/environ/TLS setup, calls main()) AND
-#     crt/linux/$(ARCH)/start.S (the actual `_start` symbol, which calls
+#     crt/linux/$(ARCH)/start.c (the actual `_start` symbol, which calls
 #     into crt1.c's entry function) -- both real, both required, and both
 #     copied into lib/ under their own names (crt1.o, start.o). The
 #     generated linux script's target list is therefore `lib/libc.a
 #     lib/crt1.o lib/start.o`, not just the first two.
 #   - Flags: both backends compile freestanding without stack protectors.
 #     Linux/aarch64 also disables outline atomics to avoid runtime calls.
-#   - Arch coverage: today the tree's only real PLATFORM=linux entry point
-#     is aarch64's (crt/linux/aarch64/start.S) -- i386 and x86_64 have no
-#     crt/linux/$(ARCH)/ of their own yet (crt/linux/crt1.c's own header:
-#     "x86_64 next"). kaem_platform_arches() below skips a linux arch with
+#   - Arch coverage: kaem_platform_arches() below skips a linux arch with
 #     no real entry point rather than asking make to satisfy a `lib/
 #     start.o` goal that has no rule -- the same "loud, immediate error
 #     rather than a silent wrong guess" instinct as everything else here,
@@ -162,8 +159,8 @@ kaem_arches() {
 # qualifies -- crt/crt1.c is a single platform-agnostic file, needing no
 # per-arch entry point of its own (see the top-of-file note on why nt gets
 # away with one crt object). For "linux", an arch only qualifies once it
-# has a real crt/linux/$a/ entry point (crt/linux/$(ARCH)/start.S or
-# equivalent) -- today that is aarch64 alone. Checked here, up front,
+# has a real crt/linux/$a/ entry point (crt/linux/$(ARCH)/start.c or
+# equivalent). Checked here, up front,
 # rather than left for the dry run to discover: asking make for a `lib/
 # start.o` goal with no rule for it is a Makefile error ("No rule to make
 # target 'lib/start.o'"), not a clear one from this script, and would abort
@@ -560,12 +557,12 @@ linux)
 # crt1.o and start.o: two objects, not one -- unlike nt's crt/crt1.c
 # (which defines _start itself, in C: tcc's PE linker accepts a plain C
 # function named _start as the entry point under -nostdlib), a native ELF
-# entry point cannot be C at all -- the kernel hands the new process a bare
+# entry point cannot use a C function prologue: the kernel hands it a bare
 # stack pointer with argc/argv/envp/auxv on it and no return address, a
 # boundary that needs hand-written assembly the same way musl and glibc
-# keep it (see crt/linux/\$(ARCH)/start.S's own header). crt1.c does the
-# argv/environ/TLS setup and calls main(); start.S is the real \`_start\`
-# symbol and calls into crt1.c's entry function. Both are compiled like any
+# keep it (see crt/linux/\$(ARCH)/start.c's own header). crt1.c does the
+# argv/environ/TLS setup and calls main(); start.c defines \`_start\`
+# in file-scope assembly and calls into crt1.c. Both are compiled like any
 # other object, then copied into lib/ under their install names (mirrors
 # the Makefile's \`lib/%.o: obj/crt/.../%.o\` / \`cp\` rule).
 #"

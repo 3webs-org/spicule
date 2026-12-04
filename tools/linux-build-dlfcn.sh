@@ -12,7 +12,7 @@
 # which deliberately links against the HOST's own crt/libc to keep the
 # pilot lightweight), this one follows tools/linux-build-crt.sh's own,
 # heavier discipline instead: the test PROGRAM is built and linked
-# entirely on spicule's own crt/linux/crt1.c + crt/linux/aarch64/start.S
+# entirely on spicule's own crt/linux/crt1.c + crt/linux/aarch64/start.c
 # + the real lib/libc.a (-nostdlib -static -no-pie, no host crt, no
 # host libc). This is not incidental: plat_dlfcn.c's own symbol-
 # resolution-against-the-static-binary mechanism reads the RUNNING
@@ -66,7 +66,7 @@ echo "$TAG: configuring (platform=linux, native $CC)..."
 
 cfg_arch=$(sed -n 's/^ARCH *= *//p' "$BUILD/config.mak" | head -1)
 if [ "$cfg_arch" != "aarch64" ]; then
-	echo "$TAG: this build host configured ARCH=$cfg_arch, but crt/linux/aarch64/start.S is the only arch implemented so far -- see crt/linux/crt1.c's own banner." >&2
+	echo "$TAG: this native test uses aarch64. Use linux-build-dlfcn-cross.sh for ARCH=$cfg_arch." >&2
 	exit 1
 fi
 

@@ -13,7 +13,7 @@
 # means every one of them silently rides on the HOST's real glibc crt
 # (_start, argv/envp/auxv parsing, and -- easy to miss -- real TLS
 # setup via the dynamic linker) for everything this script's own
-# crt/linux/crt1.c + crt/linux/aarch64/start.S now do from scratch.
+# crt/linux/crt1.c + crt/linux/aarch64/start.c now do from scratch.
 # That is *why* errno (a __thread variable) always worked in those
 # pilots despite no spicule code anywhere setting up TPIDR_EL0: glibc's
 # own crt already had. This script is the first one that does not
@@ -74,13 +74,19 @@ echo "$TAG: configuring (platform=linux, native $CC)..."
 
 cfg_arch=$(sed -n 's/^ARCH *= *//p' "$BUILD/config.mak" | head -1)
 if [ "$cfg_arch" != "aarch64" ]; then
-	echo "$TAG: this build host configured ARCH=$cfg_arch, but crt/linux/aarch64/start.S is the only arch implemented so far -- see crt/linux/crt1.c's own banner." >&2
+	echo "$TAG: this native test uses aarch64. Use linux-build-crt-cross.sh for ARCH=$cfg_arch." >&2
 	exit 1
 fi
 
 echo "$TAG: building lib/crt1.o + lib/start.o + lib/libc.a's needed objects..."
 "${MAKE:-make}" -C "$BUILD" -f "$srcdir/Makefile" srcdir="$srcdir" \
 	lib/crt1.o lib/start.o obj/src/signal/linux/sigreturn_trampoline.o >/dev/null
+
+echo "$TAG: checking the process entry ABI..."
+# shellcheck disable=SC2086 # CC may include target and linker flags
+$CC -nostdlib -static -o "$BUILD/linux_start_abi" \
+	"$BUILD/lib/start.o" "$srcdir/fuzz/linux_start_abi.c"
+"$BUILD/linux_start_abi" argument
 
 FILES="
 	fuzz/linux_pilot_test_crt.c

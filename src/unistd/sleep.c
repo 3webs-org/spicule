@@ -134,6 +134,20 @@ void __alarm_reset_after_fork(void)
 }
 #endif
 
+static int delay_time(clockid_t clock, long long *ticks)
+    __attribute__((nonnull(2)));
+static int delay_time(clockid_t clock, long long *ticks)
+{
+	if (clock == CLOCK_REALTIME) {
+		*ticks = __plat_time_now();
+	} else {
+		struct timespec now;
+		if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return -1;
+		*ticks = __duration_ticks(now.tv_sec, now.tv_nsec);
+	}
+	return 0;
+}
+
 /* Wait out `ticks` 100ns units, alertable, so an alarm APC can be
  * delivered mid-wait (see header comment).
  *
@@ -143,10 +157,9 @@ void __alarm_reset_after_fork(void)
  * the __sig_thread_caught_count() comparison distinguishes (it only changes for
  * caught signals, not ignored ones).
  *
- * Elapsed time is measured on __plat_time_now(), not the performance
- * counter, so it agrees with alarm()'s system-clock deadlines even
- * across a clock step. */
-int __alertable_delay(long long ticks, long long *left, const char *operation)
+ * Relative delays use elapsed monotonic time, including after an early
+ * wake. An absolute realtime clock_nanosleep() uses the wall clock. */
+int __alertable_delay(long long ticks, long long *left, clockid_t clock)
 {
 	unsigned long caught = __sig_thread_caught_count();
 	long long start, now, t;
@@ -157,13 +170,12 @@ int __alertable_delay(long long ticks, long long *left, const char *operation)
 	 * a local an abandoned thread can safely leave half-updated. So
 	 * cancellation landing anywhere here, including mid-wait, is safe --
 	 * exactly what pthread_cancel/2-1,3-1,4-1 exercise. */
-	(void)operation;
-	start = __plat_time_now();
+	if (left) *left = ticks;
+	if (ticks > 0 && delay_time(clock, &start) < 0) return -1;
 	__sig_prepare_wait();
 	__pthread_testcancel();
 	__sig_drain_pending();
 	if (__sig_thread_caught_count() != caught) {
-		if (left) *left = ticks;
 		errno = EINTR;
 		return -1;
 	}
@@ -181,11 +193,23 @@ int __alertable_delay(long long ticks, long long *left, const char *operation)
 		__pthread_testcancel();
 		__sig_drain_pending();
 
-		now = __plat_time_now();
-		ticks -= now - start;
+		if (delay_time(clock, &now) < 0) return -1;
+		/* A realtime step can cross the signed tick domain. Form the
+		 * differences in unsigned ticks and bound the remaining wait. */
+		if (now >= start) {
+			unsigned long long elapsed = (unsigned long long)now -
+				(unsigned long long)start;
+			ticks = elapsed >= (unsigned long long)ticks ? 0 :
+				ticks - (long long)elapsed;
+		} else {
+			unsigned long long adjustment = (unsigned long long)start -
+				(unsigned long long)now;
+			ticks = adjustment > (unsigned long long)(INT64_MAX - ticks) ?
+				INT64_MAX : ticks + (long long)adjustment;
+		}
+		if (left) *left = ticks;
 		start = now;
 		if (__sig_thread_caught_count() != caught) {
-			if (left) *left = ticks > 0 ? ticks : 0;
 			errno = EINTR;
 			return -1;
 		}
@@ -199,12 +223,12 @@ int nanosleep(const struct timespec *req, struct timespec *rem)
 
 	if (!req || req->tv_nsec < 0 || req->tv_nsec >= 1000000000L || req->tv_sec < 0) { errno = EINVAL; return -1; }
 	ticks = __duration_ticks(req->tv_sec, req->tv_nsec);
-	if (__alertable_delay(ticks, &owed, "nanosleep()") < 0) {
+	if (__alertable_delay(ticks, &owed, CLOCK_MONOTONIC) < 0) {
 		/* nanosleep.html: "If the rmtp argument is non-NULL, the
 		 * timespec structure referenced by it is updated to contain
 		 * the amount of time remaining in the interval (the requested
 		 * time minus the time actually slept)." */
-		if (rem) {
+		if (rem && errno == EINTR) {
 			rem->tv_sec = (time_t)(owed / __TICKS_PER_SEC);
 			rem->tv_nsec = (long)(owed % __TICKS_PER_SEC) * 100;
 		}
@@ -218,7 +242,7 @@ unsigned sleep(unsigned s)
 {
 	long long owed = 0;
 	if (__alertable_delay((long long)s * __TICKS_PER_SEC, &owed,
-	    "sleep()") < 0)
+	    CLOCK_MONOTONIC) < 0)
 		/* sleep.html: returns the "unslept" amount in seconds, rounded
 		 * up for the same reason as alarm() -- 0 must mean the full
 		 * interval elapsed. */
@@ -229,7 +253,7 @@ unsigned sleep(unsigned s)
 int usleep(unsigned us)
 {
 	long long ticks = ((long long)us * __TICKS_PER_SEC + 999999) / 1000000;
-	return __alertable_delay(ticks, 0, "usleep()");
+	return __alertable_delay(ticks, 0, CLOCK_MONOTONIC);
 }
 
 int pause(void)

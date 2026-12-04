@@ -472,3 +472,15 @@ void positive_span_with_null_carrier(void)
 {
 	consume_bytes(0, 1); /* memory-contract-expect */
 }
+
+fixture_capacity_on_success(out, used, additional)
+int fixture_checked_add(size_t used, size_t additional, size_t *out);
+
+fixture_capacity_on_success(out, used, additional)
+int fixture_capacity_after_small_result(size_t used, size_t additional, size_t *out)
+{
+	size_t minimum;
+	if (!fixture_checked_add(used, additional, &minimum) || !used) return 0;
+	*out = used - 1;
+	return 1; /* memory-contract-expect */
+}

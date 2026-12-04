@@ -224,17 +224,17 @@ ${bin_catm} obj/include/bits/alltypes.h ${srcdir}/arch/x86_64/bits/alltypes.h.ge
 # crt1.o and start.o: two objects, not one -- unlike nt's crt/crt1.c
 # (which defines _start itself, in C: tcc's PE linker accepts a plain C
 # function named _start as the entry point under -nostdlib), a native ELF
-# entry point cannot be C at all -- the kernel hands the new process a bare
+# entry point cannot use a C function prologue: the kernel hands it a bare
 # stack pointer with argc/argv/envp/auxv on it and no return address, a
 # boundary that needs hand-written assembly the same way musl and glibc
-# keep it (see crt/linux/$(ARCH)/start.S's own header). crt1.c does the
-# argv/environ/TLS setup and calls main(); start.S is the real `_start`
-# symbol and calls into crt1.c's entry function. Both are compiled like any
+# keep it (see crt/linux/$(ARCH)/start.c's own header). crt1.c does the
+# argv/environ/TLS setup and calls main(); start.c defines `_start`
+# in file-scope assembly and calls into crt1.c. Both are compiled like any
 # other object, then copied into lib/ under their install names (mirrors
 # the Makefile's `lib/%.o: obj/crt/.../%.o` / `cp` rule).
 #
 ${CC} -std=c99 -nostdinc -fno-builtin -fno-stack-protector -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL -I${srcdir}/arch/x86_64 -I${srcdir}/arch/generic -Iobj/include -I${srcdir}/include -I${srcdir}/src/internal -Wall -Wno-unused-function -MMD -MF obj/crt/linux/crt1.d -c -o obj/crt/linux/crt1.o ${srcdir}/crt/linux/crt1.c
-${CC} -std=c99 -nostdinc -fno-builtin -fno-stack-protector -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL -I${srcdir}/arch/x86_64 -I${srcdir}/arch/generic -Iobj/include -I${srcdir}/include -I${srcdir}/src/internal -Wall -Wno-unused-function -MMD -MF obj/crt/linux/x86_64/start.d -c -o obj/crt/linux/x86_64/start.o ${srcdir}/crt/linux/x86_64/start.S
+${CC} -std=c99 -nostdinc -fno-builtin -fno-stack-protector -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL -I${srcdir}/arch/x86_64 -I${srcdir}/arch/generic -Iobj/include -I${srcdir}/include -I${srcdir}/src/internal -Wall -Wno-unused-function -MMD -MF obj/crt/linux/x86_64/start.d -c -o obj/crt/linux/x86_64/start.o ${srcdir}/crt/linux/x86_64/start.c
 ${bin_cp} obj/crt/linux/crt1.o lib/crt1.o
 ${bin_cp} obj/crt/linux/x86_64/start.o lib/start.o
 

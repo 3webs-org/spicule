@@ -632,3 +632,18 @@ void empty_span_with_null_carrier(void)
 {
 	consume_bytes(0, 0);
 }
+
+/* The callee is opaque so the caller must retain the checked sum fact
+ * even when interprocedural inlining is unavailable. */
+fixture_capacity_on_success(out, used, additional)
+int fixture_checked_add(size_t used, size_t additional, size_t *out);
+
+fixture_capacity_on_success(out, used, additional)
+int fixture_capacity_from_checked_add(size_t used, size_t additional,
+                                      size_t floor, size_t *out)
+{
+	size_t minimum;
+	if (!fixture_checked_add(used, additional, &minimum)) return 0;
+	*out = minimum < floor ? floor : minimum;
+	return 1;
+}

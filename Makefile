@@ -57,7 +57,7 @@ ARCH_GLOBS = $(addsuffix /$(ARCH)/*.[csS],$(SRC_DIRS)) $(srcdir)/arch/$(ARCH)/sr
 # header for why that one specifically cannot be plain C).
 PLAT_GLOBS = $(addsuffix /$(PLATFORM)/*.[csS],$(SRC_DIRS))
 # PLAT_ARCH_GLOBS is a third, innermost axis for a file that is specific
-# to BOTH the platform and the arch at once (crt/linux/aarch64/start.S:
+# to BOTH the platform and the arch at once (crt/linux/aarch64/start.c:
 # the raw ELF entry point, whose calling convention and register set are
 # as arch-specific as clone(2)'s trampoline, but only exist under
 # PLATFORM=linux at all -- NT has no equivalent, the loader hands crt1.c
@@ -303,7 +303,7 @@ lib/libntdll.a:
 
 # Not a plain `lib/%.o: obj/crt/%.o` pattern rule: that stem-matches on
 # the TARGET's basename alone, so for a crt object that lives in a
-# subdirectory of obj/crt/ (crt/linux/crt1.c, crt/linux/$(ARCH)/start.S
+# subdirectory of obj/crt/ (crt/linux/crt1.c, crt/linux/$(ARCH)/start.c
 # -- PLAT_GLOBS/PLAT_ARCH_GLOBS both nest one or two levels under crt/,
 # unlike crt/crt1.c's own unprefixed NT original) the pattern rule would
 # go looking for a same-named object directly under obj/crt/ that was
@@ -611,9 +611,8 @@ else
 # compiler driver defaults to PIE.
 PROG_LIBS = -static -lc -lgcc
 # PLATFORM=linux's own crt is two objects, not one: crt/linux/$(ARCH)/
-# start.S's real _start (sets up the stack, finds argc/argv/envp/auxv,
-# calls __linux_start_main) is a SEPARATE object from crt/linux/crt1.c's
-# __linux_start_main itself (see that file's own header comment) --
+# start.c defines _start and passes the kernel stack to __linux_start_main.
+# It builds as a separate object from crt/linux/crt1.c's __linux_start_main (see that file's own header comment) --
 # unlike NT's crt/crt1.c, which is both halves in one object. Omitting
 # lib/start.o here is exactly the failure this comment exists to head
 # off: a link that "succeeds" with `ld: warning: cannot find entry
@@ -1212,10 +1211,13 @@ TEST_EXES += obj/test/posix-timer-clock.exe
 obj/test/timer-clock-backend.o: $(srcdir)/src/time/timer.c $(GENH) | obj/test
 	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -Dclock_gettime=timer_fixture_clock_gettime -c -o $@ $<
 
-obj/test/posix-timer-clock.exe: $(srcdir)/test/timer-clock-fixture-src/main.c obj/test/timer-clock-backend.o $(ALL_LIBS) | obj/test
-	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/timer-clock-backend.o -Llib $(TESTPROG_LIBS)
+obj/test/sleep-clock-backend.o: $(srcdir)/src/unistd/sleep.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -Dclock_gettime=timer_fixture_clock_gettime -D__plat_time_now=timer_fixture_realtime -D__sig_wait_delivery=timer_fixture_wait -c -o $@ $<
 
--include obj/test/timer-clock-backend.d
+obj/test/posix-timer-clock.exe: $(srcdir)/test/timer-clock-fixture-src/main.c obj/test/timer-clock-backend.o obj/test/sleep-clock-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/timer-clock-backend.o obj/test/sleep-clock-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/timer-clock-backend.d obj/test/sleep-clock-backend.d
 
 # The native console probe is launched in an isolated console by the
 # Windows diagnostic harness, not by the normal test runner.

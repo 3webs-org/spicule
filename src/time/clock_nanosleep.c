@@ -68,9 +68,11 @@ int clock_nanosleep(clockid_t id, int flags, const struct timespec *req, struct 
 		ticks = __duration_ticks(req->tv_sec, req->tv_nsec);
 	}
 
-	result = __alertable_delay(ticks, &owed, "clock_nanosleep()");
+	result = __alertable_delay(ticks, &owed,
+		(flags & TIMER_ABSTIME) ? id : CLOCK_MONOTONIC);
+	if (result < 0) result = errno;
 	errno = saved_errno;
-	if (result < 0) {
+	if (result == EINTR) {
 		/* "If clock_nanosleep() is interrupted by a signal ... and
 		 * the rmtp argument is non-NULL ... the timespec structure
 		 * ... is updated to contain the amount of time remaining ...
@@ -80,7 +82,6 @@ int clock_nanosleep(clockid_t id, int flags, const struct timespec *req, struct 
 			rem->tv_sec = (time_t)(owed / __TICKS_PER_SEC);
 			rem->tv_nsec = (long)(owed % __TICKS_PER_SEC) * 100;
 		}
-		return EINTR;
 	}
-	return 0;
+	return result;
 }
