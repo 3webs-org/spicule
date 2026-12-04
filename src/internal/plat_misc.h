@@ -24,7 +24,7 @@
  * else) versus resource.c's getpriority()/setpriority() (uniformly
  * [ESRCH], no distinction at all).  That decision is made here, with
  * the real NTSTATUS in hand, not reconstructed from errno afterward --
- * see __plat_process_open_checked() vs __plat_process_open() below.
+ * see __plat_process_exists_checked() vs __plat_process_open() below.
  */
 #ifndef _SPICULE_PLAT_MISC_H
 #define _SPICULE_PLAT_MISC_H
@@ -57,40 +57,22 @@ int __plat_uname(struct utsname *u)
  * away" answer is not a POSIX failure and sched_yield() checks nothing. */
 void __plat_yield(void);
 
-/* Whether the process referred to by `h` (a handle this library already
- * owns -- a known child, or one just opened via __plat_process_open_
- * checked() below) is still alive: sched.c's process_exists() reads
- * "alive" as "opens and queries fine, and its ProcessBasicInformation.
- * ExitStatus is still STATUS_PENDING". 1 if alive; 0 with errno set to
- * [ESRCH] otherwise -- every failure reason (the query itself failing,
- * or a real exit status) reports the same [ESRCH] uniformly here, so
- * there is no per-status decision being hidden by the uniform answer. */
+/* Check a process whose handle the caller can keep live through the query.
+ * Return 1 when alive or 0 with errno set to ESRCH. */
 int __plat_process_alive(__plat_handle_t h);
 
-/* Open pid's process object for a query-only check (PROCESS_QUERY_
- * LIMITED_INFORMATION), the way sched.c's process_exists() needs:
- * [EPERM] iff the platform's own access check specifically refused
- * (STATUS_ACCESS_DENIED), [ESRCH] for every other failure (no such
- * pid). See this header's own banner for why that distinction cannot
- * wait until only errno is left to look at. out required: both
- * backends' shared static open_process() writes it unconditionally on
- * the success path with no NULL check, and this function's one real
- * call site (src/misc/sched.c) passes &process, never NULL. */
-int __plat_process_open_checked(pid_t pid, __plat_handle_t *out)
-    __attribute__((nonnull(2)));
+/* Check the process currently named by a positive pid without borrowing
+ * a child-table handle. Return 1 when alive or 0 with EPERM on access denial,
+ * ESRCH when the process no longer exists, or an error opening the handle. */
+int __plat_process_exists_checked(pid_t pid);
 
-/* Open pid's process object the same way, for resource.c's
- * getpriority()/setpriority(), which report [ESRCH] for every failure
- * uniformly -- no distinction to make, no status to keep in hand. out
- * required, same evidence as __plat_process_open_checked() above; both
- * real call sites (src/misc/resource.c) pass &h, never NULL. */
+/* Open pid's process object for resource.c's priority APIs, which report
+ * ESRCH uniformly on open failure. The output is required. */
 int __plat_process_open(pid_t pid, __plat_handle_t *out)
     __attribute__((nonnull(2)));
 
-/* Release a handle from __plat_process_open() or
- * __plat_process_open_checked(). It is not necessarily a descriptor (a
- * POSIX backend without process descriptors hands back the pid itself),
- * so it must not go to __plat_close(). */
+/* Release a handle from __plat_process_open(). It is not necessarily a
+ * descriptor on every platform. */
 void __plat_process_open_release(__plat_handle_t h);
 
 /* This process's own user/kernel CPU time, in 100ns units (NT's own
