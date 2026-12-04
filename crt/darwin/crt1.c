@@ -20,6 +20,7 @@
 #include "plat_exit.h"
 #include "darwin/kern.h"
 #include "darwin/tlv.h"
+#include "darwin/tsd.h"
 
 int main(int, char **, char **);
 
@@ -78,6 +79,7 @@ _Noreturn void __darwin_start(int argc, char **argv, char **envp, char **apple)
 	size_t envc = 0;
 	char *slash;
 
+	__darwin_errno_init();
 	if (__darwin_kimport_init() != 0) {
 		static const char msg[] = "spicule: cannot locate libsystem_kernel.dylib\n";
 		early_die(msg, sizeof msg - 1);

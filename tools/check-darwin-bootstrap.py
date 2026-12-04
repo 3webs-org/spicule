@@ -21,6 +21,13 @@ def check(build):
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"{path}: missing or empty bootstrap output")
 
+    # The public errno accessor may run on a thread's first signal.
+    # Keep compiler-generated TLV and emutls calls out of its object too.
+    errno_object = build / "obj/src/internal/errno.o"
+    imports = subprocess.check_output(["nm", "-u", errno_object], text=True).split()
+    if imports:
+        raise ValueError(f"{errno_object}: unexpected imports {imports}")
+
     for program in programs:
         listing = subprocess.check_output(["nm", "-u", program], text=True)
         imports = {line.split()[-1] for line in listing.splitlines() if line.strip()}
