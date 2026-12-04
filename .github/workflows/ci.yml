@@ -224,8 +224,6 @@ jobs:
             obj/test/posix-signal-thread-wait.exe obj/test/posix-select-signal.exe obj/test/posix-vdso-linux.exe obj/test/posix-sched-state.exe obj/test/posix-exec-sigmask-linux.exe
       - name: Cross-build the ARMv5TE bootstrap
         if: matrix.arch == 'x86_64'
-        env:
-          NIX_HARDENING_DISABLE: zerocallusedregs
         run: nix develop --fallback --command tools/linux-build-armv5-bootstrap-cross.sh obj/armv5-bootstrap
       - name: Check Linux signal restorer has no C unwind frame
         env:
