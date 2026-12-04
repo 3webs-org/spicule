@@ -201,6 +201,7 @@ static inline int __util_array_capacity(size_t current, size_t used, // NOLINT(b
 	maximum = (size_t)-1 / element_size;
 	if (minimum > maximum || current > maximum) { errno = ENOMEM; return 0; }
 	capacity = current < initial ? initial : current;
+	if (capacity > maximum) capacity = minimum;
 	while (capacity < minimum) {
 		if (capacity > maximum / 2) { capacity = minimum; break; }
 		capacity *= 2;
