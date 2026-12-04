@@ -118,11 +118,14 @@ int main(void)
 	CHECK(read(pipefd[0], &byte, 1) == 1 && byte == 'x');
 	CHECK(interrupts == 3);
 
+	/* Bytes become readable before the service handles an interrupt from
+	 * the same chunk. Keep SIGINT ignored until the service reaches EOF. */
+	CHECK(close(pipefd[1]) == 0);
+	CHECK(read(pipefd[0], &byte, 1) == 0);
 	CHECK(sigaction(SIGINT, &previous_action, NULL) == 0);
 	CHECK(pthread_sigmask(SIG_SETMASK, &previous_mask, NULL) == 0);
 	CHECK(sem_destroy(&source.read_done) == 0);
 	CHECK(sem_destroy(&source.go) == 0);
-	CHECK(close(pipefd[1]) == 0);
 	CHECK(close(pipefd[0]) == 0);
 	return fails != 0;
 }
