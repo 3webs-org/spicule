@@ -433,12 +433,8 @@ generated:
 # `sh` is .PHONY for a reason that bites otherwise: a directory named sh/
 # exists, so without it make considers the target already up to date and
 # does nothing.
-# obj/sh gets its own order-only directory target rather than joining
-# OBJ_DIRS: OBJ_DIRS is walked by the kaem bootstrap generator (it
-# dry-runs `make -B lib/libc.a lib/crt1.o`, whose mkdir lines come from
-# there), and boot/kaem/ builds the *library*, not this program -- an
-# obj/sh in those scripts would be a directory nothing there ever writes
-# into.  Same shape as obj/test below, for the same reason.
+# The shell has its own order-only directory target. That directory
+# appears in the NT bootstrap and standalone shell builds when needed.
 obj/sh:
 	mkdir -p $@
 
@@ -460,10 +456,7 @@ $(SH_EXE): $(SH_SRCS) $(srcdir)/src/sh/sh.h $(ALL_LIBS) | obj/sh
 
 sh: $(SH_EXE)
 
-# obj/bin gets its own order-only directory target for the same reason
-# obj/sh does, immediately above: it is a program directory the kaem
-# bootstrap generator's dry run of `lib/libc.a`/`lib/crt1.o` never writes
-# into, so it does not belong in OBJ_DIRS.
+# Standalone utilities also create their directory only when requested.
 obj/bin:
 	mkdir -p $@
 
