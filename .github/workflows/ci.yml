@@ -194,6 +194,12 @@ jobs:
           nix develop --fallback --command make -j"$(nproc)" "${tests[@]}"
           nix develop --fallback --command python3 tools/run-tests.py --runner env --timeout 120 \
             --profile runtime=linux --profile target_arch=aarch64 "${tests[@]}"
+      - name: Check i386 assembly labels across COFF and ELF backends
+        if: matrix.arch == 'i386'
+        run: |
+          nix develop --fallback --command tools/check-i386-asm-labels.sh _ llvm-nm clang --target=i686-w64-mingw32
+          nix develop --fallback --command tools/check-i386-asm-labels.sh "" llvm-nm clang --target=i686-linux-gnu
+          nix develop --fallback --command tools/check-i386-asm-labels.sh "" llvm-nm i386-win32-tcc
       - name: Build and run the x86 CRT
         if: matrix.arch != 'aarch64'
         env:
