@@ -884,3 +884,31 @@ void element_span_accepts_countdown(
 	for (size_t i = n; i > 0; i--)
 		d[i - 1] = s[i - 1];
 }
+
+/* A borrowed queue retains the layout of its fixed record array. Clang
+ * reports a symbolic offset for the nested union even at a fixed slot. */
+struct slot_message {
+	int kind;
+	union {
+		unsigned value;
+		void *pointer;
+	} payload;
+};
+
+struct slot_queue {
+	struct slot_message entries[2];
+};
+
+unsigned fixed_slot_payload(const struct slot_queue *queue)
+	__attribute__((nonnull(1)));
+unsigned fixed_slot_payload(const struct slot_queue *queue)
+{
+	return queue->entries[1].payload.value;
+}
+
+unsigned typed_payload(const struct slot_message *message)
+	__attribute__((nonnull(1)));
+unsigned typed_payload(const struct slot_message *message)
+{
+	return message->payload.value;
+}

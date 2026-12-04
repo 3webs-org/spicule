@@ -1198,9 +1198,8 @@ void __sig_queue_itimer_signal(int signo)
 }
 #endif
 
-void __sig_queue_timer_signal(const void *data)
+void __sig_queue_timer_signal(const siginfo_t *si)
 {
-	const siginfo_t *si = data;
 	int index = pending_timer_index(si->si_timerid);
 	if (index >= 0) {
 		siginfo_t *pending = &process_pending.entries[index].info;
