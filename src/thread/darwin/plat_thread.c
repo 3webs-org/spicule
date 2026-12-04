@@ -84,6 +84,7 @@ struct dw_thread_state {
 struct thread_area {
 	void *tsd[DW_TSD_SLOTS];
 	int err;
+	int posix_errno;
 };
 
 /* darwin_thread.state for a spawned thread; the main thread's block is
@@ -298,6 +299,12 @@ static void thread_main(struct darwin_thread *t)
 {
 	struct thread_area *area = unsafe_assume_valid_pointer((struct thread_area *)t->map);
 	__k_thread_set_tsd_base(area->tsd);
+	if (__darwin_tsd_self() != area->tsd) {
+		static const char message[] = "spicule: thread TSD setup failed\n";
+		__k_write(2, message, sizeof message - 1);
+		__k_exit(111);
+		__builtin_trap();
+	}
 	self_thread = t;
 	__atomic_store_n(&t->apc_wake_ready, 1, __ATOMIC_RELEASE);
 	t->entry(t->arg);
@@ -366,6 +373,7 @@ int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
 	area = (struct thread_area *)t->map;
 	area->tsd[DW_TSD_SLOT_SELF] = area->tsd;
 	area->tsd[DW_TSD_SLOT_ERRNO] = &area->err;
+	area->tsd[DW_TSD_SLOT_POSIX_ERRNO] = &area->posix_errno;
 
 	if (create_suspended) {
 		if (__k_thread_create(mach_task_self_, &t->port) != 0 ||

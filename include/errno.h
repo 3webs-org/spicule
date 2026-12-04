@@ -21,6 +21,13 @@ extern "C" {
  * this annotation to learn which thread-scoped fact a read of errno
  * requires proof of (some prior call or assignment on this path could have
  * set it) -- the family name lives here, not hardcoded in the checker. */
+/* The accessor itself only locates the existing per-thread cell. Signal
+ * handlers that change errno must save and restore its value. The NT
+ * build uses TinyCC static PE TLS. Other Windows compiler configurations
+ * can emit emulated TLS and are outside this annotation contract. */
+#if !defined(_WIN32) || defined(__TINYC__)
+async_signal_safe
+#endif
 requires_thread_token(errno_grounds)
 extern int *__errno_location(void) __attribute__((returns_nonnull));
 #define errno (*__errno_location())

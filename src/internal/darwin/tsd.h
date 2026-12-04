@@ -31,6 +31,10 @@
  * (never read from the main thread's libpthread-owned TSD). */
 #define DW_TSD_SLOT_TLV (DW_TSD_SLOTS - 1)
 #define DW_TSD_SLOT_EMUTLS (DW_TSD_SLOTS - 2)
+#define DW_TSD_SLOT_POSIX_ERRNO (DW_TSD_SLOTS - 3)
+
+/* Register the initial thread's libpthread-owned TSD before user code. */
+void __darwin_errno_init(void);
 
 /* spicule's own: slot 0 of an array spicule installs holds the array's
  * own address, so DW_TSD_SLOT_SELF reads give the base on x86_64, where

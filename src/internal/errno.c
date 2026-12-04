@@ -23,6 +23,34 @@
 // NOLINTBEGIN(misc-include-cleaner)
 #include "libc.h"
 
+#ifdef __APPLE__
+#include "darwin/tsd.h"
+
+/* Own errno storage must be available before a signal handler's first
+ * access. Neither Mach-O TLV nor GCC emutls can promise an allocation-free
+ * first access on a newly created thread. */
+static int main_errno;
+static void **main_tsd;
+
+void __darwin_errno_init(void)
+{
+	main_tsd = __darwin_tsd_self();
+	if (!main_tsd) __builtin_trap();
+}
+
+int *__errno_location(void)
+{
+	void **tsd = __darwin_tsd_self();
+
+	/* The initial thread's TSD belongs to libpthread. Only the raw
+	 * pthreads we create have our private slots. Before the CRT entry
+	 * initializes main_tsd, only the initial thread can use libc. */
+	if (!main_tsd || tsd == main_tsd)
+		return &main_errno;
+	return tsd[DW_TSD_SLOT_POSIX_ERRNO];
+}
+#else
+
 /* errno must be a per-thread, modifiable lvalue (C11 7.5p2, POSIX XSH 2.3).
  * spicule has no threads of its own, but the NT programs it links into do,
  * and this shape is part of the library's ABI -- getting it right now is
@@ -51,5 +79,7 @@ int *__errno_location(void)
 {
 	return &__errno_val;
 }
+
+#endif
 
 // NOLINTEND(misc-include-cleaner)

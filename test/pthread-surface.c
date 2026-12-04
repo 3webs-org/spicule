@@ -255,6 +255,69 @@ static void *errno_isolation_thread(void *argument)
 	return NULL;
 }
 
+#if defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+static volatile sig_atomic_t errno_seen;
+
+static void record_signal_errno(int sig)
+{
+	int saved = errno;
+	(void)sig;
+	errno_seen = saved;
+	(void)close(-1);
+	errno = saved;
+}
+
+static int signal_errno_round(int marker)
+{
+	int status;
+	pid_t child;
+
+	/* Let the handler observe the cell before this thread assigns to it. */
+	errno_seen = -1;
+	if (raise(SIGUSR1) != 0 || errno_seen == -1 ||
+	    (errno_seen == EACCES && marker != EACCES))
+		return 1;
+	errno = marker;
+	errno_seen = -1;
+	if (raise(SIGUSR1) != 0 || errno_seen != marker || errno != marker)
+		return 1;
+	child = fork();
+	if (child == 0)
+		_exit(errno == marker ? 0 : 1);
+	if (child < 0 || waitpid(child, &status, 0) != child)
+		return 1;
+	return !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+}
+
+static void *signal_errno_thread(void *argument)
+{
+	return signal_errno_round(EDOM) ? argument : NULL;
+}
+
+static void test_signal_errno(void)
+{
+	struct sigaction action = {0}, previous;
+	pthread_t thread;
+	void *result = NULL;
+
+	sigemptyset(&action.sa_mask);
+	action.sa_handler = record_signal_errno;
+	if (sigaction(SIGUSR1, &action, &previous) != 0) {
+		CHECK(0);
+		return;
+	}
+	CHECK(signal_errno_round(EACCES) == 0);
+	if (pthread_create(&thread, NULL, signal_errno_thread, &thread) == 0) {
+		CHECK(pthread_join(thread, &result) == 0);
+		CHECK(result == NULL);
+		CHECK(errno == EACCES);
+	} else {
+		CHECK(0);
+	}
+	CHECK(sigaction(SIGUSR1, &previous, NULL) == 0);
+}
+#endif
+
 static void test_errno_thread_isolation(void)
 {
 #ifdef _SPICULE_NATIVE_BUILD
@@ -344,6 +407,9 @@ int main(void)
 	test_condition_validation();
 	test_rwlock_timed_acquisition();
 	test_errno_thread_isolation();
+#if defined(__APPLE__) && !defined(_SPICULE_NATIVE_BUILD)
+	test_signal_errno();
+#endif
 	test_errno_sync_close_isolation();
 	return fails != 0;
 }
