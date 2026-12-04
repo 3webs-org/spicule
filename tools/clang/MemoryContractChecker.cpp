@@ -516,10 +516,22 @@ static bool sameMemberBase(const MemberExpr *Left, const MemberExpr *Right,
                            CheckerContext &C) {
   if (Left->isArrow() != Right->isArrow())
     return false;
-  if (Left->isArrow())
-    return C.getSVal(Left->getBase()) == C.getSVal(Right->getBase());
-  return carrierRegion(Left->getBase(), C) ==
-         carrierRegion(Right->getBase(), C);
+  if (Left->isArrow()) {
+    auto Pointee = [&](const Expr *Base) -> const MemRegion * {
+      if (const MemRegion *Region = C.getSVal(Base).getAsRegion())
+        return Region;
+      // The expression value may have been purged before checkPreCall.
+      // Recover a known pointer from its carrier instead of equating
+      // two unknown expression values.
+      if (const MemRegion *Carrier = carrierRegion(Base, C))
+        return C.getState()->getSVal(loc::MemRegionVal(Carrier)).getAsRegion();
+      return nullptr;
+    };
+    const MemRegion *Base = Pointee(Left->getBase());
+    return Base && Base == Pointee(Right->getBase());
+  }
+  const MemRegion *Base = carrierRegion(Left->getBase(), C);
+  return Base && Base == carrierRegion(Right->getBase(), C);
 }
 
 static ProgramStateRef assumeFieldSpan(const Expr *Expression,
@@ -2960,11 +2972,29 @@ public:
                                      Call.getArgSVal(Contract.Length),
                                      Multiplier, C.getState(),
                                      C.getSValBuilder());
-      ProgramStateRef ProofState = assumeFieldSpan(
-          Call.getArgExpr(Contract.Pointer),
-          Call.getArgExpr(Contract.Length),
-          Call.getArgSVal(Contract.Pointer),
-          Call.getArgSVal(Contract.Length), C.getState(), C);
+      // For size * count with a unit size, the count can itself be the
+      // record field paired with this pointer (for example, fwrite).
+      unsigned FieldLength = Contract.Length;
+      if (Contract.Multiplier < Call.getNumArgs()) {
+        const llvm::APSInt *Factor = C.getSValBuilder().getKnownValue(
+            C.getState(), Call.getArgSVal(Contract.Length));
+        if (Factor && *Factor == 1)
+          FieldLength = Contract.Multiplier;
+      }
+      ProgramStateRef ProofState = C.getState();
+      // A nested side effect can change the record between evaluating
+      // the pointer and its length. The post-argument store is usable
+      // for field-span reconstruction only if evaluation cannot mutate it.
+      if (const auto *Expression =
+              dyn_cast_or_null<CallExpr>(Call.getOriginExpr()))
+        if (!Expression->getCallee()->HasSideEffects(C.getASTContext()) &&
+            llvm::none_of(Expression->arguments(), [&](const Expr *Argument) {
+              return Argument->HasSideEffects(C.getASTContext());
+            }))
+          ProofState = assumeFieldSpan(
+              Call.getArgExpr(Contract.Pointer), Call.getArgExpr(FieldLength),
+              Call.getArgSVal(Contract.Pointer), Call.getArgSVal(FieldLength),
+              ProofState, C);
       if (!spanProven(Call.getArgSVal(Contract.Pointer), Length,
                       ProofState, C) &&
           !typedObjectSpanProven(Call.getArgExpr(Contract.Pointer),
