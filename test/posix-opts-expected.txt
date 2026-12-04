@@ -27,7 +27,7 @@
 # compile/link evidence (and, where noted, a native aarch64-linux run of
 # the unmodified upstream source), not an observed Wine run.
 #
-# COUNTS PASS=1526 BUG=0 UNIMPL=0 NA=83 FLAKY=1
+# COUNTS PASS=1529 BUG=0 UNIMPL=0 NA=80 FLAKY=1
 aio_read/8-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite reports UNTESTED because prioritized I/O is not supported; asynchronous I/O itself is implemented
 aio_return/4-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite check is self-contradictory: after probing an invalid aiocb it expects aio_error on a different completed request to return EINVAL
 aio_suspend/5-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite's own gate does an exact-equality sysconf(_SC_ASYNCHRONOUS_IO) check against the POSIX.1-2001 value; this project deliberately answers the POSIX.1-2008 value, so it exits UNSUPPORTED regardless of AIO's real implementation status
@@ -35,10 +35,7 @@ aio_write/6-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite reports UNT
 clock_getcpuclockid/1-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNSUPPORTED
 clock_getcpuclockid/5-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNSUPPORTED
 clock_settime/1-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNTESTED
-clock_settime/17-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNRESOLVED
-clock_settime/17-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNRESOLVED
 clock_settime/19-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNTESTED
-clock_settime/20-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNRESOLVED
 clock_settime/4-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite requires root privilege and reports UNTESTED for this unprivileged runtime
 clock_settime/4-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite reports UNRESOLVED because this runtime cannot set the system clock
 clock_settime/5-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite requires root privilege and reports UNTESTED for this unprivileged runtime
