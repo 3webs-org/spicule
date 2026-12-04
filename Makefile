@@ -225,12 +225,12 @@ endif
 # program link now (PROG_LIBS/PROG_CRT link cleanly under PLATFORM=linux
 # too -- `make obj/sh/sh.exe` works there directly), but install-check
 # itself still probes wine/PE-only tooling that platform=linux has no
-# equivalent of, so `all` only chases the whole group on PLATFORM=nt;
-# platform=linux's `all` stops at the library + crt objects themselves
-# (ALL_LIBS above already omits DEF_FILES/ALL_TOOLS the same way) --
-# see the Makefile PLAT_GLOBS comment and configure's --platform flag.
+# equivalent of. Darwin and NT build the shell and utilities in `all`.
+# Linux's `all` builds the library and CRT objects.
 ifeq ($(PLATFORM),nt)
 all: $(ALL_LIBS) $(ALL_TOOLS_BUILT) $(SH_EXE) $(BIN_EXES)
+else ifeq ($(PLATFORM),darwin)
+all: $(ALL_LIBS) $(SH_EXE) $(BIN_EXES)
 else
 all: $(ALL_LIBS)
 endif
@@ -491,7 +491,7 @@ obj/bin/%.exe: $(srcdir)/bin/%.c $(ALL_LIBS) | obj/bin
 # rpath-plugin.c is kept out of it (see the comment by
 # obj/test/rpath-plugin.dll), even though delayall.c, unlike that file,
 # does have a main and is otherwise an ordinary test.
-TEST_SRCS = $(filter-out $(srcdir)/test/delayall.c,$(sort $(wildcard $(srcdir)/test/*.c)))
+TEST_SRCS = $(filter-out $(srcdir)/test/delayall.c $(srcdir)/test/posix-darwin-emutls.c,$(sort $(wildcard $(srcdir)/test/*.c)))
 ifeq ($(ARCH),aarch64)
 # These three tests exercise compiler facilities the arm64 TinyCC target does
 # not provide yet: stack alloca, x87 inline assembly, and float-to-int runtime
@@ -1092,7 +1092,8 @@ TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 endif
 
 ifeq ($(PLATFORM),darwin)
-TEST_SRCS += $(srcdir)/test/posix-signal-fault-linux.c $(srcdir)/test/posix-dl-darwin.c
+TEST_SRCS += $(srcdir)/test/posix-signal-fault-linux.c $(srcdir)/test/posix-dl-darwin.c $(srcdir)/test/posix-darwin-emutls.c
+obj/test/posix-darwin-emutls.exe: TEST_STD += $(DARWIN_EMUTLS_FLAG)
 TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 
 # test/posix-dl-darwin.c's fixtures, test/dl-darwin-fixtures/*.c, built
