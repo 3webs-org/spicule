@@ -370,8 +370,8 @@ int __plat_thread_queue_apc(__plat_handle_t h, __plat_apc_fn fn, void *arg1,
  * touches any __thread variable. Always nonzero on Linux and Darwin. */
 int __plat_thread_tls_ready(void);
 /* Force `h` -- which the caller has already suspended -- to resume
- * execution at `target` (a _Noreturn trampoline) rather than wherever it
- * was interrupted.  The GetContextThread/patch-one-field/SetContextThread
+ * execution at `target` (a _Noreturn entry) rather than wherever it
+ * was interrupted.  The GetContextThread/adjust-resume-state/SetContextThread
  * sequence this takes is NT/arch-ABI-specific CONTEXT-record knowledge
  * with no POSIX-facing decision anywhere inside it, so it stays one call
  * rather than being fragmented across the suspend/resume bracketing it in
