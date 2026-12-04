@@ -78,7 +78,7 @@ static void advance_shared_generation(volatile unsigned *value)
 struct cond_waiter {
 	struct cond_waiter *previous;
 	struct cond_waiter *next;
-	__plat_handle_t semaphore;
+	__plat_handle_t never_null semaphore;
 	int linked;
 };
 
@@ -283,10 +283,7 @@ static void cond_wait_cleanup(void *argument)
 		if (cleanup->waiter->linked)
 			unlink_waiter(cleanup->cond, cleanup->waiter);
 		__plat_fast_unlock();
-		if (cleanup->waiter->semaphore) {
-			__plat_sync_close(cleanup->waiter->semaphore);
-			cleanup->waiter->semaphore = 0;
-		}
+		__plat_sync_close(cleanup->waiter->semaphore);
 	}
 	if (!cleanup->mutex_held) {
 		(void)pthread_mutex_lock(cleanup->mutex);
@@ -421,6 +418,7 @@ static int cond_wait(pthread_cond_t *__restrict cond,
 {
 	struct cond_data *data;
 	struct cond_waiter *waiter;
+	__plat_handle_t semaphore = 0;
 	struct cond_cleanup cleanup;
 	clockid_t clock;
 	int result = 0, lock_error = 0, old_state = PTHREAD_CANCEL_ENABLE;
@@ -436,12 +434,14 @@ static int cond_wait(pthread_cond_t *__restrict cond,
 	if (data->pshared == PTHREAD_PROCESS_SHARED)
 		return shared_cond_wait(data, mutex, absolute);
 	clock = data->clock;
-	waiter = calloc(1, sizeof *waiter);
+	waiter = malloc(sizeof *waiter);
 	if (!waiter) return EAGAIN;
-	if (__plat_semaphore_create(0, 1, 0, &waiter->semaphore) < 0) {
+	if (__plat_semaphore_create(0, 1, 0, &semaphore) < 0 || !semaphore) {
 		free(waiter);
 		return EAGAIN;
 	}
+	const struct cond_waiter initial = { .semaphore = semaphore };
+	*waiter = initial;
 	cleanup.cond = data;
 	cleanup.waiter = waiter;
 	cleanup.mutex_held = 0;
@@ -520,7 +520,7 @@ static int cond_wait(pthread_cond_t *__restrict cond,
 		pthread_setcancelstate(old_state, 0);
 	}
 	pthread_cleanup_pop(0);
-	if (waiter->semaphore) __plat_sync_close(waiter->semaphore);
+	__plat_sync_close(waiter->semaphore);
 	free(waiter);
 	if (error) return error;
 	return lock_error ? lock_error : result;

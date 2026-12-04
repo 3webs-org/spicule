@@ -372,3 +372,26 @@ unsigned long long widened_access_exceeds_proven_element(
 	const unsigned long long *wide = (const unsigned long long *)(const void *)s;
 	return wide[n - 1] + last; /* ownership-expect: pointer-extent */
 }
+
+void initializes_unchecked_holder(struct nonnull_holder *holder, char **maybe)
+    __attribute__((nonnull(1)));
+void initializes_unchecked_holder(struct nonnull_holder *holder, char **maybe)
+{
+	const struct nonnull_holder initial = { .words = maybe }; /* ownership-expect: pointer-null */
+	*holder = initial;
+}
+
+struct optional_wake { void *event; };
+void notify_wake(void *) __attribute__((nonnull(1)));
+void notify_unchecked_wake(const struct optional_wake *item) __attribute__((nonnull(1)));
+void notify_unchecked_wake(const struct optional_wake *item)
+{
+	notify_wake(item->event); /* ownership-expect: pointer-null */
+}
+
+struct queued_signals { unsigned counts[8]; };
+void count_unchecked_queued_signal(void *argument, unsigned number)
+{
+	struct queued_signals *state = argument;
+	if (number < 8) state->counts[number]++; /* ownership-expect: pointer-null */
+}

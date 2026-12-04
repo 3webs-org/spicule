@@ -884,3 +884,30 @@ void element_span_accepts_countdown(
 	for (size_t i = n; i > 0; i--)
 		d[i - 1] = s[i - 1];
 }
+
+void initializes_checked_holder(struct nonnull_holder *holder, char **maybe)
+    __attribute__((nonnull(1)));
+void initializes_checked_holder(struct nonnull_holder *holder, char **maybe)
+{
+	if (!maybe) return;
+	const struct nonnull_holder initial = { .words = maybe };
+	*holder = initial;
+}
+
+struct optional_wake { void *event; };
+void notify_wake(void *) __attribute__((nonnull(1)));
+void notify_linked_wake(const struct optional_wake *item) __attribute__((nonnull(1)));
+void notify_linked_wake(const struct optional_wake *item)
+{
+	void *event = item->event;
+	if (!event) __builtin_trap();
+	notify_wake(event);
+}
+
+struct queued_signals { unsigned counts[8]; };
+void count_queued_signal(void *argument, unsigned number) __attribute__((nonnull(1)));
+void count_queued_signal(void *argument, unsigned number)
+{
+	struct queued_signals *state = argument;
+	if (number < 8) state->counts[number]++;
+}

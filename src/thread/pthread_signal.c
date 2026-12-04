@@ -11,6 +11,9 @@
 #include "pthread_impl.h"
 #include "plat_thread.h"
 
+/* The only protocol argument is the target's pthread control block. Both
+ * direct dispatch and the queued callback pass the same validated target. */
+static void __PLAT_APC_CALL signal_apc(void *, void *, void *) __attribute__((nonnull(1)));
 static void __PLAT_APC_CALL signal_apc(void *argument, void *signal_value, void *unused) // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 {
 	struct __pthread *thread = argument;
