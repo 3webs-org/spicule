@@ -752,6 +752,29 @@ if [ -n "$win_unclassified" ]; then
 fi
 
 
+# This harness links the NT backend. A top-level source excluded by the NT
+# Makefile selection must either have an explicit native disposition or move
+# to its backend's fixture directory, where this harness does not discover it.
+# Use the x86_64 census to avoid TinyCC-only omissions on other architectures.
+nt_test_sources=$(
+	make -s -C "$srcdir" -f Makefile -f - PLATFORM=nt ARCH=x86_64 \
+		CONFIG_MAK=/dev/null native-test-sources <<'MAKE'
+native-test-sources:
+	@printf '%s\n' $(TEST_SRCS)
+MAKE
+) || exit 2
+for source in "$srcdir"/test/*.c; do
+	name=$(basename "$source" .c)
+	if printf '%s\n' "$nt_test_sources" | grep -Fxq "./test/$name.c"; then
+		continue
+	fi
+	if [ -z "$(not_native "$name")" ]; then
+		printf '%s: %s is outside the NT test selection but has no native disposition\n' "$TAG" "$name" >&2
+		exit 2
+	fi
+done
+
+
 TINC="-I$srcdir/obj/include -I$srcdir/include -I$srcdir/arch/$ARCH -I$srcdir/arch/generic"
 ran=0 passed=0 nolink=0 skipped=0 unverified=0
 : > "$OBJ/unlinkable.txt"
