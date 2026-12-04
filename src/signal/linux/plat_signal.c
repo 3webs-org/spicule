@@ -575,7 +575,7 @@ void __plat_sig_default_terminate(int sig)
 	raw_syscall(SYS_kill, pid, (long)sig, 0L, 0L, 0L, 0L);
 }
 
-/* arch/aarch64/src/sigreturn_trampoline.S has the real SA_RESTORER ABI
+/* src/signal/linux/sigreturn_trampoline.c has the real SA_RESTORER ABI
  * contract. Declared as a plain function so `act.k_restorer =
  * __spicule_sigreturn_trampoline` below needs no cast. */
 void __spicule_sigreturn_trampoline(void); // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- libc-internal name is intentionally reserved against application collision
