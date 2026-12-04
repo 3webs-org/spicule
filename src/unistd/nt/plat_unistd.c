@@ -21,8 +21,7 @@
 #include "plat_unistd.h"
 
 /* ======================================================================
- * timer.c: the process-wide alarm timer, and the clock alarm()/
- * __alertable_delay() share with it.
+ * timer.c: the process-wide alarm timer and its realtime clock.
  * ====================================================================== */
 
 long long __plat_time_now(void)

@@ -217,7 +217,7 @@ static void timer_signal(struct posix_timer *timer, long long expirations)
 	si.si_code = SI_TIMER;
 	/* timer_lookup() and the manager only supply elements of timers. */
 	si.si_timerid = (int)unsafe_assume_shared_provenance(timer - timers);
-	si.si_overrun = expirations > INT_MAX ? INT_MAX : (int)(expirations - 1);
+	si.si_overrun = expirations > DELAYTIMER_MAX ? DELAYTIMER_MAX : (int)(expirations - 1);
 	si.si_value = timer->event.sigev_value;
 	__sig_queue_timer_signal(&si);
 }
@@ -315,7 +315,7 @@ int __timer_accept_signal(int timerid, int signo, int overrun)
 	    timer->event.sigev_signo != signo) return overrun;
 
 	missed = timer_expire(timer, timer_clock_ticks(timer));
-	if (missed > INT_MAX - overrun) overrun = INT_MAX;
+	if (missed > DELAYTIMER_MAX - overrun) overrun = DELAYTIMER_MAX;
 	else overrun += (int)missed;
 	timer->overrun = overrun;
 	return overrun;
@@ -368,7 +368,7 @@ static void timer_manager(void)
 				notification->callback.function = timer->event.sigev_notify_function;
 				notification->callback.value = timer->event.sigev_value;
 				notification->attr = timer->thread_attr;
-				timer->overrun = expirations > INT_MAX ? INT_MAX : (int)(expirations - 1);
+				timer->overrun = expirations > DELAYTIMER_MAX ? DELAYTIMER_MAX : (int)(expirations - 1);
 			} else if (expirations) {
 				timer_signal(timer, expirations);
 			}

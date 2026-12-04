@@ -1205,7 +1205,7 @@ void __sig_queue_timer_signal(const void *data)
 	if (index >= 0) {
 		siginfo_t *pending = &process_pending.entries[index].info;
 		long long overrun = (long long)pending->si_overrun + si->si_overrun + 1;
-		pending->si_overrun = overrun > INT_MAX ? INT_MAX : (int)overrun;
+		pending->si_overrun = overrun > DELAYTIMER_MAX ? DELAYTIMER_MAX : (int)overrun;
 	} else {
 		append_pending_to(&process_pending, si, 1);
 	}

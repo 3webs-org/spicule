@@ -935,7 +935,7 @@ static inline long long __duration_ticks(long long seconds, long nseconds)
  * Returns 0 if the whole interval (`ticks`, 100ns units) elapsed, or -1
  * with errno=EINTR and *left set to the 100ns units still owed if a
  * signal-catching function ran first. */
-int __alertable_delay(long long ticks, long long *left, const char *operation);
+int __alertable_delay(long long ticks, long long *left, clockid_t clock);
 
 /* ---- stdio internals --------------------------------------------------- */
 void __stdio_fork_prepare(void);
