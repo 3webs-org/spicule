@@ -484,7 +484,7 @@ obj/bin/%.exe: $(srcdir)/bin/%.c $(ALL_LIBS) | obj/bin
 # rpath-plugin.c is kept out of it (see the comment by
 # obj/test/rpath-plugin.dll), even though delayall.c, unlike that file,
 # does have a main and is otherwise an ordinary test.
-TEST_SRCS = $(filter-out $(srcdir)/test/delayall.c $(srcdir)/test/posix-darwin-emutls.c,$(sort $(wildcard $(srcdir)/test/*.c)))
+TEST_SRCS = $(filter-out $(srcdir)/test/delayall.c,$(sort $(wildcard $(srcdir)/test/*.c)))
 ifeq ($(ARCH),aarch64)
 # These three tests exercise compiler facilities the arm64 TinyCC target does
 # not provide yet: stack alloca, x87 inline assembly, and float-to-int runtime
@@ -1085,9 +1085,12 @@ TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 endif
 
 ifeq ($(PLATFORM),darwin)
-TEST_SRCS += $(srcdir)/test/posix-signal-fault-linux.c $(srcdir)/test/posix-dl-darwin.c $(srcdir)/test/posix-darwin-emutls.c
-obj/test/posix-darwin-emutls.exe: TEST_STD += $(DARWIN_EMUTLS_FLAG)
-TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
+TEST_SRCS += $(srcdir)/test/posix-signal-fault-linux.c $(srcdir)/test/posix-dl-darwin.c
+TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS)) obj/test/posix-darwin-emutls.exe
+
+# Keep this Darwin ABI fixture outside the native sanitizer's test/*.c census.
+obj/test/posix-darwin-emutls.exe: $(srcdir)/test/darwin-emutls-fixture-src/main.c $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(DARWIN_EMUTLS_FLAG) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
 
 # test/posix-dl-darwin.c's fixtures, test/dl-darwin-fixtures/*.c, built
 # the way a plugin for a spicule program is: against spicule's headers
