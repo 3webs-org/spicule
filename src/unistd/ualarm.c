@@ -1,9 +1,8 @@
 /* SPDX-FileCopyrightText: (C) 2026 Gavin John
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * ualarm.html's DESCRIPTION is ITIMER_REAL in different
- * units, so this is built directly on setitimer(ITIMER_REAL, ...)
- * (src/time/linux/plat_itimer.c) rather than a second raw mechanism.
+ * ualarm uses the platform's setitimer(ITIMER_REAL, ...) implementation.
+ * Both APIs share the same timer and express its duration in different units.
  */
 
 /* This translation unit implements spicule's freestanding -nostdinc
