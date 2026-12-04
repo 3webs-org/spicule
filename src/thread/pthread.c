@@ -215,7 +215,12 @@ int pthread_create(pthread_t *__restrict output,
 	const pthread_attr_t *__restrict attr handle(pthread_attr), void *(*start)(void *),
 	void *__restrict argument)
 {
-	const struct __pthread_attr_data *data = 0;
+	static const struct __pthread_attr_data defaults = {
+		.stack_size = DEFAULT_STACK_SIZE,
+		.detach_state = PTHREAD_CREATE_JOINABLE,
+		.inherit_sched = PTHREAD_INHERIT_SCHED,
+	};
+	const struct __pthread_attr_data *data = &defaults;
 	struct __pthread *creator = 0;
 	struct __pthread *thread;
 	__plat_handle_t handle;
@@ -226,7 +231,7 @@ int pthread_create(pthread_t *__restrict output,
 		if (!valid_attr(attr)) return EINVAL;
 		data = const_attr_data(attr);
 	}
-	if (!data || data->inherit_sched == PTHREAD_INHERIT_SCHED) {
+	if (data->inherit_sched == PTHREAD_INHERIT_SCHED) {
 		creator = __pthread_current();
 		if (!creator) return EAGAIN;
 	}
@@ -235,7 +240,7 @@ int pthread_create(pthread_t *__restrict output,
 	thread->magic = PTHREAD_MAGIC;
 	thread->start = start;
 	thread->argument = argument;
-	thread->detached = data && data->detach_state == PTHREAD_CREATE_DETACHED;
+	thread->detached = data->detach_state == PTHREAD_CREATE_DETACHED;
 	thread->cancel_state = PTHREAD_CANCEL_ENABLE;
 	thread->cancel_type = PTHREAD_CANCEL_DEFERRED;
 	__sig_current_mask_copy(&thread->sigmask);
@@ -246,7 +251,7 @@ int pthread_create(pthread_t *__restrict output,
 	thread->sched_priority = priority;
 	__plat_fast_unlock();
 	if (__plat_thread_spawn(thread_entry, thread,
-		data ? data->stack_size : DEFAULT_STACK_SIZE, 1, &handle) < 0) {
+		data->stack_size, 1, &handle) < 0) {
 		free(thread);
 		return EAGAIN;
 	}
