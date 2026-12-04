@@ -727,6 +727,7 @@ EOF
               # needed.
               llvm18.clang-unwrapped.dev
               llvm18.clang-unwrapped.lib
+              llvm18.llvm # llvm-nm checks i386 ELF and COFF label decoration.
               llvm18.llvm.dev
               llvm18.clang-tools
               versionedLlvm18
