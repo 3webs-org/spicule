@@ -670,6 +670,26 @@ class AllocationLifetimeChecker
     return false;
   }
 
+  /* A LazyCompoundVal names the backing store of a snapshot. After
+   * assigning one record to a temporary, that backing region may still
+   * be the old record's storage. Move ownership from the actual source
+   * lvalue, which is the temporary in a subsequent copy. */
+  static const MemRegion *recordCopySource(const Expr *Source,
+                                          CheckerContext &C) {
+    const Expr *Object = Source->IgnoreParenImpCasts();
+    if (const auto *Reference = dyn_cast<DeclRefExpr>(Object))
+      if (const auto *Variable = dyn_cast<VarDecl>(Reference->getDecl()))
+        return C.getState()->getLValue(Variable, C.getLocationContext())
+            .getAsRegion();
+    if (Object->isLValue())
+      if (const MemRegion *Region = C.getSVal(Object).getAsRegion())
+        return Region;
+    SVal Value = C.getSVal(Source);
+    if (auto Lazy = Value.getAs<nonloc::LazyCompoundVal>())
+      return Lazy->getRegion();
+    return Value.getAsRegion();
+  }
+
   /* Move every obligation held in Source's storage to Destination's
    * (an aggregate copy or a return by value of the whole variable). */
   static ProgramStateRef moveSlotContents(ProgramStateRef State,
@@ -1643,12 +1663,7 @@ public:
      * (ReleasedValue catches it once the values are read back). */
     if (Statement->getLHS()->getType()->isRecordType()) {
       const MemRegion *To = C.getSVal(Statement->getLHS()).getAsRegion();
-      const MemRegion *From = nullptr;
-      SVal Copied = C.getSVal(Statement->getRHS());
-      if (auto Lazy = Copied.getAs<nonloc::LazyCompoundVal>())
-        From = Lazy->getRegion();
-      else
-        From = Copied.getAsRegion();
+      const MemRegion *From = recordCopySource(Statement->getRHS(), C);
       ProgramStateRef State = C.getState();
       ProgramStateRef Moved = moveSlotContents(State, From, To);
       if (From && To != From && !isa<CompoundLiteralRegion>(From)) {
@@ -1877,13 +1892,9 @@ public:
 
     if (Return && Return->getRetValue() &&
         Return->getRetValue()->getType()->isRecordType()) {
-      SVal Value = C.getSVal(Return->getRetValue());
-      const MemRegion *From = nullptr;
-      if (auto Lazy = Value.getAs<nonloc::LazyCompoundVal>())
-        From = Lazy->getRegion();
-      else
-        From = Value.getAsRegion();
-      State = moveSlotContents(State, From, nullptr);
+      State = moveSlotContents(State,
+                               recordCopySource(Return->getRetValue(), C),
+                               nullptr);
     }
 
     llvm::SmallVector<EntrySlot, 4> Slots;
