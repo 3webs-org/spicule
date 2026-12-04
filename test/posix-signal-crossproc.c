@@ -46,6 +46,8 @@
 #include <string.h>
 #include <errno.h>
 #include <signal.h>
+#include <pthread.h>
+#include <semaphore.h>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <sys/select.h>
@@ -367,6 +369,84 @@ static int child_clock_nanosleep(void)
 	return 42;
 }
 
+static pthread_mutex_t cond_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
+static sem_t cond_ready;
+static sem_t cond_handler_ack;
+static int cond_release;
+static int cond_result;
+
+static void handler_cond_ack(int sig)
+{
+	(void)sig;
+	if (sem_post(&cond_handler_ack) != 0) _exit(97);
+}
+
+static void *cond_waiter(void *argument)
+{
+	struct timespec deadline;
+	sigset_t set;
+	int timed = argument != NULL;
+
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	cond_result = pthread_sigmask(SIG_UNBLOCK, &set, NULL);
+	if (cond_result) return NULL;
+	clock_gettime(CLOCK_REALTIME, &deadline);
+	deadline.tv_sec += 20;
+	cond_result = pthread_mutex_lock(&cond_mutex);
+	if (cond_result) return NULL;
+	sem_post(&cond_ready);
+	while (!cond_release && !cond_result) {
+		if (timed) cond_result = pthread_cond_timedwait(&cond, &cond_mutex, &deadline);
+		else cond_result = pthread_cond_wait(&cond, &cond_mutex);
+	}
+	pthread_mutex_unlock(&cond_mutex);
+	return NULL;
+}
+
+static int child_cond_wait(int timed)
+{
+	pthread_t waiter;
+	struct timespec ready_deadline, delivery_deadline;
+	struct sigaction action;
+	sigset_t set;
+	int delivered;
+	int timed_marker;
+
+	memset(&action, 0, sizeof action);
+	action.sa_handler = handler_cond_ack;
+	sigemptyset(&action.sa_mask);
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	/* Only the waiting pthread can run the handler. */
+	if (pthread_sigmask(SIG_BLOCK, &set, NULL) ||
+	    sigaction(SIGUSR1, &action, NULL) ||
+	    sem_init(&cond_ready, 0, 0) || sem_init(&cond_handler_ack, 0, 0))
+		return 90;
+
+	if (pthread_create(&waiter, NULL, cond_waiter, timed ? &timed_marker : NULL))
+		return 91;
+	clock_gettime(CLOCK_REALTIME, &ready_deadline);
+	ready_deadline.tv_sec += 5;
+	if (sem_timedwait(&cond_ready, &ready_deadline) || pthread_mutex_lock(&cond_mutex))
+		return 92;
+	/* The waiter has now published itself and released the mutex.
+	 * Tell the sender it can deliver before this thread signals cond. */
+	if (kill(getppid(), SIGUSR2) != 0) return 93;
+	clock_gettime(CLOCK_REALTIME, &delivery_deadline);
+	delivery_deadline.tv_sec += 5;
+	delivered = sem_timedwait(&cond_handler_ack, &delivery_deadline) == 0;
+	cond_release = 1;
+	if (pthread_cond_signal(&cond) || pthread_mutex_unlock(&cond_mutex) ||
+	    pthread_join(waiter, NULL))
+		return 94;
+	sem_destroy(&cond_ready);
+	sem_destroy(&cond_handler_ack);
+	if (!delivered) return 95;
+	return cond_result == 0 ? 42 : 96;
+}
+
 /* ------------------------------------------------------------------ *
  * Parent side.
  * ------------------------------------------------------------------ */
@@ -477,6 +557,38 @@ static void test_select_returns_eintr(const char *self)
 	 * the work instead -- exit code 42 alone cannot tell those apart
 	 * (both eventually get there), but the clock can. */
 	CHECK(t1 - t0 < 4000);
+}
+
+static void test_cond_wait_delivers_remote_signal(const char *self, const char *mode)
+{
+	pid_t pid;
+	struct sigaction action, old_action;
+	int status = 0;
+	long long deadline;
+
+	memset(&action, 0, sizeof action);
+	action.sa_handler = handler_mark;
+	sigemptyset(&action.sa_mask);
+	handler_ran = 0;
+	if (sigaction(SIGUSR2, &action, &old_action) != 0) {
+		CHECK(0 && "installing readiness handler");
+		return;
+	}
+	if (spawn_child(self, mode, &pid) != 0) {
+		CHECK(0 && "spawn failed");
+	} else {
+		deadline = now_ms() + 10000;
+		while (!handler_ran && now_ms() < deadline) sleep_ms(20);
+		CHECK(handler_ran);
+		if (!handler_ran || kill(pid, SIGUSR1) != 0) {
+			CHECK(kill(pid, SIGKILL) == 0);
+			CHECK(0 && "sending signal to condition waiter");
+		}
+		CHECK(waitpid(pid, &status, 0) == pid);
+		describe(mode, status);
+		CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 42);
+	}
+	CHECK(sigaction(SIGUSR2, &old_action, NULL) == 0);
 }
 
 static void test_job_signal_handler(const char *self, const char *mode,
@@ -739,6 +851,8 @@ int main(int argc, char **argv)
 		if (!strcmp(argv[1], "--child-ignore")) return child_ignore();
 		if (!strcmp(argv[1], "--child-blocked")) return child_blocked();
 		if (!strcmp(argv[1], "--child-select-eintr")) return child_select_eintr();
+		if (!strcmp(argv[1], "--child-cond-wait")) return child_cond_wait(0);
+		if (!strcmp(argv[1], "--child-cond-timedwait")) return child_cond_wait(1);
 		if (!strcmp(argv[1], "--child-sigcont")) return child_job_signal_eintr(SIGCONT);
 		if (!strcmp(argv[1], "--child-sigtstp")) return child_job_signal_eintr(SIGTSTP);
 		if (!strcmp(argv[1], "--child-sigttin")) return child_job_signal_eintr(SIGTTIN);
@@ -756,6 +870,8 @@ int main(int argc, char **argv)
 	test_sig_ign_survives_remote_kill(argv[0]);
 	test_blocked_signal_goes_pending(argv[0]);
 	test_select_returns_eintr(argv[0]);
+	test_cond_wait_delivers_remote_signal(argv[0], "--child-cond-wait");
+	test_cond_wait_delivers_remote_signal(argv[0], "--child-cond-timedwait");
 	test_job_signal_handler(argv[0], "--child-sigcont", SIGCONT,
 	                        "remote SIGCONT handler");
 	test_job_signal_handler(argv[0], "--child-sigtstp", SIGTSTP,

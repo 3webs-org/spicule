@@ -473,24 +473,50 @@ static int cond_wait(pthread_cond_t *__restrict cond,
 		__plat_fast_unlock();
 		cleanup.mutex_held = 1;
 	} else cleanup.mutex = mutex;
+#ifdef _WIN32
+	if (!error) __sig_prepare_wait();
+#endif
 	while (!error) {
-		int status;
+		int status = __PLAT_WAIT_TIMEOUT;
+		long long ticks = 0;
+		int has_timeout = absolute != 0;
+#ifdef _WIN32
+		__plat_handle_t signal_event;
+		int signal_slice;
+		/* Registration precedes this scan, so delivery either appears
+		 * here or sets this waiter's own event. */
+		__sig_drain_pending();
+		signal_event = __sig_current_wait_event();
+#endif
 		if (absolute) {
 			struct timespec now;
-			long long ticks;
 			clock_gettime(clock, &now);
 			ticks = __timespec_diff_ticks(absolute->tv_sec,
 				absolute->tv_nsec, now.tv_sec, now.tv_nsec);
-			if (ticks <= 0) {
-				status = __PLAT_WAIT_TIMEOUT;
-			} else {
-				status = __plat_wait_one(waiter->semaphore, 1, 1, -ticks);
-				/* Keep the waiter linked until the selected clock
-				 * reaches the absolute deadline. */
-				if (status == __PLAT_WAIT_TIMEOUT) continue;
-			}
-		} else {
-			status = __plat_wait_one(waiter->semaphore, 1, 0, 0);
+		}
+#ifdef _WIN32
+		/* Only an event allocation failure needs periodic checks. */
+		signal_slice = !signal_event &&
+			(!has_timeout || ticks > PTHREAD_SHARED_WAIT_LIMIT_TICKS);
+		if (signal_slice) {
+			has_timeout = 1;
+			ticks = PTHREAD_SHARED_WAIT_LIMIT_TICKS;
+		}
+#endif
+		if (!has_timeout || ticks > 0) {
+#ifdef _WIN32
+			if (signal_event)
+				status = __plat_wait_one_or_interrupt(waiter->semaphore,
+					signal_event, has_timeout, -ticks);
+			else
+#endif
+				status = __plat_wait_one(waiter->semaphore, 1, has_timeout, -ticks);
+#ifdef _WIN32
+			if (signal_slice && status == __PLAT_WAIT_TIMEOUT)
+				status = __PLAT_WAIT_INTR;
+#endif
+			/* Only the selected clock can expire an absolute wait. */
+			if (absolute && status == __PLAT_WAIT_TIMEOUT) continue;
 		}
 		if (status == __PLAT_WAIT_TIMEOUT) {
 			__plat_fast_lock();

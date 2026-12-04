@@ -108,6 +108,14 @@ void __plat_shared_word_wake(volatile int *word, int all)
 #endif
 }
 
+static int wait_status(NTSTATUS st)
+{
+	if (st == STATUS_USER_APC || st == STATUS_ALERTED) return __PLAT_WAIT_INTR;
+	if (st == STATUS_TIMEOUT) return __PLAT_WAIT_TIMEOUT;
+	if (!NT_SUCCESS(st)) { __set_errno_status(st); return __PLAT_WAIT_ERROR; }
+	return __PLAT_WAIT_OK;
+}
+
 int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
 	long long relative_ticks)
 {
@@ -115,10 +123,7 @@ int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout, // NOLINT
 	NTSTATUS st;
 	if (has_timeout) { timeout = relative_ticks; tp = &timeout; }
 	st = NtWaitForSingleObject(h, (BOOLEAN)alertable, tp);
-	if (st == STATUS_USER_APC || st == STATUS_ALERTED) return __PLAT_WAIT_INTR;
-	if (st == STATUS_TIMEOUT) return __PLAT_WAIT_TIMEOUT;
-	if (!NT_SUCCESS(st)) { __set_errno_status(st); return __PLAT_WAIT_ERROR; }
-	return __PLAT_WAIT_OK;
+	return wait_status(st);
 }
 
 int __plat_wait_any(__plat_handle_t *handles, unsigned count, int alertable, // NOLINT(bugprone-easily-swappable-parameters) -- positional C interface; parameter names distinguish semantic roles
@@ -129,10 +134,17 @@ int __plat_wait_any(__plat_handle_t *handles, unsigned count, int alertable, // 
 	if (has_timeout) { timeout = relative_ticks; tp = &timeout; }
 	st = NtWaitForMultipleObjects((ULONG)count, (HANDLE *)handles,
 	                              1 /* WaitAny */, (BOOLEAN)alertable, tp);
-	if (st == STATUS_USER_APC || st == STATUS_ALERTED) return __PLAT_WAIT_INTR;
-	if (st == STATUS_TIMEOUT) return __PLAT_WAIT_TIMEOUT;
-	if (!NT_SUCCESS(st)) { __set_errno_status(st); return __PLAT_WAIT_ERROR; }
-	return __PLAT_WAIT_OK;
+	return wait_status(st);
+}
+
+int __plat_wait_one_or_interrupt(__plat_handle_t handle, __plat_handle_t signal_event,
+	int has_timeout, long long relative_ticks)
+{
+	HANDLE handles[] = {handle, signal_event};
+	LARGE_INTEGER timeout = relative_ticks;
+	NTSTATUS st = NtWaitForMultipleObjects(2, handles, 1 /* WaitAny */, TRUE,
+	                                      has_timeout ? &timeout : 0);
+	return st == STATUS_WAIT_0 + 1 ? __PLAT_WAIT_INTR : wait_status(st);
 }
 
 /* ---- events ----------------------------------------------------------- */

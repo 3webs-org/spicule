@@ -128,6 +128,12 @@ typedef void (__PLAT_APC_CALL *__plat_apc_fn)(void *, void *, void *);
  * real, confirmed crash that shape of mismatch caused here. */
 int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout,
                     long long relative_ticks) __attribute__((nonnull(1)));
+#ifdef _WIN32
+/* Wait alertably for a handle, mapping a private signal event to WAIT_INTR. */
+int __plat_wait_one_or_interrupt(__plat_handle_t handle, __plat_handle_t signal_event,
+                                int has_timeout, long long relative_ticks)
+    __attribute__((nonnull(1, 2)));
+#endif
 /* Same, for NtWaitForMultipleObjects' WaitAny mode -- the only mode any
  * caller in this subsystem uses.  Which of `handles[0..count)` woke the
  * wait is never reported: no existing caller needs it (each re-derives
