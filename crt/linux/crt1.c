@@ -409,7 +409,7 @@ static char **linux_build_environ(
 }
 
 /* sp is the live initial stack pointer the kernel sets up per the
- * System V ABI process-startup contract; crt/linux/$(ARCH)/start.S's
+ * System V ABI process-startup contract; crt/linux/$(ARCH)/start.c's
  * _start passes it straight through (e.g. aarch64's `mov x0, sp`). */
 _Noreturn void __linux_start_main(long *sp) // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- libc-internal name is intentionally reserved against application collision
     __attribute__((nonnull(1)));

@@ -61,6 +61,12 @@ echo "$TAG: building lib/crt1.o + lib/start.o..."
 "${MAKE:-make}" -C "$BUILD" -f "$srcdir/Makefile" srcdir="$srcdir" \
 	lib/crt1.o lib/start.o obj/src/signal/linux/sigreturn_trampoline.o >/dev/null
 
+echo "$TAG: checking the process entry ABI..."
+# shellcheck disable=SC2086 # CC may include target and linker flags
+$CC -nostdlib -static -o "$BUILD/linux_start_abi" \
+	"$BUILD/lib/start.o" "$srcdir/fuzz/linux_start_abi.c"
+"$qemu" "$BUILD/linux_start_abi" argument
+
 FILES="
 	fuzz/linux_pilot_test_crt.c
 	src/fcntl/open.c
