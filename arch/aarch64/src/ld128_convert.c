@@ -33,10 +33,18 @@
  * propagate across a precision change, only that the result is some
  * NaN).
  */
+#include <float.h>
 #include <stdint.h>
 #include "rtlib.h"   /* this file's own prototypes: nothing in the tree
                       * calls these by name, but rtlib.h still declares
                       * compiler-generated-call functions like these */
+
+/* AArch64 Darwin and TinyCC's NT ABI use binary64 long double.
+ * The tf-mode entry points require a binary128 ABI. */
+#if LDBL_MANT_DIG == 113
+
+_Static_assert(sizeof(long double) == 16 && __LDBL_MANT_DIG__ == 113 &&
+               __LDBL_MAX_EXP__ == 16384, "binary128 compiler ABI");
 
 union spicule_tf128 {
 	long double f;
@@ -309,3 +317,5 @@ float __trunctfsf2(long double a)
 	r.i = ((uint32_t)sign << 31) | ((uint32_t)exp15 << 23) | mant;
 	return r.f;
 }
+
+#endif

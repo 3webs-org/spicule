@@ -55,8 +55,8 @@ long double __floatundixf(unsigned long long);
 /* ---- binary128 <-> binary64/binary32 helpers (arch/aarch64/src/
  * ld128_convert.c) ---------------------------------------------------- */
 /* Emitted for every `long double` <-> `double`/`float` conversion on
- * aarch64, where `long double` is real IEEE 754 binary128 ("quad") and
- * the CPU has no hardware for it at all -- see that file's own banner
+ * AArch64 targets with IEEE 754 binary128 `long double` ("quad"), where
+ * the CPU lacks hardware for it. See that file's own banner
  * for why this build needs its own, real implementation rather than
  * linking libgcc/compiler-rt (it links neither; this build is
  * -nostdlib). Signatures match libgcc's/compiler-rt's own. */

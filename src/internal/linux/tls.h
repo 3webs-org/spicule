@@ -38,6 +38,10 @@ extern struct spicule_linux_tls_layout __spicule_linux_tls_layout;
  * result means allocation failed and the caller cannot start a thread. */
 void *__spicule_linux_tls_block_create(void);
 
+#if defined(__arm__)
+int __spicule_linux_arm_set_tls(void *tp);
+#endif
+
 #if defined(__i386__)
 struct spicule_linux_tls_descriptor {
 	unsigned int entry_number;

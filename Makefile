@@ -225,12 +225,12 @@ endif
 # program link now (PROG_LIBS/PROG_CRT link cleanly under PLATFORM=linux
 # too -- `make obj/sh/sh.exe` works there directly), but install-check
 # itself still probes wine/PE-only tooling that platform=linux has no
-# equivalent of, so `all` only chases the whole group on PLATFORM=nt;
-# platform=linux's `all` stops at the library + crt objects themselves
-# (ALL_LIBS above already omits DEF_FILES/ALL_TOOLS the same way) --
-# see the Makefile PLAT_GLOBS comment and configure's --platform flag.
+# equivalent of. Darwin and NT build the shell and utilities in `all`.
+# Linux's `all` builds the library and CRT objects.
 ifeq ($(PLATFORM),nt)
 all: $(ALL_LIBS) $(ALL_TOOLS_BUILT) $(SH_EXE) $(BIN_EXES)
+else ifeq ($(PLATFORM),darwin)
+all: $(ALL_LIBS) $(SH_EXE) $(BIN_EXES)
 else
 all: $(ALL_LIBS)
 endif
@@ -433,12 +433,8 @@ generated:
 # `sh` is .PHONY for a reason that bites otherwise: a directory named sh/
 # exists, so without it make considers the target already up to date and
 # does nothing.
-# obj/sh gets its own order-only directory target rather than joining
-# OBJ_DIRS: OBJ_DIRS is walked by the kaem bootstrap generator (it
-# dry-runs `make -B lib/libc.a lib/crt1.o`, whose mkdir lines come from
-# there), and boot/kaem/ builds the *library*, not this program -- an
-# obj/sh in those scripts would be a directory nothing there ever writes
-# into.  Same shape as obj/test below, for the same reason.
+# The shell has its own order-only directory target. That directory
+# appears in the NT bootstrap and standalone shell builds when needed.
 obj/sh:
 	mkdir -p $@
 
@@ -460,10 +456,7 @@ $(SH_EXE): $(SH_SRCS) $(srcdir)/src/sh/sh.h $(ALL_LIBS) | obj/sh
 
 sh: $(SH_EXE)
 
-# obj/bin gets its own order-only directory target for the same reason
-# obj/sh does, immediately above: it is a program directory the kaem
-# bootstrap generator's dry run of `lib/libc.a`/`lib/crt1.o` never writes
-# into, so it does not belong in OBJ_DIRS.
+# Standalone utilities also create their directory only when requested.
 obj/bin:
 	mkdir -p $@
 
@@ -1093,7 +1086,11 @@ endif
 
 ifeq ($(PLATFORM),darwin)
 TEST_SRCS += $(srcdir)/test/posix-signal-fault-linux.c $(srcdir)/test/posix-dl-darwin.c
-TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
+TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS)) obj/test/posix-darwin-emutls.exe
+
+# Keep this Darwin ABI fixture outside the native sanitizer's test/*.c census.
+obj/test/posix-darwin-emutls.exe: $(srcdir)/test/darwin-emutls-fixture-src/main.c $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(DARWIN_EMUTLS_FLAG) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
 
 # test/posix-dl-darwin.c's fixtures, test/dl-darwin-fixtures/*.c, built
 # the way a plugin for a spicule program is: against spicule's headers
@@ -1208,6 +1205,17 @@ obj/test/posix-sched-state.exe: $(srcdir)/test/sched-state-fixture-src/main.c ob
 
 -include obj/test/sched-state-backend.d
 endif
+
+# Run real timer operations against controlled realtime and monotonic clocks.
+TEST_EXES += obj/test/posix-timer-clock.exe
+
+obj/test/timer-clock-backend.o: $(srcdir)/src/time/timer.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -Dclock_gettime=timer_fixture_clock_gettime -c -o $@ $<
+
+obj/test/posix-timer-clock.exe: $(srcdir)/test/timer-clock-fixture-src/main.c obj/test/timer-clock-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/timer-clock-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/timer-clock-backend.d
 
 # The native console probe is launched in an isolated console by the
 # Windows diagnostic harness, not by the normal test runner.

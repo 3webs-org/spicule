@@ -30,6 +30,7 @@
 /* spicule's own: a thread's thread-local block, in arrays spicule owns
  * (never read from the main thread's libpthread-owned TSD). */
 #define DW_TSD_SLOT_TLV (DW_TSD_SLOTS - 1)
+#define DW_TSD_SLOT_EMUTLS (DW_TSD_SLOTS - 2)
 
 /* spicule's own: slot 0 of an array spicule installs holds the array's
  * own address, so DW_TSD_SLOT_SELF reads give the base on x86_64, where
