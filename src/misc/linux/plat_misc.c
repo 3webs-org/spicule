@@ -327,7 +327,7 @@ int __plat_process_times_self(unsigned long long *user100ns, unsigned long long 
 	 * needs to scale usec up by 10. spicule's own struct rusage is
 	 * bit-identical to the raw getrusage(2) kernel ABI's own layout, so it
 	 * can be handed straight to the syscall with no translation struct. */
-	struct rusage ru;
+	struct rusage ru = {0};
 	long ret = syscall(SYS_getrusage, 0L /* RUSAGE_SELF */, &ru);
 	if (is_sys_error(ret)) { errno = (int)-ret; return -1; }
 	*user100ns = (unsigned long long)ru.ru_utime.tv_sec * 10000000ULL +

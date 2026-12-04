@@ -1,5 +1,8 @@
 /* SPDX-FileCopyrightText: (C) 2026 Gavin John
  * SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* Implementation-reserved names keep this header out of the caller namespace. */
+// NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #ifndef _SPICULE_LINUX_RISCV64_SYSCALL_H
 #define _SPICULE_LINUX_RISCV64_SYSCALL_H
 
@@ -21,3 +24,5 @@ static inline long raw_syscall(long number, long arg0, long arg1, long arg2,
 	return a0;
 }
 #endif
+
+// NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
