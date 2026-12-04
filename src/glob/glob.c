@@ -663,10 +663,10 @@ static char *collapse_dotdot(const char *pat withtok(null_terminated), int flags
 	stk.trailing_slash = src.trailing_slash;
 
 	for (i = 0; i < src.n; i++) {
-		struct comp c = src.v[i];
+		const struct comp *c = &src.v[i];
 		int canceled = 0;
 
-		if (c.kind == CK_DOTDOT && stk.n > 0) {
+		if (c->kind == CK_DOTDOT && stk.n > 0) {
 			struct comp *top = &stk.v[stk.n - 1];
 			if (top->kind == CK_WILD) {
 				stk.n--;
@@ -677,7 +677,7 @@ static char *collapse_dotdot(const char *pat withtok(null_terminated), int flags
 				if (r) { stk.n--; canceled = 1; }
 			}
 		}
-		if (!canceled && comp_push(&stk, c.start, c.len, c.kind)) { ok = 0; break; }
+		if (!canceled && comp_push(&stk, c->start, c->len, c->kind)) { ok = 0; break; }
 	}
 	/* Zero n/cap along with v (zero_vacuous) so a freed pointer never
 	 * has a stale nonzero paired count. */

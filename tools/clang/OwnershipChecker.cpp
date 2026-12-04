@@ -5282,34 +5282,41 @@ public:
     return Kind && *Kind == NullabilityKind::NonNull;
   }
 
-  /* A struct bound from an initializer list: each _Nonnull pointer field
-   * must get a proven nonnull value, and one the list leaves out is zero. */
-  bool recordBindProven(QualType Type, SVal Value, ProgramStateRef State) const {
+  /* An aggregate may carry immediate field values or a snapshot of a
+   * source region. Query snapshot fields against the captured store. */
+  bool recordBindProven(QualType Type, SVal Value, CheckerContext &C) const {
     const auto *Record = Type->getAsRecordDecl();
-    std::optional<nonloc::CompoundVal> Compound =
-        Value.getAs<nonloc::CompoundVal>();
-    if (!Record || !Compound || Record->isUnion())
+    if (!Record || Record->isUnion())
       return true;
-    auto It = Compound->begin(), End = Compound->end();
+    auto Compound = Value.getAs<nonloc::CompoundVal>();
+    auto Snapshot = Value.getAs<nonloc::LazyCompoundVal>();
+    nonloc::CompoundVal::iterator It, End;
+    if (Compound) {
+      It = Compound->begin();
+      End = Compound->end();
+    }
+
+    StoreManager &Store = C.getStoreManager();
     for (const FieldDecl *Field : Record->fields()) {
-      if (It == End) {
-        if (nonNullPointer(Field->getType()))
-          return false;
-        continue;
+      QualType FieldType = Field->getType();
+      bool IsRecord = FieldType->isRecordType();
+      bool NeedsProof = IsRecord || nonNullPointer(FieldType);
+      SVal FieldValue = UnknownVal();
+      if (It != End) {
+        FieldValue = *It;
+        ++It;
+      } else if (Snapshot && NeedsProof) {
+        const FieldRegion *Region = Store.getRegionManager().getFieldRegion(
+            Field, Snapshot->getRegion());
+        FieldValue = Store.getBinding(Snapshot->getStore(),
+                                      loc::MemRegionVal(Region), FieldType);
       }
-      SVal FieldValue = *It;
-      ++It;
-      if (Field->getType()->isRecordType()) {
-        if (!recordBindProven(Field->getType(), FieldValue, State))
+      if (IsRecord) {
+        if (!recordBindProven(FieldType, FieldValue, C))
           return false;
-        continue;
-      }
-      if (!nonNullPointer(Field->getType()))
-        continue;
-      std::optional<DefinedOrUnknownSVal> Defined =
-          FieldValue.getAs<DefinedOrUnknownSVal>();
-      if (Defined && State->assume(*Defined, false))
+      } else if (NeedsProof && !valueProvenNonNull(FieldValue, C.getState())) {
         return false;
+      }
     }
     return true;
   }
@@ -5318,11 +5325,20 @@ public:
                  CheckerContext &C) const {
     const auto *Typed =
         dyn_cast_or_null<TypedValueRegion>(Location.getAsRegion());
-    if (!Typed)
-      return;
-    QualType Type = Typed->getValueType();
+    QualType Type;
+    if (Typed) {
+      Type = Typed->getValueType();
+    } else {
+      // A store through an aggregate pointer can have a SymbolicRegion
+      // destination. The assigned lvalue still identifies its record type.
+      const auto *Assign = dyn_cast_or_null<BinaryOperator>(Statement);
+      if (!Assign || !Assign->isAssignmentOp() ||
+          !Assign->getLHS()->getType()->isRecordType())
+        return;
+      Type = Assign->getLHS()->getType();
+    }
     if (Type->isRecordType()) {
-      if (!recordBindProven(Type, Value, C.getState()))
+      if (!recordBindProven(Type, Value, C))
         report("store to a nonnull location is not proven nonnull", Statement,
                C.getState(), C);
       return;

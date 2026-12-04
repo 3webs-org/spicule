@@ -53,16 +53,10 @@ static int class_match(const struct class_name *name,
 	return 0;
 }
 
-struct bracket_result {
-	const char *never_null next;
-	int match;
-};
-
-/* p points at the '[' that opens the bracket expression; next points past
- * the matching ']' on return.  match is 1 if c is a member (after applying
- * negation), 0 if not, and -1 if the expression is UNTERMINATED -- no ']'
- * before the end of the pattern -- in which case next remains at the '['
- * and the caller must treat it as an ordinary character.
+/* p points at the '[' that opens the bracket expression. Return the
+ * position after the matching ']' or the opening '[' when malformed.
+ * Store 1 in match for a member after negation, 0 for a nonmember, -1
+ * for an unterminated expression, or -2 for a malformed character class.
  *
  * XCU 2.13.1: "Otherwise, the <left-square-bracket> shall match the
  * character itself."  This used to walk to the end looking for a ']'
@@ -77,11 +71,11 @@ struct bracket_result {
  * where the same input is an error -- test_regex_bracket_edges()
  * asserts REG_EBRACK for regcomp("[abc").  The two pattern languages
  * are not the same language and this is one of the places they part. */
-static struct bracket_result bracket_match(const char *p, unsigned char c)
-	__attribute__((nonnull(1), pure));
-static struct bracket_result bracket_match(const char *p, unsigned char c)
+static const char *bracket_match(const char *p, unsigned char c, int *match)
+	__attribute__((nonnull(1, 3), returns_nonnull));
+static const char *bracket_match(const char *p, unsigned char c, int *match)
 {
-	struct bracket_result result = { p, 0 };
+	const char *start = p;
 	int neg = 0, matched = 0, first = 1;
 
 	p++;
@@ -110,8 +104,8 @@ static struct bracket_result bracket_match(const char *p, unsigned char c)
 			 * malformed bracket expression, not a set containing '[' and
 			 * ':'.  Keep this distinct from an unterminated ordinary set,
 			 * whose opening '[' is demoted to a literal by XCU 2.13.1. */
-			result.match = -2;
-			return result;
+			*match = -2;
+			return start;
 		}
 		if (p[0] == '[' && (p[1] == '.' || p[1] == '=')) {
 			char kind = p[1];
@@ -140,12 +134,11 @@ static struct bracket_result bracket_match(const char *p, unsigned char c)
 	/* Loop exits on ']' or on end-of-pattern; in the latter case next
 	 * deliberately stays at the opening '['. */
 	if (*p != ']') {
-		result.match = -1;
-		return result;
+		*match = -1;
+		return start;
 	}
-	result.next = p + 1;
-	result.match = neg ? !matched : matched;
-	return result;
+	*match = neg ? !matched : matched;
+	return p + 1;
 }
 
 /* Leading is true at the start of the input and, in pathname mode, just
@@ -182,14 +175,13 @@ static int fnm_match(const char *pat, const char *s, int leading, int flags)
 			pat++;
 		} else if (*pat == '[') {
 			unsigned char c = (unsigned char)*s;
-			struct bracket_result probe = { pat, -1 };
-			int r;
+			const char *next = pat;
+			int r = -1;
 			/* Probed before the FNM_PATHNAME/FNM_PERIOD guards below,
 			 * because those describe what a BRACKET EXPRESSION may
 			 * match; an unterminated '[' is not one, and must be judged
 			 * as the ordinary character it is. */
-			if (*s) probe = bracket_match(pat, c);
-			r = probe.match;
+			if (*s) next = bracket_match(pat, c, &r);
 			if (r == -2) return FNM_NOMATCH;
 			if (r < 0) {
 				/* not a bracket expression: a literal '[' */
@@ -199,7 +191,7 @@ static int fnm_match(const char *pat, const char *s, int leading, int flags)
 				if ((flags & FNM_PATHNAME) && c == '/') return FNM_NOMATCH;
 				if ((flags & FNM_PERIOD) && c == '.' && leading) return FNM_NOMATCH;
 				if (!r) return FNM_NOMATCH;
-				pat = probe.next;
+				pat = next;
 			}
 		} else if (*pat == '\\' && !(flags & FNM_NOESCAPE)) {
 			if (!pat[1]) return FNM_NOMATCH; /* trailing unescaped backslash: malformed */
