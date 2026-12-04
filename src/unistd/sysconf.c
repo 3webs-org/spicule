@@ -50,7 +50,7 @@ long sysconf(int name)
 	case _SC_SIGQUEUE_MAX: return SIGQUEUE_MAX;
 	case _SC_TIMERS: return _POSIX_TIMERS;
 	case _SC_TIMER_MAX: return TIMER_MAX; // NOLINT(bugprone-branch-clone) -- timer-count and delay-timer feature queries are semantically independent despite their current constants comparing equal
-	case _SC_DELAYTIMER_MAX: return _POSIX_DELAYTIMER_MAX;
+	case _SC_DELAYTIMER_MAX: return DELAYTIMER_MAX;
 	case _SC_CPUTIME: return _POSIX_CPUTIME; // NOLINT(bugprone-branch-clone) -- these are independent POSIX option queries whose feature macros happen to name the same supported revision
 	case _SC_MEMLOCK: return _POSIX_MEMLOCK;
 	case _SC_MEMLOCK_RANGE: return _POSIX_MEMLOCK_RANGE;

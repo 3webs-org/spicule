@@ -57,6 +57,7 @@
 #define RTSIG_MAX 30
 #define SIGQUEUE_MAX 32
 #define TIMER_MAX 32
+#define DELAYTIMER_MAX INT_MAX
 #define MQ_OPEN_MAX 1024
 #define MQ_PRIO_MAX 32768
 #define AIO_LISTIO_MAX 64
