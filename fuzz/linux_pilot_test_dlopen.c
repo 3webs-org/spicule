@@ -5,7 +5,7 @@
  * scratch ELF64 loader behind dlopen()/dlsym()/dlclose()/dlerror() on
  * the Linux platform pilot. Built and linked entirely on spicule's OWN
  * startup and library code (tools/linux-build-dlfcn.sh: crt/linux/
- * crt1.c + crt/linux/aarch64/start.S + the real lib/libc.a, -nostdlib
+ * crt1.c + crt/linux/aarch64/start.c + the real lib/libc.a, -nostdlib
  * -static -no-pie -- no host crt, no host libc), the same discipline
  * tools/linux-build-crt.sh established: this program IS the "running
  * binary" plat_dlfcn.c's resolve_main_symbol() reads back out of

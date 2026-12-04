@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: (C) 2026 Gavin John
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * crt/linux/crt1.c + crt/linux/aarch64/start.S smoke test -- NOT part
+ * crt/linux/crt1.c + crt/linux/aarch64/start.c smoke test -- NOT part
  * of spicule, same standing as every other fuzz/linux_pilot_test_*.c
  * file, but a different kind of pilot from the others: every earlier
  * one (linux_pilot_test_open.c, _rename.c, _statfam.c, ...) still ran
@@ -11,7 +11,7 @@
  * the process entry point). This one is the first to run under the
  * REAL src/fcntl/open.c and src/unistd/write.c front doors, through
  * the REAL platform-abstraction backends, AND under the REAL process
- * entry point (crt/linux/aarch64/start.S's _start -> crt/linux/
+ * entry point (crt/linux/aarch64/start.c's _start -> crt/linux/
  * crt1.c's __linux_start_main() -> this file's own main()) -- proving
  * the crt layer itself, not just a library function called from
  * borrowed scaffolding.
