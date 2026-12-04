@@ -484,3 +484,46 @@ int fixture_capacity_after_small_result(size_t used, size_t additional, size_t *
 	*out = used - 1;
 	return 1; /* memory-contract-expect */
 }
+struct fixture_blob {
+	const char *text withtok(fixture_readable_span(length));
+	size_t length;
+};
+void fixture_unit_product(
+	const char *text withtok(fixture_readable_span(size * count)),
+	size_t size, size_t count);
+
+void paired_field_oversized_product(const struct fixture_blob *blob)
+{
+	if (blob->length == 0 || blob->length > (size_t)-1 / 2)
+		return;
+	fixture_unit_product(blob->text, 2, blob->length); /* memory-contract-expect */
+}
+
+void paired_field_length_from_other_record(const struct fixture_blob *blob,
+	const struct fixture_blob *other)
+{
+	fixture_unit_product(blob->text, 1, other->length); /* memory-contract-expect */
+}
+
+void paired_field_unscaled_length_from_other_record(
+	const struct fixture_blob *blob, const struct fixture_blob *other)
+{
+	consume_bytes(blob->text, other->length); /* memory-contract-expect */
+}
+
+/* A sibling argument's nested call is sequenced relative to argument
+ * evaluation in the caller. It can switch the record after the pointer
+ * argument was read and before the length field is read. */
+static int switch_fixture_blob(const struct fixture_blob **slot,
+	const struct fixture_blob *replacement)
+{
+	*slot = replacement;
+	return 1;
+}
+
+void paired_field_carrier_changes_during_argument(
+	const struct fixture_blob *blob, const struct fixture_blob *other)
+{
+	fixture_unit_product(blob->text, switch_fixture_blob(&blob, other), /* memory-contract-expect */
+		blob->length);
+}

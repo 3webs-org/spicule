@@ -647,3 +647,15 @@ int fixture_capacity_from_checked_add(size_t used, size_t additional,
 	*out = minimum < floor ? floor : minimum;
 	return 1;
 }
+struct fixture_blob {
+	const char *text withtok(fixture_readable_span(length));
+	size_t length;
+};
+void fixture_unit_product(
+	const char *text withtok(fixture_readable_span(size * count)),
+	size_t size, size_t count);
+
+void paired_field_unit_product(const struct fixture_blob *blob)
+{
+	fixture_unit_product(blob->text, 1, blob->length);
+}
