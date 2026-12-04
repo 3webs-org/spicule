@@ -11,7 +11,9 @@
 #include "pthread_impl.h"
 #include "plat_thread.h"
 
+#if !defined(__aarch64__)
 _Noreturn void __pthread_cancel_trampoline(void); // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) -- libc-internal name is intentionally reserved against application collision
+#endif
 
 /* x86 branch stays literal asm because the pinned tcc (the only compiler the
  * NT target builds with) has no __atomic_* builtins.  The NT/aarch64 tcc
@@ -119,7 +121,7 @@ void __pthread_cancel_defer_leave(void)
 /* A normal user APC is only delivered when the target enters an alertable
  * wait.  Asynchronous cancellation also has to stop a thread which never
  * waits (the conformance test intentionally uses a tight loop), so redirect
- * the suspended target to an arch trampoline which cannot return. */
+ * the suspended target to an entry which cannot return. */
 static int redirect_async_cancel(struct __pthread *thread)
     __attribute__((nonnull(1)));
 static int redirect_async_cancel(struct __pthread *thread)
@@ -154,8 +156,14 @@ static int redirect_async_cancel(struct __pthread *thread)
 			if (compare_exchange(&thread->cancel_running, 0, 1) != 0) {
 				handled = 1;
 			} else {
+#if defined(__aarch64__)
+				/* The backend aligns the saved SP for an ordinary C entry. */
+				handled = __plat_thread_redirect_ip(thread->handle,
+					(void *)__pthread_cancel_redirected) == 0;
+#else
 				handled = __plat_thread_redirect_ip(thread->handle,
 					(void *)__pthread_cancel_trampoline) == 0;
+#endif
 				if (!handled)
 					compare_exchange(&thread->cancel_running, 1, 0);
 			}
@@ -192,7 +200,7 @@ void __pthread_cancel_current(void)
 }
 
 /* The suspend/context path claimed cancel_running before publishing this
- * instruction pointer, so its trampoline must not try to claim it again. */
+ * instruction pointer, so this entry must not try to claim it again. */
 _Noreturn void __pthread_cancel_redirected(void)
 {
 	cancel_current_claimed();
