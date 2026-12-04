@@ -23,5 +23,6 @@ int main(void)
 	return report("sporadic-server", _SC_SPORADIC_SERVER) ||
 	       report("thread-sporadic-server", _SC_THREAD_SPORADIC_SERVER) ||
 	       report("thread-cputime", _SC_THREAD_CPUTIME) ||
-	       report("thread-priority-scheduling", _SC_THREAD_PRIORITY_SCHEDULING);
+	       report("thread-priority-scheduling", _SC_THREAD_PRIORITY_SCHEDULING) ||
+	       report("priority-scheduling", _SC_PRIORITY_SCHEDULING);
 }

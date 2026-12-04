@@ -29,9 +29,9 @@ EXPECTED = ROOT / "test" / "posix-opts-expected.txt"
 CAPABILITY_MANIFEST = IFACES / "optional-capabilities.tsv"
 CAPABILITIES = {
     "sporadic-server", "thread-sporadic-server",
-    "thread-cputime", "thread-priority-scheduling",
+    "thread-cputime", "thread-priority-scheduling", "priority-scheduling",
 }
-CENSUS = 1610
+CENSUS = 1608
 COUNTS_PROFILE = ("runtime=wine", "target_arch=x86_64", "kernel32=no")
 
 # Interfaces whose assertions are about elapsed time rather than about a
@@ -202,7 +202,7 @@ def resolved_policy(profile_terms: list[str],
     # of -- is handed to test-policy.py explicitly so that "which cases are
     # real" never depends on what the (now much shorter) defaults file
     # happens to mention. Passed via a temp file rather than one argument
-    # per case: 1610 --profile-sized argv entries would risk the
+    # per case: 1608 --profile-sized argv entries would risk the
     # platform's command-line length limit.
     with tempfile.TemporaryDirectory(prefix="spicule-posix-opts-cases.") as name:
         cases_path = Path(name) / "cases.txt"
@@ -241,7 +241,8 @@ def parse_counts_header(text: str) -> dict[str, int] | None:
     return None
 
 
-def compile_command(cfg: dict[str, str], sources: list[Path], output: Path) -> list[str]:
+def compile_command(cfg: dict[str, str], sources: list[Path], output: Path,
+                    *, compile_only: bool = False) -> list[str]:
     arch = cfg["ARCH"]
     platform = cfg.get("PLATFORM", "nt")
     command = shlex.split(cfg["CC"])
@@ -253,6 +254,8 @@ def compile_command(cfg: dict[str, str], sources: list[Path], output: Path) -> l
         f"-I{ROOT / 'include'}", f"-I{SUITE / 'include'}", f"-I{SUITE}",
         "-nostdlib",
     ]
+    if compile_only:
+        return command + ["-c", "-o", str(output), *map(str, sources)]
     if platform == "linux":
         # -static -no-pie: this build's own crt/linux/crt1.c reads
         # AT_PHDR out of auxv and treats it as an already-relocated
@@ -303,14 +306,21 @@ def compile_command(cfg: dict[str, str], sources: list[Path], output: Path) -> l
 
 def build_one(cfg: dict[str, str], case: str, disposition: str,
               work: Path) -> CaseResult:
-    output = work / "exe" / (case.replace("/", "_") + ".exe")
+    compile_only = case.endswith("-buildonly.c")
+    output = work / "exe" / (case.replace("/", "_") +
+                             (".o" if compile_only else ".exe"))
+    sources = [IFACES / case]
+    if not compile_only:
+        sources.append(SUITE / "lib" / "common.c")
     result = subprocess.run(
-        compile_command(cfg, [IFACES / case, SUITE / "lib" / "common.c"], output),
+        compile_command(cfg, sources, output, compile_only=compile_only),
         cwd=ROOT, text=True,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
     )
     if result.returncode:
         return CaseResult(case, disposition, False, "UNBUILDABLE", result.stdout)
+    if compile_only:
+        return CaseResult(case, disposition, True, "PASS", result.stdout)
     return CaseResult(case, disposition, True, "BUILT", str(output))
 
 
@@ -450,6 +460,14 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def discover_cases(interfaces: Path) -> list[str]:
+    return sorted(
+        str(path.relative_to(interfaces)) for path in interfaces.rglob("*.c")
+        # testfrmw holds shared framework sources, not conformance cases.
+        if path.relative_to(interfaces).parts[0] != "testfrmw"
+    )
+
+
 def main() -> int:
     args = parse_args()
     if args.mode == "selftest":
@@ -467,7 +485,7 @@ def main() -> int:
         present = dataclasses.replace(observed, expected_observation="PASS")
         probe_output = (
             "sporadic-server=no\nthread-sporadic-server=yes\n"
-            "thread-cputime=no\nthread-priority-scheduling=yes\n"
+            "thread-cputime=no\nthread-priority-scheduling=yes\npriority-scheduling=no\n"
         )
         checks += [
             not accepted("normal", observed),
@@ -479,6 +497,7 @@ def main() -> int:
             read_capability_probe("PASS", probe_output, 0) == {
                 "sporadic-server": False, "thread-sporadic-server": True,
                 "thread-cputime": False, "thread-priority-scheduling": True,
+                "priority-scheduling": False,
             },
             parse_capability_manifest(
                 f"{case}\tsporadic-server|thread-sporadic-server", {case},
@@ -486,9 +505,13 @@ def main() -> int:
             parse_capability_manifest(
                 f"{case}\tthread-cputime|thread-priority-scheduling", {case},
             ) == {case: {"thread-cputime", "thread-priority-scheduling"}},
+            parse_capability_manifest(
+                "sem_post/8-1.c\tpriority-scheduling", {"sem_post/8-1.c"},
+            ) == {"sem_post/8-1.c": {"priority-scheduling"}},
         ]
         for outcome, output, status in (
             ("UNSUPPORTED", probe_output, 4),
+            ("PASS", probe_output.replace("priority-scheduling=no\n", ""), 0),
             ("TIMEOUT", probe_output, None),
             ("PASS", "sporadic-server=no", 0),
         ):
@@ -498,6 +521,20 @@ def main() -> int:
                 checks.append(True)
             else:
                 checks.append(False)
+        with tempfile.TemporaryDirectory(prefix="spicule-census-selftest.") as name:
+            interfaces = Path(name)
+            for case in ("testfrmw/helper.c", "pthread_once/4-1-buildonly.c", "open/1-1.c"):
+                source = interfaces / case
+                source.parent.mkdir()
+                source.touch()
+            checks.append(discover_cases(interfaces) ==
+                          ["open/1-1.c", "pthread_once/4-1-buildonly.c"])
+            source = interfaces / "pthread_once/4-1-buildonly.c"
+            output = interfaces / "test.o"
+            command = compile_command({"ARCH": "x86_64", "CC": "cc"},
+                                      [source], output, compile_only=True)
+            checks.append(command[-4:] == ["-c", "-o", str(output), str(source)]
+                          and "-lc" not in command and "-lntdll" not in command)
         with tempfile.TemporaryDirectory(prefix="spicule-probe-selftest.") as name:
             work = Path(name)
             (work / "run").mkdir()
@@ -604,9 +641,7 @@ def main() -> int:
     # (which now lists only exceptions): resolved_policy() needs this list to
     # know which unlisted cases should default to PASS rather than silently
     # never being adjudicated at all.
-    discovered = sorted(
-        str(path.relative_to(IFACES)) for path in IFACES.rglob("*.c")
-    )
+    discovered = discover_cases(IFACES)
     policy = resolved_policy(profile_terms, discovered)
     declarations = {}
     if CAPABILITY_MANIFEST.exists():
@@ -692,11 +727,11 @@ def main() -> int:
                 # build time and is reported now: an UNIMPL case (which
                 # never runs, so this is its verdict) and any case that
                 # failed to compile.
-                if not (result.built and result.disposition != "UNIMPL"):
+                if result.observation != "BUILT" or result.disposition == "UNIMPL":
                     emit(result, args.mode)
         runnable = sorted(
             (result for result in results.values()
-             if result.built and result.disposition != "UNIMPL"),
+             if result.observation == "BUILT" and result.disposition != "UNIMPL"),
             key=lambda item: item.case,
         )
         bulk = [r for r in runnable if not is_clock_bound(r.case)]
@@ -739,7 +774,7 @@ def main() -> int:
     ordered = [results[case] for case in cases]
     failures = [result for result in ordered if not accepted(args.mode, result)]
     # No end-of-run dump: every case was reported by emit() at the moment it
-    # was decided. Repeating all 1610 here would only be useful to a reader
+    # was decided. Repeating all 1608 here would only be useful to a reader
     # who was not given anything until the process exited, which is the
     # thing this stopped doing.
     if failures:
