@@ -105,10 +105,14 @@ static void notify_signal_waiters(void)
 	int saved_errno = errno;
 	struct signal_waiter *waiter;
 	for (waiter = waiters; waiter; waiter = waiter->next) {
+		__plat_handle_t event = waiter->event;
+		/* The TLS slot is optional until registration. Only nodes with
+		 * a live event are linked, under the same lock we hold here. */
+		if (!event) __builtin_trap();
 #if defined(__linux__) || defined(__APPLE__)
-		__plat_sigevent_set(waiter->event);
+		__plat_sigevent_set(event);
 #else
-		__plat_event_set(waiter->event);
+		__plat_event_set(event);
 #endif
 	}
 	errno = saved_errno;
