@@ -1275,7 +1275,7 @@ int main(void)
 #endif
 
 		/* ualarm(): built directly on setitimer(ITIMER_REAL, ...) --
-		 * src/unistd/linux/plat_ualarm.c -- so this proves both its own
+		 * src/unistd/ualarm.c -- so this proves both its own
 		 * microsecond unit conversion and, again, real repeating
 		 * delivery through the very same mechanism. */
 		{

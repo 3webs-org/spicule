@@ -847,6 +847,7 @@ _Noreturn void __plat_thread_terminate_self(void)
 	 * thread-local block and TSD. */
 	__k_pthread_sigmask(DW_SIG_SETMASK, &all, 0);
 	__darwin_tlv_thread_exit();
+	__darwin_emutls_thread_exit();
 	if (!t || t->state == THREAD_MAIN)
 		terminate_thread_port(__k_mach_thread_self());
 	self_port = t->port;

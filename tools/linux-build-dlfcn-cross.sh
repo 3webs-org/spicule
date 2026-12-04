@@ -53,7 +53,7 @@ fi
 
 echo "$TAG: building lib/crt1.o + lib/start.o..."
 "${MAKE:-make}" -C "$BUILD" -f "$srcdir/Makefile" srcdir="$srcdir" \
-	lib/crt1.o lib/start.o >/dev/null
+	lib/crt1.o lib/start.o obj/src/signal/linux/sigreturn_trampoline.o >/dev/null
 
 echo "$TAG: building the target .so's (host $CLANG, real $arch shared objects)..."
 if ! $CLANG --target="$target" -shared -fPIC -nostdlib -fuse-ld=lld -Wl,--hash-style=sysv \
@@ -133,7 +133,6 @@ FILES="
 	src/signal/linux/sigdelivery.c
 	src/signal/linux/plat_signal.c
 	src/signal/$arch/altstack.S
-	arch/$arch/src/sigreturn_trampoline.S
 "
 # arch/i386/src/int64.c: i386 has no hardware 64-bit divide, so clang's
 # own code generator emits calls to __divdi3/__umoddi3/etc for a plain
@@ -174,8 +173,7 @@ fi
 # pthread_cancel.c's own deferral loop, sched_yield() (src/misc/sched.c).
 #
 # src/signal/linux/plat_signal.c, src/process/linux/plat_process.c and
-# src/thread/linux/plat_thread.c (added to FILES above, alongside
-# arch/$arch/src/sigreturn_trampoline.S) USED TO be exactly this gap:
+# src/thread/linux/plat_thread.c (added to FILES above) used to have this gap:
 # __signal_init() (crt1.c's own unconditional call) and exit()'s own
 # __plat_sig_default_terminate() call both bottom out in plat_signal.c;
 # children.c's __child_resume_stopped() bottoms out in plat_process.c;
@@ -210,7 +208,7 @@ CFLAGS="-std=c99 -nostdinc -fno-builtin -fno-stack-protector -g -O0 -ffunction-s
 $INC -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL -Wall -Wno-unused-function"
 
 echo "$TAG: compiling the test program + curated support files (cross $CC)..."
-objs="$BUILD/lib/crt1.o $BUILD/lib/start.o"
+objs="$BUILD/lib/crt1.o $BUILD/lib/start.o $BUILD/obj/src/signal/linux/sigreturn_trampoline.o"
 for f in $FILES; do
 	o="$BUILD/$(basename "$f" .c).o"
 	# shellcheck disable=SC2086

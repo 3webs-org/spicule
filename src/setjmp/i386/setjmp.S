@@ -7,7 +7,7 @@
  * asks the C helper to save the emulated POSIX signal mask.
  */
 
-#ifdef __leading_underscore
+#if defined(__leading_underscore) || (defined(_WIN32) && !defined(__TINYC__))
 # define _(s) _##s
 #else
 # define _(s) s

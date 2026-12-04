@@ -317,11 +317,10 @@ void __plat_sig_default_terminate(int sig);
 /* Install a REAL rt_sigaction(2) handler for SIGSEGV/SIGBUS/SIGILL/
  * SIGFPE/SIGTRAP -- unlike __plat_sig_sync_kernel() above, this installs
  * an actual function, with a real sigreturn trampoline
- * (arch/aarch64/src/sigreturn_trampoline.S), so a genuine hardware fault
- * reaches __raise_internal_info() the same way any other signal source
- * does, instead of running the kernel's own default action unseen by
- * this library. src/signal/linux/plat_signal.c's own comment on this
- * function has the full story, including why only these five signals and
+ * (src/signal/linux/sigreturn_trampoline.c), so a genuine hardware
+ * fault reaches __raise_internal_info() the same way other signals do,
+ * instead of running the kernel's default action unseen by this library.
+ * See src/signal/linux/plat_signal.c for why only these five signals and
  * not every signal number (that is real cross-process delivery via kill()/
  * tgkill(), a distinct, larger piece of work left for later). Called once,
  * from __signal_init()'s Linux path (src/signal/signal.c), which is also

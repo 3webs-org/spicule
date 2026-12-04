@@ -41,6 +41,7 @@ struct posix_timer {
 #endif
 	int active;
 	clockid_t clock;
+	clockid_t deadline_clock;
 	int overrun;
 #ifdef _WIN32
 	int owner_exited;
@@ -68,7 +69,7 @@ static __plat_handle_t manager_wake SPICULE_GUARDED_BY(__spicule_sig_lock_token)
  * wake of alertable waits, including waits not registered for the
  * process queue. setitimer()/ualarm() use the signal manager. */
 static struct posix_timer real_timer SPICULE_GUARDED_BY(__spicule_sig_lock_token) =
-    { .clock = CLOCK_MONOTONIC };
+    { .clock = CLOCK_MONOTONIC, .deadline_clock = CLOCK_MONOTONIC };
 static struct posix_timer virtual_timer SPICULE_GUARDED_BY(__spicule_sig_lock_token);
 static struct posix_timer prof_timer SPICULE_GUARDED_BY(__spicule_sig_lock_token);
 static int real_timer_apc SPICULE_GUARDED_BY(__spicule_sig_lock_token);
@@ -133,17 +134,23 @@ static int timer_owner_exited(const struct posix_timer *timer)
 #endif
 }
 
-static long long timer_clock_ticks(const struct posix_timer *timer)
-    __attribute__((nonnull(1)));
-static long long timer_clock_ticks(const struct posix_timer *timer)
+static long long clock_ticks(clockid_t clock)
 {
 	struct timespec now;
+	if (clock_gettime(clock, &now) < 0) return -1;
+	return __duration_ticks(now.tv_sec, now.tv_nsec);
+}
+
+static long long timer_clock_ticks(const struct posix_timer *timer)
+    __attribute__((nonnull(1))) SPICULE_REQUIRES(__spicule_sig_lock_token);
+static long long timer_clock_ticks(const struct posix_timer *timer)
+{
+	long long ticks;
 #ifdef _WIN32
 	if (timer->owner_exited) return timer->final_cpu_ticks;
 #endif
-	if (clock_gettime(timer->clock, &now) < 0)
-		return timer->clock < -1 ? -1 : 0;
-	return __duration_ticks(now.tv_sec, now.tv_nsec);
+	ticks = clock_ticks(timer->deadline_clock);
+	return ticks < 0 && timer->deadline_clock >= -1 ? 0 : ticks;
 }
 
 #ifdef _WIN32
@@ -475,6 +482,7 @@ int timer_create(clockid_t clock, struct sigevent *event, timer_t *id)
 	memset(timer, 0, sizeof *timer);
 	timer->active = 1;
 	timer->clock = clock;
+	timer->deadline_clock = clock;
 #ifdef _WIN32
 	if (clock < -1) __pthread_clock_set_exit_hook(timer_clock_exit);
 #endif
@@ -534,6 +542,7 @@ int timer_settime(timer_t id, int flags, const struct itimerspec *value,
 {
 	struct posix_timer *timer;
 	long long first, interval, now;
+	clockid_t deadline_clock;
 
 	if ((flags & ~TIMER_ABSTIME) || !timespec_valid(&value->it_value) ||
 	    !timespec_valid(&value->it_interval)) { errno = EINVAL; return -1; }
@@ -547,8 +556,13 @@ int timer_settime(timer_t id, int flags, const struct itimerspec *value,
 	if (!timer) { __sig_unlock(); errno = EINVAL; return -1; }
 	if (timer_owner_exited(timer)) { __sig_unlock(); errno = ESRCH; return -1; }
 	if (old && timer_value(timer, old) < 0) { __sig_unlock(); return -1; }
+	/* A relative realtime timer measures elapsed time. An absolute
+	 * realtime deadline still follows the wall clock. */
+	deadline_clock = timer->clock;
+	if (deadline_clock == CLOCK_REALTIME && !(flags & TIMER_ABSTIME))
+		deadline_clock = CLOCK_MONOTONIC;
 	if (first && !(flags & TIMER_ABSTIME)) {
-		now = timer_clock_ticks(timer);
+		now = clock_ticks(deadline_clock);
 		if (now < 0) { __sig_unlock(); return -1; }
 		if (first > INT64_MAX - now) {
 			__sig_unlock();
@@ -561,6 +575,7 @@ int timer_settime(timer_t id, int flags, const struct itimerspec *value,
 		long long expired = timer_expire(timer, timer_clock_ticks(timer));
 		if (expired) timer_signal(timer, expired);
 	}
+	timer->deadline_clock = deadline_clock;
 	timer->interval = interval;
 	if (!first) timer->due = 0;
 	else if (flags & TIMER_ABSTIME) timer->due = first;
@@ -818,7 +833,7 @@ int __itimer_exec_snapshot(struct __itimer_exec_state *state)
 void __itimer_exec_retire(void)
 {
 	if (real_timer_apc) __plat_alarm_cancel();
-	real_timer = (struct posix_timer){ .clock = CLOCK_MONOTONIC };
+	real_timer = (struct posix_timer){ .clock = CLOCK_MONOTONIC, .deadline_clock = CLOCK_MONOTONIC };
 	virtual_timer = (struct posix_timer){0};
 	prof_timer = (struct posix_timer){0};
 	real_timer_apc = 0;
@@ -895,7 +910,7 @@ void __timer_reinit_after_fork(void)
 	manager_started = 0;
 	manager_wake = __PLAT_HANDLE_NULL;
 #if defined(_WIN32) || defined(_SPICULE_NATIVE_BUILD)
-	real_timer = (struct posix_timer){ .clock = CLOCK_MONOTONIC };
+	real_timer = (struct posix_timer){ .clock = CLOCK_MONOTONIC, .deadline_clock = CLOCK_MONOTONIC };
 	virtual_timer = (struct posix_timer){0};
 	prof_timer = (struct posix_timer){0};
 	real_timer_apc = 0;
