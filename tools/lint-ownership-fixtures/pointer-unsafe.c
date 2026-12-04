@@ -372,3 +372,26 @@ unsigned long long widened_access_exceeds_proven_element(
 	const unsigned long long *wide = (const unsigned long long *)(const void *)s;
 	return wide[n - 1] + last; /* ownership-expect: pointer-extent */
 }
+
+void assigns_nullable_compound(struct nonnull_holder *out, char **maybe)
+    __attribute__((nonnull(1)));
+void assigns_nullable_compound(struct nonnull_holder *out, char **maybe)
+{
+	*out = (struct nonnull_holder){ .words = maybe }; /* ownership-expect: pointer-null */
+}
+
+struct nested_nonnull_holder { struct nonnull_holder inner; };
+void assigns_zero_nested_field(struct nested_nonnull_holder *out)
+    __attribute__((nonnull(1)));
+void assigns_zero_nested_field(struct nested_nonnull_holder *out)
+{
+	*out = (struct nested_nonnull_holder){ 0 }; /* ownership-expect: pointer-null */
+}
+
+struct nonnull_holder external_holder(void);
+void copies_unproved_aggregate(struct nonnull_holder *out)
+    __attribute__((nonnull(1)));
+void copies_unproved_aggregate(struct nonnull_holder *out)
+{
+	*out = external_holder(); /* ownership-expect: pointer-null */
+}

@@ -884,3 +884,34 @@ void element_span_accepts_countdown(
 	for (size_t i = n; i > 0; i--)
 		d[i - 1] = s[i - 1];
 }
+
+void assigns_checked_compound(struct nonnull_holder *out, char **words)
+    __attribute__((nonnull(1)));
+void assigns_checked_compound(struct nonnull_holder *out, char **words)
+{
+	if (!words) return;
+	*out = (struct nonnull_holder){ .words = words };
+}
+
+struct nested_nonnull_holder { struct nonnull_holder inner; };
+void copies_checked_aggregate(struct nested_nonnull_holder *out, char **words)
+    __attribute__((nonnull(1)));
+void copies_checked_aggregate(struct nested_nonnull_holder *out, char **words)
+{
+	if (!words) return;
+	struct nested_nonnull_holder source = { .inner = { .words = words } };
+	struct nested_nonnull_holder copy = source;
+	*out = copy;
+}
+
+char **copies_checked_source(struct nonnull_holder *out,
+                             const struct nonnull_holder *source)
+    __attribute__((nonnull(1, 2)));
+char **copies_checked_source(struct nonnull_holder *out,
+                             const struct nonnull_holder *source)
+{
+	char **words = source->words;
+	if (!words) return 0;
+	*out = *source;
+	return words;
+}
