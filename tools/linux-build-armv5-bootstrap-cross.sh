@@ -17,7 +17,7 @@ shift
 if [ "$#" -eq 0 ]; then
 	set -- clang --target=arm-linux-gnueabi -fuse-ld=lld
 fi
-src=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+src=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$out/include/bits" "$out/rootfs"
 cat "$src/arch/arm/bits/alltypes.h.gen" "$src/include/alltypes.h.gen" > "$out/include/bits/alltypes.h"
 

@@ -22,7 +22,8 @@ esac
 : "${bin_cp:?set bin_cp to the helper executable}"
 : "${bin_catm:?set bin_catm to the helper executable}"
 
-srcdir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+srcdir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+recipe="$srcdir/boot/kaem/build-nt-$arch.kaem"
 mkdir -p -- "$2"
 cd -- "$2"
 if [ -n "$(ls -A)" ]; then
@@ -31,7 +32,7 @@ if [ -n "$(ls -A)" ]; then
 fi
 
 srcdir="$srcdir" CC="$CC" bin_mkdir="$bin_mkdir" bin_cp="$bin_cp" \
-	bin_catm="$bin_catm" "$KAEM" --strict --file "$srcdir/boot/kaem/build-nt-$arch.kaem"
+	bin_catm="$bin_catm" "$KAEM" --strict --file "$recipe"
 
 require_output() {
 	if [ ! -s "$1" ]; then
