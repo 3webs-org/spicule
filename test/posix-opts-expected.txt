@@ -27,7 +27,7 @@
 # compile/link evidence (and, where noted, a native aarch64-linux run of
 # the unmodified upstream source), not an observed Wine run.
 #
-# COUNTS PASS=1530 BUG=0 UNIMPL=0 NA=77 FLAKY=1
+# COUNTS PASS=1535 BUG=0 UNIMPL=0 NA=72 FLAKY=1
 aio_read/8-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite reports UNTESTED because prioritized I/O is not supported; asynchronous I/O itself is implemented
 aio_return/4-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite check is self-contradictory: after probing an invalid aiocb it expects aio_error on a different completed request to return EINVAL
 aio_suspend/5-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite's own gate does an exact-equality sysconf(_SC_ASYNCHRONOUS_IO) check against the POSIX.1-2001 value; this project deliberately answers the POSIX.1-2008 value, so it exits UNSUPPORTED regardless of AIO's real implementation status
@@ -92,11 +92,7 @@ sched_setscheduler/22-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	test re
 sched_setscheduler/22-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	test requires optional PTHREAD_SCOPE_PROCESS contention scope, which this one-to-one NT thread implementation does not support
 sched_yield/1-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	Suite fixture pins itself to one CPU via sched_setaffinity()/CPU_SET (a glibc/Linux extension) before exercising yield ordering; spicule implements neither cpu_set_t nor sched_setaffinity()/sched_getaffinity() today.
 sem_open/3-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	The case expects a Unix effective-uid transition plus mode 0444/0222 to manufacture EACCES; spicule exposes one fixed NT identity, so the second sem_open() is the same principal opening the same object and succeeds.
-sem_post/8-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	Case returns UNTESTED before exercising sem_post() because _POSIX_PRIORITY_SCHEDULING is deliberately not claimed on this target; the seven direct sem_post cases build and pass.
-sem_unlink/2-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite prerequisite is unavailable: the test hard-codes exec of /bin/ls, which does not exist in the Windows target environment
 sem_unlink/3-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	test requires changing to a second Unix effective identity, which spicule's single-identity runtime does not support
-sem_unlink/4-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	The case passes an uninitialized automatic char array to sem_unlink() and treats only ENOENT as success -- undefined input, not a semaphore name; the three valid-name sem_unlink cases pass independently.
-sem_unlink/5-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite fixture says it tests a component longer than NAME_MAX but constructs exactly NAME_MAX bytes, which is a valid semaphore name
 shm_open/23-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	Structural stress case: 1000 forked processes each attempt 1000 shared-memory creations with sleeps between iterations (one million operations), exceeding the 25-second focused bound without reaching a verdict.
 shm_open/26-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	structural UNRESOLVED: the case requires a non-root identity distinct from the current user, but spicule exposes one fixed Windows-SID-derived identity
 shm_unlink/8-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	structural UNRESOLVED: the case requires a non-root identity distinct from the current user, but spicule exposes one fixed Windows-SID-derived identity
@@ -104,6 +100,5 @@ shm_unlink/9-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	structural UNRES
 sigaltstack/9-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNRESOLVED
 sigqueue/12-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	structurally N/A: the assertion requires two Unix security identities and a privileged pid 1, while spicule exposes one Windows-token-derived identity; the test ran and failed only its assumed cross-identity EPERM condition
 sigqueue/3-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	structurally N/A: the assertion requires two Unix security identities and a privileged pid 1, while spicule exposes one Windows-token-derived identity; the test ran and failed only its assumed cross-identity EPERM condition
-timer_create/9-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	test depends on the external POSIX /bin/sleep utility, which is absent from this Windows runtime
 timer_create/speculative/2-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	test assumes 256 timers unless DEBUG is defined but suppresses its EAGAIN allowance whenever TIMER_MAX is defined; spicule correctly reports its documented 32-timer limit
 *	*	PASS	no more specific rule matched; suite defaults to PASS
