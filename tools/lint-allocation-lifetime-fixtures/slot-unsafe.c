@@ -178,3 +178,26 @@ int leak_inactive_scratch(void)
 	if (active) clear_scratch(&scratch);
 	return active; /* allocation-lifetime-expect: inactive scan may still own scratch storage */
 }
+
+struct exchange_owner {
+	char *text withtok(heap_allocated);
+	size_t len, capacity;
+};
+
+struct exchange_pair { struct exchange_owner first, second; };
+
+void observe_text(const char *);
+
+void read_moved_exchange_temporary(struct exchange_pair *owner)
+{
+	struct exchange_owner temporary;
+	if (!owner->second.text) return;
+	temporary = owner->first;
+	owner->first = owner->second;
+	owner->second = temporary;
+	observe_text(temporary.text); /* allocation-lifetime-expect: read of a moved-out owner */
+	free(owner->first.text);
+	owner->first.text = 0;
+	free(owner->second.text);
+	owner->second.text = 0;
+}

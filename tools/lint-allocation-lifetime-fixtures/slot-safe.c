@@ -232,3 +232,26 @@ int release_inactive_scratch(void)
 	clear_scratch(&scratch);
 	return active;
 }
+
+struct exchange_owner {
+	char *text withtok(heap_allocated);
+	size_t len, capacity;
+};
+
+struct exchange_pair { struct exchange_owner first, second; };
+
+void observe_text(const char *);
+
+void exchange_nested_owners(struct exchange_pair *owner)
+{
+	struct exchange_owner temporary;
+	if (!owner->second.text) return;
+	temporary = owner->first;
+	owner->first = owner->second;
+	owner->second = temporary;
+	observe_text(owner->first.text);
+	free(owner->first.text);
+	owner->first.text = 0;
+	free(owner->second.text);
+	owner->second.text = 0;
+}
