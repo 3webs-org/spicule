@@ -64,7 +64,6 @@
 #include <limits.h>
 #include "libc.h"
 #include "plat_misc.h"
-#include "plat_fd.h"
 
 #define SCHED_STATE_MAX 64
 #define SCHED_PRIORITY_MAX 31
@@ -184,22 +183,11 @@ static int priority_valid(int policy, int priority)
 
 static int process_exists(pid_t pid)
 {
-	struct __child *child;
-	__plat_handle_t process;
-	int close_process = 0;
-	int alive;
-
 	if (pid == 0 || pid == getpid()) return 1;
 	if (pid < 0) { errno = ESRCH; return 0; }
-	child = __child_find((int)pid);
-	if (child) process = child->h;
-	else {
-		if (__plat_process_open_checked(pid, &process) < 0) return 0;
-		close_process = 1;
-	}
-	alive = __plat_process_alive(process);
-	if (close_process) __plat_process_open_release(process);
-	return alive;
+	/* A public scheduler operation checks the current owner of this PID.
+	 * It does not borrow a handle from the child table while wait reaps. */
+	return __plat_process_exists_checked(pid);
 }
 
 /* A failed claim returns the competing PID. Checking it before advancing

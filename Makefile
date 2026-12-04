@@ -225,12 +225,12 @@ endif
 # program link now (PROG_LIBS/PROG_CRT link cleanly under PLATFORM=linux
 # too -- `make obj/sh/sh.exe` works there directly), but install-check
 # itself still probes wine/PE-only tooling that platform=linux has no
-# equivalent of, so `all` only chases the whole group on PLATFORM=nt;
-# platform=linux's `all` stops at the library + crt objects themselves
-# (ALL_LIBS above already omits DEF_FILES/ALL_TOOLS the same way) --
-# see the Makefile PLAT_GLOBS comment and configure's --platform flag.
+# equivalent of. Darwin and NT build the shell and utilities in `all`.
+# Linux's `all` builds the library and CRT objects.
 ifeq ($(PLATFORM),nt)
 all: $(ALL_LIBS) $(ALL_TOOLS_BUILT) $(SH_EXE) $(BIN_EXES)
+else ifeq ($(PLATFORM),darwin)
+all: $(ALL_LIBS) $(SH_EXE) $(BIN_EXES)
 else
 all: $(ALL_LIBS)
 endif
@@ -433,12 +433,8 @@ generated:
 # `sh` is .PHONY for a reason that bites otherwise: a directory named sh/
 # exists, so without it make considers the target already up to date and
 # does nothing.
-# obj/sh gets its own order-only directory target rather than joining
-# OBJ_DIRS: OBJ_DIRS is walked by the kaem bootstrap generator (it
-# dry-runs `make -B lib/libc.a lib/crt1.o`, whose mkdir lines come from
-# there), and boot/kaem/ builds the *library*, not this program -- an
-# obj/sh in those scripts would be a directory nothing there ever writes
-# into.  Same shape as obj/test below, for the same reason.
+# The shell has its own order-only directory target. That directory
+# appears in the NT bootstrap and standalone shell builds when needed.
 obj/sh:
 	mkdir -p $@
 
@@ -460,10 +456,7 @@ $(SH_EXE): $(SH_SRCS) $(srcdir)/src/sh/sh.h $(ALL_LIBS) | obj/sh
 
 sh: $(SH_EXE)
 
-# obj/bin gets its own order-only directory target for the same reason
-# obj/sh does, immediately above: it is a program directory the kaem
-# bootstrap generator's dry run of `lib/libc.a`/`lib/crt1.o` never writes
-# into, so it does not belong in OBJ_DIRS.
+# Standalone utilities also create their directory only when requested.
 obj/bin:
 	mkdir -p $@
 
@@ -491,7 +484,7 @@ obj/bin/%.exe: $(srcdir)/bin/%.c $(ALL_LIBS) | obj/bin
 # rpath-plugin.c is kept out of it (see the comment by
 # obj/test/rpath-plugin.dll), even though delayall.c, unlike that file,
 # does have a main and is otherwise an ordinary test.
-TEST_SRCS = $(filter-out $(srcdir)/test/delayall.c,$(sort $(wildcard $(srcdir)/test/*.c)))
+TEST_SRCS = $(filter-out $(srcdir)/test/delayall.c $(srcdir)/test/posix-darwin-emutls.c,$(sort $(wildcard $(srcdir)/test/*.c)))
 ifeq ($(ARCH),aarch64)
 # These three tests exercise compiler facilities the arm64 TinyCC target does
 # not provide yet: stack alloca, x87 inline assembly, and float-to-int runtime
@@ -1092,7 +1085,8 @@ TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 endif
 
 ifeq ($(PLATFORM),darwin)
-TEST_SRCS += $(srcdir)/test/posix-signal-fault-linux.c $(srcdir)/test/posix-dl-darwin.c
+TEST_SRCS += $(srcdir)/test/posix-signal-fault-linux.c $(srcdir)/test/posix-dl-darwin.c $(srcdir)/test/posix-darwin-emutls.c
+obj/test/posix-darwin-emutls.exe: TEST_STD += $(DARWIN_EMUTLS_FLAG)
 TEST_EXES := $(patsubst $(srcdir)/test/%.c,obj/test/%.exe,$(TEST_SRCS))
 
 # test/posix-dl-darwin.c's fixtures, test/dl-darwin-fixtures/*.c, built
@@ -1195,19 +1189,30 @@ obj/test/posix-pthread-apc-startup.exe: $(srcdir)/test/pthread-apc-startup-fixtu
 -include obj/test/pthread-apc-startup-pthread.d obj/test/pthread-apc-startup-backend.d
 endif
 
-# Use the production scheduler with the native scheduling entries renamed
-# to drive the exact boundary between a successful syscall and state update.
-ifneq ($(filter darwin linux,$(PLATFORM)),)
+# Drive the native transition seam on Darwin and Linux and exercise
+# the real process-existence backend on all three platforms.
+ifneq ($(filter darwin linux nt,$(PLATFORM)),)
 TEST_EXES += obj/test/posix-sched-state.exe
 
 obj/test/sched-state-backend.o: $(srcdir)/src/misc/sched.c $(GENH) | obj/test
-	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_sched_setscheduler=sched_fixture_native_set -D__plat_sched_getscheduler=sched_fixture_native_get -c -o $@ $<
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_sched_setscheduler=sched_fixture_native_set -D__plat_sched_getscheduler=sched_fixture_native_get -D__child_find=sched_fixture_child_find -c -o $@ $<
 
 obj/test/posix-sched-state.exe: $(srcdir)/test/sched-state-fixture-src/main.c obj/test/sched-state-backend.o $(ALL_LIBS) | obj/test
-	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/sched-state-backend.o -Llib $(TESTPROG_LIBS)
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/sched-state-backend.o -Llib $(TESTPROG_LIBS)
 
 -include obj/test/sched-state-backend.d
 endif
+
+# Run real timer operations against controlled realtime and monotonic clocks.
+TEST_EXES += obj/test/posix-timer-clock.exe
+
+obj/test/timer-clock-backend.o: $(srcdir)/src/time/timer.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -Dclock_gettime=timer_fixture_clock_gettime -c -o $@ $<
+
+obj/test/posix-timer-clock.exe: $(srcdir)/test/timer-clock-fixture-src/main.c obj/test/timer-clock-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/timer-clock-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/timer-clock-backend.d
 
 # The native console probe is launched in an isolated console by the
 # Windows diagnostic harness, not by the normal test runner.

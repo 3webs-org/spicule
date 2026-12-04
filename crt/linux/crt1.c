@@ -95,6 +95,9 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 }
 #define SYS_mmap 9
 #define SYS_write 1
+#elif defined(__arm__)
+#include "linux/arm_syscall.h"
+#define SYS_write 4
 #elif defined(__i386__)
 /* i386 has no free register for a 6th syscall argument once
  * ebx/ecx/edx/esi/edi hold the first five -- only ebp is left, and
@@ -142,8 +145,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
  * The program header struct is NOT arch-independent: ELFCLASS64's
  * Elf64_Phdr and ELFCLASS32's Elf32_Phdr differ in FIELD ORDER as well
  * as width (p_flags is 2nd in Elf64_Phdr, 2nd-to-last in Elf32_Phdr),
- * so i386 gets its own struct rather than a narrowed 64-bit one. */
-#if defined(__i386__)
+ * so i386 and ARM use the ELF32 layout. */
+#if defined(__i386__) || defined(__arm__)
 struct elf_phdr {
 	unsigned int p_type;
 	unsigned int p_offset;
@@ -229,25 +232,13 @@ static struct elf_phdr *find_tls_phdr(long *auxv, unsigned long *load_bias_out)
 	return tls;
 }
 
-#if defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
-/* aarch64's TLS layout (AAELF64 ABI "variant I"): TPIDR_EL0 addresses a
- * fixed 2-pointer TCB header (dtv slot, reserved), and the module's TLS
- * data begins right after it at tp + 16, rounded up to alignment. The
- * compiler/linker already bake `tp + 16 + <link-time offset>` into
- * every access (R_AARCH64_TLSLE_* relocations); this function's job is
- * making sure `tp + 16` lands on a correctly-initialized copy of
- * PT_TLS's data.
+#if defined(__aarch64__) || defined(__arm__) || (defined(__riscv) && __riscv_xlen == 64)
+/* ARM and AArch64 local-exec TLS addresses start after a two-pointer
+ * TCB header, rounded up to the image's alignment. RV64 local-exec
+ * relocations address the TLS image directly through tp.
  *
- * The dtv slot is real: src/dlfcn/linux/plat_dlfcn.c builds per-
- * dlopen()'d-object TLS on top of it, with module 1 reserved for the
- * main image (dtv[1] = tp, set inside __spicule_linux_tls_block_create()
- * below).
- *
- * A TCB (with real DTV) is ALWAYS installed, even with no PT_TLS
- * segment: a later dlopen() of a PT_TLS-bearing object still needs a
- * real TPIDR_EL0/DTV to register into, and this is the only place that
- * runs before any dlopen() could. `tls` being NULL just means an empty
- * main-image TLS block.
+ * AArch64 always installs a TCB and DTV, even without PT_TLS, for
+ * the dynamically loaded modules handled by src/dlfcn/linux/.
  *
  * The actual block construction (raw mmap() of the TCB+DTV, copying
  * PT_TLS's data in) lives in src/internal/linux/tls_setup.c's
@@ -278,6 +269,8 @@ static void linux_setup_tls(long *auxv)
 
 #if defined(__riscv)
 	__asm__ volatile("mv tp, %0" : : "r"(tp) : "memory");
+#elif defined(__arm__)
+	if (__spicule_linux_arm_set_tls(tp) < 0) __plat_terminate(111);
 #else
 	__asm__ volatile("msr tpidr_el0, %0" : : "r"(tp) : "memory");
 #endif

@@ -37,8 +37,28 @@ architecture: Apple's clang builds either, and configure adds `-arch`).
 installs one universal tree -- fat `libc.a`, `crt1.o`, utilities and
 shell, and per-architecture copies of the few headers that differ -- so
 `clang -arch arm64 -arch x86_64` builds universal programs against it.
+On Apple silicon, a native Darwin GNU GCC with static `libgcc.a` also
+builds the libc, CRT, shell, and utilities. Select it with
+`./configure --platform=darwin --host=aarch64-darwin CC=/path/to/gcc`
+and run `make all` for that stage. The same stage works with Apple Clang and upstream LLVM Clang. To use the
+repository's pinned LLVM package on Apple silicon, set
+`CC="$(nix build --no-link --print-out-paths .#llvm-clang)/bin/clang"`
+when configuring. On Intel, use a native LLVM Clang with x86-64
+compiler-rt.
+Run `python3 tools/check-darwin-bootstrap.py` to check the output set,
+Mach-O imports, and a shell pipeline.
+
 See `./configure --help` and
 [CONTRIBUTING.md](CONTRIBUTING.md) for the full build and test loop.
+
+The experimental ARMv5TE Linux bootstrap builds with
+`tools/linux-build-armv5-bootstrap-cross.sh OUTPUT`. It exercises static ELF
+startup, soft-float EABI setjmp/longjmp, and local-exec TLS using the
+kernel's ARM user helpers. To run the probe, package `OUTPUT/rootfs`
+as a gzip-compressed newc initramfs and boot an ARM926-compatible
+Linux kernel with `rdinit=/probe-init`. The guest reports
+`ARMv5 Linux launcher, setjmp and TLS passed` before rebooting.
+The full Linux libc is not yet available for 32-bit ARM.
 
 ## Supported macOS versions
 

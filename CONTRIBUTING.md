@@ -466,6 +466,13 @@ make generated
 git diff -- 'arch/*/bits/*.h.gen' 'include/*.h.gen' boot/kaem/
 ```
 
+To check an NT bootstrap end to end, run
+`tools/check-nt-kaem-stage.sh ARCH OUTPUT` with an empty output directory
+and the absolute tool paths documented in the script. It runs the
+generated kaem stage and checks for the libc archive, CRT, shell, and
+every standalone utility.
+
+
 `./configure` installs `.githooks/pre-commit`, which checks both generated
 families plus staged conflict markers. It also registers the
 `spicule-kaem` merge driver for every kaem file. If configure has not run

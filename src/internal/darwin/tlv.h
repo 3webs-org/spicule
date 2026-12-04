@@ -37,6 +37,9 @@ void *__darwin_tlv_get_addr(void *desc);
 /* Release the calling thread's thread-local blocks. */
 void __darwin_tlv_thread_exit(void);
 
+/* Release GNU emulated TLS after destructors and with signals masked. */
+void __darwin_emutls_thread_exit(void);
+
 #endif
 
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)

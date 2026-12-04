@@ -80,7 +80,7 @@ fi
 
 echo "$TAG: building lib/crt1.o + lib/start.o + lib/libc.a's needed objects..."
 "${MAKE:-make}" -C "$BUILD" -f "$srcdir/Makefile" srcdir="$srcdir" \
-	lib/crt1.o lib/start.o >/dev/null
+	lib/crt1.o lib/start.o obj/src/signal/linux/sigreturn_trampoline.o >/dev/null
 
 FILES="
 	fuzz/linux_pilot_test_crt.c
@@ -101,7 +101,6 @@ FILES="
 	src/signal/linux/plat_signal.c
 	src/signal/linux/sigdelivery.c
 	src/signal/aarch64/altstack.S
-	arch/aarch64/src/sigreturn_trampoline.S
 	src/process/children.c
 	src/process/linux/plat_process.c
 	src/stdio/file.c
@@ -150,8 +149,8 @@ FILES="
 #   - src/malloc/crt_alloc.c: __malloc()/__free() -- linux_build_environ()
 #   - src/math/fenv.c: __fenv_init() -- crt1.c's own call
 #   - src/signal/signal.c + src/signal/linux/{plat_signal.c,sigdelivery.c}
-#     + src/signal/aarch64/altstack.S + arch/aarch64/src/
-#     sigreturn_trampoline.S: __signal_init() -- crt1.c's own call, and
+#     + src/signal/aarch64/altstack.S + the Linux signal restorer:
+#     __signal_init() -- crt1.c's own call, and
 #     its real Linux/aarch64 Tier-2 fault-handler/cross-process-delivery
 #     dependency closure (SA_ONSTACK's altstack switch, the rt_sigaction
 #     SA_RESTORER trampoline)
@@ -198,7 +197,7 @@ CFLAGS="-std=c99 -nostdinc -fno-builtin -fno-stack-protector -mno-outline-atomic
 $INC -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL -Wall -Wno-unused-function"
 
 echo "$TAG: compiling ($CC, native ELF)..."
-objs="$BUILD/lib/crt1.o $BUILD/lib/start.o"
+objs="$BUILD/lib/crt1.o $BUILD/lib/start.o $BUILD/obj/src/signal/linux/sigreturn_trampoline.o"
 for f in $FILES; do
 	o="$BUILD/$(basename "$f" .c).o"
 	# shellcheck disable=SC2086

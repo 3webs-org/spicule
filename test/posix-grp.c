@@ -1022,12 +1022,27 @@ static void test_times_children(void)
 	pid_t pid;
 	int status;
 	struct rusage ru_children, ru_child;
-	int child_times_real = 1;
 	struct tms t;
+#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+	struct tms before;
+	clock_t child_ticks;
+
+	if (times(&before) == (clock_t)-1) {
+		CHECK(0 && "times() failed before spawning the child");
+		return;
+	}
+#endif
 
 	argv[0] = (char *)self; argv[1] = (char *)"--times-child"; argv[2] = NULL;
 	pid = __spawn(self, argv, environ);
-	if (pid < 0) { printf("note: cannot spawn \"%s\"; times() child test skipped\n", self); return; }
+	if (pid < 0) {
+#if defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+		CHECK(0 && "cannot spawn the CPU-time child");
+#else
+		printf("note: cannot spawn \"%s\"; times() child test skipped\n", self);
+#endif
+		return;
+	}
 	memset(&ru_child, 0xff, sizeof ru_child);
 	CHECK(wait4(pid, &status, 0, &ru_child) == pid);
 	CHECK(WIFEXITED(status));
@@ -1117,6 +1132,7 @@ static void test_times_children(void)
 	 * rc=77 (tools/run-tests.py: UNVERIFIED) rather than a silent skip:
 	 * a run that could not check the clause must not read like one
 	 * that did. */
+	int child_times_real = 1;
 	if (timeval_to_clockticks(&ru_child.ru_utime) < BURN_CHILD_TICKS) {
 		printf("SKIP posix-grp child CPU-time floors: this platform does "
 		       "not report a child's process times. The child confirmed "
@@ -1153,6 +1169,13 @@ static void test_times_children(void)
 	       (long)timeval_to_clockticks(&ru_child.ru_utime),
 	       BURN_CHILD_TICKS, BURN_TICKS);
 	}
+#elif defined(__linux__) && !defined(_SPICULE_NATIVE_BUILD)
+	child_ticks = timeval_to_clockticks(&ru_child.ru_utime);
+	CHECK(child_ticks >= BURN_CHILD_TICKS);
+	CHECK(t.tms_cutime - before.tms_cutime >= child_ticks);
+	printf("note: Linux child user ticks: wait4=%ld, times increase=%ld "
+	       "(child confirmed >= %d)\n", (long)child_ticks,
+	       (long)(t.tms_cutime - before.tms_cutime), BURN_CHILD_TICKS);
 #else
 	printf("note: child CPU-time totals not held to > 0 in the native build "
 	       "(fuzz/ntstubs.c's ProcessTimes is not implemented for a child "

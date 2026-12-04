@@ -228,7 +228,8 @@ if [ -z "${LINT_ARCHS:-}" ]; then
 	LINT_ARCHS=
 	for d in arch/*/; do
 		a=${d%/}; a=${a#arch/}
-		[ "$a" = generic ] && continue
+		# arm is currently a freestanding bootstrap, not a configure target.
+		case $a in generic|arm) continue ;; esac
 		LINT_ARCHS="$LINT_ARCHS $a"
 	done
 	LINT_ARCHS="$LINT_ARCHS aarch64-darwin x86_64-darwin"
@@ -2493,7 +2494,7 @@ stage_loopcond() {
 # stages without starting an analyzer. Each supported target should see
 # only its own platform's thread backend.
 if [ "${1:-}" = --check-source-census ]; then
-	for target_platform in aarch64:linux i386:nt x86_64:nt \
+	for target_platform in aarch64:linux riscv64:linux i386:nt x86_64:nt \
 	                       aarch64-darwin:darwin x86_64-darwin:darwin; do
 		target=${target_platform%:*}
 		platform=${target_platform#*:}
@@ -2508,7 +2509,7 @@ if [ "${1:-}" = --check-source-census ]; then
 			exit 1
 		fi
 	done
-	note "source census: all five lint targets select their platform backend"
+	note "source census: all six lint targets select their platform backend"
 	exit 0
 fi
 

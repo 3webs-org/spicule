@@ -13,31 +13,18 @@
 # not itself meant to run under kaem; only its *output* is kaem-compatible.
 #
 # How it works: it asks the real Makefile what it would do, via
-#   make -j1 -n -B lib/libc.a lib/crt1.o [lib/start.o]
+#   make -j1 -n -B lib/libc.a lib/crt1.o [lib/start.o | obj/sh/sh.exe obj/bin/*.exe]
 # (-B forces every recipe to print regardless of what obj/ and lib/
-# currently contain; -n means "print, don't run"; asking for exactly the
-# handful of libraries/objects the bootstrap stage actually needs --
-# rather than the default `all` target -- excludes the empty stub libs
-# (libm.a, libpthread.a, ...), lib/ntdll.def, the spicule-tcc wrapper
-# script, and lib/delayload2.o (an optional helper only programs using
-# -Wl,--delay-all need, on either platform), none of which the kaem
-# bootstrap stage needs), and then mechanically rewrites that dry-run
-# output into kaem-legal syntax:
-#   - `mkdir -p DIR` lines are expanded into the full parent-before-child
-#     chain of bare `mkdir` commands (kaem's assumed toolset may not have a
-#     -p-capable mkdir -- see CONTRIBUTING.md and the comments emitted into
-#     the generated script itself for the full rationale).
-#   - the `rm -f lib/libc.a` step is dropped: it is only needed for
-#     re-builds over a dirty tree, coreutils rm is not assumed to be on
-#     PATH at this bootstrap stage, and the generated script assumes (and
-#     documents) a clean tree.
-#   - the `cat A B > obj/include/bits/alltypes.h` step becomes a single
-#     `catm obj/include/bits/alltypes.h A B` (mescc-tools-extra's
-#     concatenator), since kaem has no `>` redirection.
-#   - the archive step (`$(AR) rcs lib/libc.a ...`) is carried through
-#     with its command name variabilized like every other tool -- see the
-#     per-platform note below on what that name actually is, which is not
-#     the same shape for every platform.
+# currently contain; -n means "print, don't run"). The NT stage links its
+# shell and utilities against the libc and CRT it just built. The Linux
+# stage adds the architecture's ELF entry object. The pass below drops
+# optional libraries and tool wrappers that the bootstrap links never use.
+#
+# The generator mechanically rewrites the dry run into kaem syntax:
+#   - mkdir -p becomes parent-before-child bare mkdir commands.
+#   - rm -f is omitted because the bootstrap starts in an empty directory.
+#   - cat IN1 IN2 > OUT becomes catm OUT IN1 IN2.
+#   - The archive step uses the archiver for the selected compiler.
 #   - everything else (every compile command, and the crt object copies)
 #     is carried through close to verbatim, with only whitespace
 #     normalized.
@@ -292,29 +279,8 @@ MAKE_OVERRIDES=(CONFIG_MAK= PLATFORM="$PLATFORM" ARCH="$ARCH" CC="$CC" AR="$AR"
 	CFLAGS_C99FSE="$bootstrap_flags" CFLAGS_AUTO="-Wall -Wno-unused-function"
 	CFLAGS= CPPFLAGS= KERNEL32=no)
 
-# bin/*.exe -- the standalone POSIX utility programs (true, false, test,
-# and whatever else lands in bin/ as this grows) -- get built by the nt
-# leg too, unlike sh(1p): sh/main.c is deliberately NOT a kaem target
-# (see the Makefile's own "boot/kaem/ builds the *library*, not this
-# program" comment on obj/sh's directory rule), because system()/popen()/
-# wordexp() are the only things that need a real shell at all, and none
-# of those matter until well past this bootstrap stage. The POSIX
-# utilities are different: their whole reason for existing (see the
-# project's POSIX-utilities plan) is to remove the bootstrap's own
-# dependency on mescc-tools-extra's cp/mkdir -- a value this script's
-# own boot/kaem/*.kaem output provides nothing toward if it never builds
-# them. Computed as a real glob over bin/*.c, not hand-listed, so a new
-# utility added there is picked up the next time this script runs with
-# no edit here.
-#
-# linux does NOT get these: bin/*.exe's real link recipe hardcodes
-# -lntdll (obj/bin/%.exe's Makefile rule, unconditionally, the same way
-# $(SH_EXE)'s does) and the Makefile's own `all:` target only ever
-# chases $(BIN_EXES) under PLATFORM=nt for exactly that reason -- there
-# is no rule that would let this dry run produce a linux recipe for
-# them at all yet. Extending bin/*.c's own build to cover platform=linux
-# is a separate, not-yet-done piece of the platform-abstraction work,
-# out of scope here.
+# The NT stage builds the shell and discovers standalone utilities from
+# bin/*.c. The Linux stage only builds the library and CRT entry objects.
 BIN_TARGETS=()
 for f in bin/*.c; do
 	[ -e "$f" ] || continue
@@ -330,7 +296,7 @@ done
 # using -Wl,--delay-all, not something the bootstrap stage itself needs, on
 # either platform.
 case "$PLATFORM" in
-	nt) TARGETS=(lib/libc.a lib/crt1.o "${BIN_TARGETS[@]}") ;;
+	nt) TARGETS=(lib/libc.a lib/crt1.o obj/sh/sh.exe "${BIN_TARGETS[@]}") ;;
 	linux) TARGETS=(lib/libc.a lib/crt1.o lib/start.o) ;;
 esac
 
@@ -438,7 +404,8 @@ awk -v cc="$CC" -v arcmd="$AR" '
 	# compile rule below so it never falls through into MODCC/ARCHCC by
 	# mistake, even though the two patterns cannot actually overlap (a
 	# link line has no "-c").
-	$0 ~ ("^" cc " ") && $0 ~ /-o obj\/bin\/[^ ]+\.exe /  { print "BINLINK\t" norm($0); next }
+	$0 ~ ("^" cc " ") && $0 ~ /-o obj\/sh\/sh\.exe / { print "SHLINK\t" norm($0); next }
+	$0 ~ ("^" cc " ") && $0 ~ /-o obj\/bin\/[^ ]+\.exe / { print "BINLINK\t" norm($0); next }
 	$0 ~ ("^" cc " .* -c -o ") {
 		line = norm($0)
 		# find the object file named after "-o "
@@ -476,6 +443,7 @@ AR_LINE=$(field AR)
 # etc. are: an empty BIN_LINES is only wrong on the nt leg, checked
 # separately, right after.
 BIN_LINES=$(field BINLINK || true)
+SH_LINE=$(field SHLINK || true)
 DEF_LINE=$(field DEFCOPY || true)
 
 if [ -z "$CATM_OUT" ] || [ -z "$CRT_CC" ] || [ -z "$CRT_COPY" ] || [ -z "$AR_LINE" ]; then
@@ -490,6 +458,11 @@ if [ "$PLATFORM" = nt ] && [ -z "$BIN_LINES" ]; then
 	echo "dry run (bin/*.c is not empty) but found none -- BIN_TARGETS/the" >&2
 	echo "BINLINK classify rule must have gone out of sync with the" >&2
 	echo "Makefile's obj/bin/%.exe recipe." >&2
+	exit 1
+fi
+
+if [ "$PLATFORM" = nt ] && [ -z "$SH_LINE" ]; then
+	echo "gen-kaem.sh: expected an NT shell link from the Makefile" >&2
 	exit 1
 fi
 
@@ -514,12 +487,10 @@ case "$PLATFORM" in
 nt)
 	TARGET_DESC="${ARCH}-win32"
 	PRODUCES_LINE="# boot/kaem/build-${PLATFORM}-${ARCH}.kaem -- kaem-only bootstrap build of
-# spicule for ${TARGET_DESC}, producing lib/libc.a, lib/crt1.o and the
-# standalone POSIX utility programs (obj/bin/*.exe -- true, false, test,
-# ...) without make, without a real shell, and without a general-purpose
-# ar."
+# spicule for ${TARGET_DESC}, producing lib/libc.a, lib/crt1.o,
+# obj/sh/sh.exe and the standalone POSIX utilities (obj/bin/*.exe)."
 	CONFIGURE_LINE="#   ./configure --host=${ARCH}-win32 CC=${CC}"
-	MAKEKAEM_TARGETS="lib/libc.a, lib/crt1.o and every obj/bin/*.exe"
+	MAKEKAEM_TARGETS="lib/libc.a, lib/crt1.o, obj/sh/sh.exe and every obj/bin/*.exe"
 	GUIX_TAIL="# for the full rationale and the analogy to Guix's gzip-mesboot0."
 	CC_BULLET="#   - \${CC}, a win32-cross tcc for ${ARCH} (${CC}), acting as both
 #     compiler and archiver (tcc -ar rcs, no external ar/ranlib needed --
@@ -546,13 +517,8 @@ nt)
 # does -- no standalone binutils ar required.
 #"
 	BINLINK_COMMENT="#
-# Link each standalone POSIX utility program (obj/bin/*.exe) against the
-# lib/libc.a and lib/crt1.o just built above -- mirrors the Makefile's
-# \`obj/bin/%.exe: \$(srcdir)/bin/%.c \$(ALL_LIBS)\` pattern rule, one link
-# per source file under that directory, no different in kind from that
-# rule's own \${CC} ... -nostdlib -o ... -Llib -lc -lntdll invocation.
-# This is why these lines come last: every one of them needs lib/libc.a
-# to already exist, which the archive step directly above just produced.
+# Link sh and the standalone utilities with the newly built libc.a
+# and crt1.o using the same commands as the Makefile.
 #"
 	;;
 linux)
@@ -777,13 +743,10 @@ MID4
 	printf '\n%s\n' "$ARCHIVE_COMMENT"
 	printf '%s\n' "$AR_LINE"
 	if [ -n "$BIN_LINES" ]; then
-		printf '\n#\n# lib/ntdll.def: every link line below (one per standalone utility\n'
-		printf '# program) ends in -lntdll,\n'
-		printf '# which tcc resolves by finding lib/ntdll.def on its -L path and\n'
-		printf '# reading it as ntdll.dll'"'"'s import surface -- so this copy has to\n'
-		printf '# happen before any of them can link.\n#\n'
+		printf '\n# lib/ntdll.def supplies the imports for the shell and utilities.\n'
 		printf '%s\n' "$DEF_LINE"
 		printf '\n%s\n' "$BINLINK_COMMENT"
+		printf '%s\n' "$SH_LINE"
 		printf '%s\n' "$BIN_LINES"
 	fi
 } >"$OUT.tmp"
@@ -791,7 +754,7 @@ MID4
 # Source paths become ${srcdir}-relative; output paths stay relative to the
 # working directory.  The two are already distinguishable in what make -n
 # printed: everything the build *writes* is under obj/ or lib/, and
-# everything it *reads* from the tree is ./arch, ./include, src/, crt/, bin/ or tools/.
+# everything it *reads* from the tree is ./arch, ./include, src/, crt/, sh/, bin/ or tools/.
 #
 # Without this the script can only run with the working directory set to the
 # source tree, which is the one thing a from-scratch bootstrap cannot
@@ -840,7 +803,7 @@ MID4
 sed -E -e '/^#/b' \
     -e 's,-I\./,-I${srcdir}/,g' \
     -e 's,([[:blank:]])\./,\1${srcdir}/,g' \
-    -e 's,([[:blank:]])(src/|crt/|arch/|bin/|tools/),\1${srcdir}/\2,g' \
+    -e 's,([[:blank:]])(src/|crt/|arch/|bin/|sh/|tools/),\1${srcdir}/\2,g' \
     -e 's,^mkdir ,${bin_mkdir} ,' \
     -e 's,^cp ,${bin_cp} ,' \
     -e 's,^catm ,${bin_catm} ,' \
