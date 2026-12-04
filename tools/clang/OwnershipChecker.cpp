@@ -4685,15 +4685,16 @@ class ValidPointerChecker
   struct UnionMemberOffset {
     const SymbolicRegion *Base;
     uint64_t Bits;
+    bool NonzeroArrayIndex;
   };
 
-  // Clang marks the offset through a union field symbolic even when every
-  // step selects a named field or an element at index zero. Recover the
-  // record-layout offset for that shape. A pointer or array index with a
-  // different offset still needs its own bounds proof.
+  // Clang marks the offset through a union field symbolic even when
+  // record fields and fixed array indices make the offset constant.
+  // Recover it only for concrete indices within the original array type.
   static std::optional<UnionMemberOffset>
   fixedUnionMemberOffset(const MemRegion *Region, ASTContext &Ctx) {
     bool ThroughUnion = false;
+    bool NonzeroArrayIndex = false;
     uint64_t Bits = 0;
     while (true) {
       if (const auto *Field = dyn_cast<FieldRegion>(Region)) {
@@ -4708,13 +4709,30 @@ class ValidPointerChecker
         Region = Field->getSuperRegion();
       } else if (const auto *Element = dyn_cast<ElementRegion>(Region)) {
         auto Index = Element->getIndex().getAs<nonloc::ConcreteInt>();
-        if (!Index || !Index->getValue().isZero())
+        if (!Index || Index->getValue().isNegative())
           return std::nullopt;
+        const auto *Parent = dyn_cast<TypedValueRegion>(Element->getSuperRegion());
+        const auto *Array = Parent
+            ? Ctx.getAsConstantArrayType(Parent->getValueType()) : nullptr;
+        if (Array || !Index->getValue().isZero()) {
+          if (!Array || !Ctx.hasSameUnqualifiedType(
+                            Array->getElementType(), Element->getElementType()) ||
+              Index->getValue().getActiveBits() > 64)
+            return std::nullopt;
+          uint64_t Position = Index->getValue().getZExtValue();
+          if (Position >= Array->getSize().getLimitedValue())
+            return std::nullopt;
+          uint64_t Stride = Ctx.getTypeSize(Array->getElementType());
+          if (Stride && Position > (UINT64_MAX - Bits) / Stride)
+            return std::nullopt;
+          Bits += Position * Stride;
+          NonzeroArrayIndex |= Position != 0;
+        }
         Region = Element->getSuperRegion();
       } else {
         const auto *Base = dyn_cast<SymbolicRegion>(Region);
         if (ThroughUnion && Base)
-          return UnionMemberOffset{Base, Bits};
+          return UnionMemberOffset{Base, Bits, NonzeroArrayIndex};
         return std::nullopt;
       }
     }
@@ -5544,11 +5562,28 @@ public:
       // with no real extent to relate n to, that risk is real and still
       // reported.
       RegionOffset Offset = Region->getAsOffset();
-      if ((!Offset.isValid() || Offset.hasSymbolicOffset()) &&
-          !fixedUnionMemberOffset(Region, C.getASTContext())) {
-        report("dereference extent is not proven sufficient", Statement, State,
-               C);
-        return;
+      if (!Offset.isValid() || Offset.hasSymbolicOffset()) {
+        ASTContext &Context = C.getASTContext();
+        auto Member = fixedUnionMemberOffset(Region, Context);
+        bool InBounds = Member && !Member->NonzeroArrayIndex;
+        if (Member && Member->NonzeroArrayIndex) {
+          // The selected array can come from a cast to a larger record.
+          // Also fit the access inside the original borrowed object.
+          QualType PointerType = Member->Base->getSymbol()->getType();
+          if (PointerType->isPointerType()) {
+            QualType Pointee = PointerType->getPointeeType();
+            if (!Pointee->isIncompleteType()) {
+              uint64_t ObjectBits = Context.getTypeSize(Pointee);
+              InBounds = Member->Bits <= ObjectBits &&
+                  Context.getTypeSize(Type) <= ObjectBits - Member->Bits;
+            }
+          }
+        }
+        if (!InBounds) {
+          report("dereference extent is not proven sufficient", Statement,
+                 State, C);
+          return;
+        }
       }
     } else {
       SValBuilder &Builder = C.getSValBuilder();

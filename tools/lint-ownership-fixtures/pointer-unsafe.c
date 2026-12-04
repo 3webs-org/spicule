@@ -372,3 +372,49 @@ unsigned long long widened_access_exceeds_proven_element(
 	const unsigned long long *wide = (const unsigned long long *)(const void *)s;
 	return wide[n - 1] + last; /* ownership-expect: pointer-extent */
 }
+
+struct slot_message {
+	int kind;
+	union {
+		unsigned value;
+		void *pointer;
+	} payload;
+};
+
+struct slot_queue {
+	struct slot_message entries[2];
+	struct slot_message other;
+};
+
+unsigned payload_past_array(const struct slot_queue *queue)
+	__attribute__((nonnull(1)));
+unsigned payload_past_array(const struct slot_queue *queue)
+{
+	const struct slot_message *past = queue->entries + 2;
+	return past->payload.value; /* ownership-expect: pointer-extent */
+}
+
+unsigned payload_without_alignment(const void *object)
+	__attribute__((nonnull(1)));
+unsigned payload_without_alignment(const void *object)
+{
+	const struct slot_message *message = object;
+	return message->payload.value; /* ownership-expect: pointer-alignment */
+}
+
+unsigned payload_from_short_allocation(void)
+{
+	struct slot_queue *queue = malloc(sizeof(struct slot_message));
+	if (!queue) return 0;
+	unsigned result = queue->entries[1].payload.value; /* ownership-expect: pointer-extent */
+	free(queue);
+	return result;
+}
+
+unsigned payload_from_widened_borrow(const struct slot_message *message)
+	__attribute__((nonnull(1)));
+unsigned payload_from_widened_borrow(const struct slot_message *message)
+{
+	const struct slot_queue *queue = (const void *)message;
+	return queue->entries[1].payload.value; /* ownership-expect: pointer-extent */
+}

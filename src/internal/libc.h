@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 #include <errno.h>
+#include <signal.h>
 #include <wordexp.h>
 #include "nt.h"
 #include "thread_annotations.h"
@@ -1212,7 +1213,7 @@ void __itimer_exec_retire(void) SPICULE_REQUIRES(__spicule_sig_lock_token);
 void __itimer_exec_stage(const struct __itimer_exec_state *state) __attribute__((nonnull(1)));
 int __itimer_exec_startup(void);
 #endif
-void __sig_queue_timer_signal(const void *info) __attribute__((nonnull(1)))
+void __sig_queue_timer_signal(const siginfo_t *info) __attribute__((nonnull(1)))
     SPICULE_REQUIRES(__spicule_sig_lock_token);
 void __sig_discard_timer_signal(int timerid)
     SPICULE_REQUIRES(__spicule_sig_lock_token);
