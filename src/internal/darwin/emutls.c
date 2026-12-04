@@ -36,7 +36,6 @@ struct emutls_entry {
 	void *value;
 };
 
-extern void **__darwin_tlv_main_tsd;
 static void *main_entries;
 static uintptr_t last_index;
 
@@ -148,6 +147,8 @@ static void *initialize_entry(const struct emutls_update *update withtok(emutls_
 	return value;
 }
 
+/* The compiler generates a call to this exact reserved ABI symbol. */
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 void *__emutls_get_address(void *descriptor) __attribute__((nonnull(1)));
 void *__emutls_get_address(void *descriptor)
 {
@@ -164,6 +165,8 @@ void *__emutls_get_address(void *descriptor)
 	return value;
 }
 
+/* This second reserved ABI symbol registers compiler-emitted common TLS. */
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 void __emutls_register_common(void *descriptor, size_t size, size_t alignment, void *initial)
     __attribute__((nonnull(1)));
 void __emutls_register_common(void *descriptor, size_t size, size_t alignment, void *initial)

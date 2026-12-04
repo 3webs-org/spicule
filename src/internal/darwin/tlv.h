@@ -17,6 +17,9 @@
  * imports are resolved and before anything touches a thread-local. */
 int __darwin_tlv_init(void);
 
+/* Startup records this identity for native and emulated TLS lookup. */
+extern void **__darwin_tlv_main_tsd;
+
 /* Take over the thread-local descriptors of an image
  * src/dlfcn/darwin/plat_dlfcn.c has mapped and fixed up, `slide` bytes
  * from its link-time addresses. *key is the module number its
