@@ -106,6 +106,10 @@ static inline void __util_diagf(const char *fmt, ...)
 /* Shared checked sizing for the utility implementations below.  Keep the
  * arithmetic out of malloc/realloc arguments so an untrusted input length
  * cannot wrap into a small allocation. */
+capacity_on_success(out, a, b)
+static inline int __util_size_add(size_t a, size_t b, size_t *out)
+	__attribute__((nonnull(3)));
+capacity_on_success(out, a, b)
 static inline int __util_size_add(size_t a, size_t b, size_t *out)
 {
 	if (b > (size_t)-1 - a) return 0;

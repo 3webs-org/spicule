@@ -3143,16 +3143,20 @@ public:
                        Call.getArgSVal(Additional), Succeeded, C))
                 if (Succeeded)
                   Succeeded = Succeeded->assume(Holds, true);
-              /* Also as a relation this checker keeps itself, which outlives
-               * the solver's cleanup of symbols it considers dead. */
+              /* Retain both inequalities after the range solver drops
+               * constraints on the checked sum or its original operands. */
               SVal Sum = C.getSValBuilder().evalBinOp(
                   State, BO_Add, Call.getArgSVal(Used),
                   Call.getArgSVal(Additional), C.getASTContext().getSizeType());
               if (Succeeded)
-                if (SymbolRef SumSymbol = stripCasts(Sum.getAsSymbol()))
+                if (SymbolRef SumSymbol = stripCasts(Sum.getAsSymbol())) {
+                  if (SymbolRef UsedSymbol = Call.getArgSVal(Used).getAsSymbol())
+                    Succeeded = Succeeded->add<ProvenLessEqual>(
+                        {UsedSymbol, Sum.getAsSymbol()});
                   if (SymbolRef OutSymbol = stripCasts(OutValue.getAsSymbol()))
                     Succeeded =
                         Succeeded->add<ProvenLessEqual>({SumSymbol, OutSymbol});
+                }
             }
             if (Failed)
               C.addTransition(Failed);
