@@ -26,6 +26,9 @@ struct __pthread_attr_data {
 	int inherit_sched;
 	int sched_policy;
 	int sched_priority;
+#ifdef __linux__
+	size_t stack_capacity; /* Set only by pthread_attr_setstack. */
+#endif
 };
 
 struct __pthread_specific {

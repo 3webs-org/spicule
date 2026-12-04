@@ -310,6 +310,15 @@ int __plat_sync_close(__plat_handle_t h) __attribute__((nonnull(1)));
 int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
                         size_t stack_size, int create_suspended,
                         __plat_handle_t *out) __attribute__((nonnull(5)));
+#ifdef __linux__
+/* Starts suspended on application storage. The backend only borrows it. */
+int __plat_thread_spawn_on_stack(__plat_thread_entry_t entry, void *arg,
+                                 void *base, size_t stack_size,
+                                 __plat_handle_t *out)
+    __attribute__((nonnull(5)));
+void __plat_thread_reset_spawn_after_fork(void)
+    SPICULE_REQUIRES(__spicule_peb_lock_token);
+#endif
 /* Called once by a freshly spawned thread, on itself, before it runs any
  * of the caller-supplied entry function -- src/thread/pthread.c's
  * thread_entry() is the one real call site. On NT this rebuilds the

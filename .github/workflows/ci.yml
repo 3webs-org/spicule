@@ -183,10 +183,10 @@ jobs:
         if: matrix.arch == 'aarch64'
         run: |
           nix develop --fallback --command make -j"$(nproc)" obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe \
-            obj/test/posix-signal-thread-wait.exe obj/test/posix-aio-signal.exe obj/test/posix-select-signal.exe obj/test/posix-sched-state.exe obj/test/posix-timer-clock.exe obj/test/posix-exec-sigmask-linux.exe
+            obj/test/posix-signal-thread-wait.exe obj/test/posix-aio-signal.exe obj/test/posix-select-signal.exe obj/test/posix-sched-state.exe obj/test/posix-timer-clock.exe obj/test/posix-exec-sigmask-linux.exe obj/test/posix-pthread.exe
           nix develop --fallback --command python3 tools/run-tests.py --runner env --timeout 120 --profile runtime=linux --profile target_arch=aarch64 \
             obj/test/posix-dl-linux.exe obj/test/posix-realtime-linux.exe obj/test/posix-signal-fault-linux.exe obj/test/time.exe obj/test/posix-vdso-linux.exe \
-            obj/test/posix-signal-thread-wait.exe obj/test/posix-aio-signal.exe obj/test/posix-select-signal.exe obj/test/posix-sched-state.exe obj/test/posix-timer-clock.exe obj/test/posix-exec-sigmask-linux.exe
+            obj/test/posix-signal-thread-wait.exe obj/test/posix-aio-signal.exe obj/test/posix-select-signal.exe obj/test/posix-sched-state.exe obj/test/posix-timer-clock.exe obj/test/posix-exec-sigmask-linux.exe obj/test/posix-pthread.exe
       - name: Run Linux name service fixtures
         if: matrix.arch == 'aarch64'
         run: |
@@ -218,10 +218,10 @@ jobs:
             --platform=linux --target="$SPICULE_ARCH-linux-gnu" \
             CC="clang --target=$SPICULE_ARCH-linux-gnu -fuse-ld=lld"
           nix develop "$source_dir" --fallback --command make -j"$(nproc)" TESTPROG_LIBS="-static -lc" \
-            obj/test/posix-signal-thread-wait.exe obj/test/posix-select-signal.exe obj/test/posix-vdso-linux.exe obj/test/posix-sched-state.exe obj/test/posix-timer-clock.exe obj/test/posix-exec-sigmask-linux.exe
+            obj/test/posix-signal-thread-wait.exe obj/test/posix-select-signal.exe obj/test/posix-vdso-linux.exe obj/test/posix-sched-state.exe obj/test/posix-timer-clock.exe obj/test/posix-exec-sigmask-linux.exe obj/test/posix-pthread.exe
           nix develop "$source_dir" --fallback --command python3 "$source_dir/tools/run-tests.py" \
             --runner env --timeout 120 --profile runtime=linux --profile target_arch="$SPICULE_ARCH" \
-            obj/test/posix-signal-thread-wait.exe obj/test/posix-select-signal.exe obj/test/posix-vdso-linux.exe obj/test/posix-sched-state.exe obj/test/posix-exec-sigmask-linux.exe
+            obj/test/posix-signal-thread-wait.exe obj/test/posix-select-signal.exe obj/test/posix-vdso-linux.exe obj/test/posix-sched-state.exe obj/test/posix-timer-clock.exe obj/test/posix-exec-sigmask-linux.exe obj/test/posix-pthread.exe
       - name: Cross-build the ARMv5TE bootstrap
         if: matrix.arch == 'x86_64'
         env:

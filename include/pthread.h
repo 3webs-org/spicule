@@ -28,6 +28,7 @@ extern "C" {
 #define __NEED_pthread_attr_t
 #include <bits/alltypes.h>
 #include <sched.h>
+#include <memory_tokens.h>
 
 typedef unsigned pthread_key_t;
 typedef int pthread_once_t;
@@ -134,7 +135,9 @@ int pthread_attr_setschedpolicy(pthread_attr_t * handle(pthread_attr), int);
 int pthread_attr_getscope(const pthread_attr_t *__restrict handle(pthread_attr), int *__restrict);
 int pthread_attr_setscope(pthread_attr_t * handle(pthread_attr), int);
 int pthread_attr_getstack(const pthread_attr_t *__restrict handle(pthread_attr), void **__restrict, size_t *__restrict);
-int pthread_attr_setstack(pthread_attr_t * handle(pthread_attr), void *, size_t);
+/* The application retains the storage and keeps it live until thread exit. */
+int pthread_attr_setstack(pthread_attr_t *attr handle(pthread_attr),
+                          void *address withtok(writable_span(size)), size_t size);
 int pthread_attr_getstacksize(const pthread_attr_t *__restrict handle(pthread_attr), size_t *__restrict);
 int pthread_attr_setstacksize(pthread_attr_t * handle(pthread_attr), size_t);
 int pthread_attr_getstackaddr(const pthread_attr_t *__restrict handle(pthread_attr), void **__restrict);

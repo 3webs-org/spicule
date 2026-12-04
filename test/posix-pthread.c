@@ -165,6 +165,7 @@ static void *read_worker_stack_size(void *argument)
 }
 #endif
 
+
 static void test_pthread_attr_roundtrip(void)
 {
 	static unsigned char stack_area[PTHREAD_STACK_MIN];
@@ -1627,6 +1628,80 @@ static void test_stdio_stream_lock(void)
 #endif
 #endif
 
+#if defined(__linux__) && !SPICULE_TEST_POLICY_PROBE
+#include <errno.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static void *capture_stack_address(void *observed)
+{
+	volatile unsigned char local = 0;
+	*(uintptr_t *)observed = (uintptr_t)&local;
+	return NULL;
+}
+
+static void test_caller_stack(void)
+{
+	const size_t size = 4 * (size_t)PTHREAD_STACK_MIN;
+	const long page_size = sysconf(_SC_PAGESIZE);
+	pthread_attr_t attr;
+	void *storage;
+	unsigned char *bytes;
+
+	CHECK(sysconf(_SC_THREAD_ATTR_STACKADDR) > 0);
+	CHECK(page_size > 0);
+	if (page_size <= 0) return;
+	int error = posix_memalign(&storage, (size_t)page_size, 2 * size + 1);
+	CHECK(error == 0);
+	if (error) return;
+	bytes = storage;
+	bytes[size] = 157;
+	error = pthread_attr_init(&attr);
+	CHECK(error == 0);
+	if (error) { free(storage); return; }
+	error = pthread_attr_setstack(&attr, storage, size);
+	CHECK(error == 0);
+	if (!error) {
+		for (int attempt = 0; attempt < 2; attempt++) {
+			pthread_t thread;
+			uintptr_t observed = 0, base = (uintptr_t)storage;
+			error = pthread_create(&thread, &attr, capture_stack_address, &observed);
+			CHECK(error == 0);
+			if (error) break;
+			error = pthread_join(thread, NULL);
+			CHECK(error == 0);
+			if (error) return;
+			CHECK(observed >= base && observed - base < size);
+			CHECK(bytes[size] == 157);
+		}
+		pthread_t thread;
+		uintptr_t observed = 0;
+		CHECK(pthread_attr_setstacksize(&attr, 2 * size) == 0);
+		error = pthread_create(&thread, &attr, capture_stack_address, &observed);
+		CHECK(error == EINVAL);
+		if (!error) {
+			error = pthread_join(thread, NULL);
+			CHECK(error == 0);
+			if (error) return;
+		}
+		CHECK(pthread_attr_setstackaddr(&attr, storage) == 0);
+		error = pthread_create(&thread, &attr, capture_stack_address, &observed);
+		CHECK(error == 0);
+		if (!error) {
+			error = pthread_join(thread, NULL);
+			CHECK(error == 0);
+			if (error) return;
+			CHECK(observed < (uintptr_t)storage ||
+			      observed - (uintptr_t)storage >= 2 * size);
+		}
+	}
+	CHECK(pthread_attr_destroy(&attr) == 0);
+	free(storage);
+}
+#endif
+
 int main(void)
 {
 	/* tools/test-policy.py runs each fenced case separately. */
@@ -1639,6 +1714,9 @@ int main(void)
 	test_mutex_realtime_deadline();
 	test_cond_deadline(CLOCK_REALTIME);
 	test_cond_deadline(CLOCK_MONOTONIC);
+#ifdef __linux__
+	test_caller_stack();
+#endif
 #endif
 #ifdef _WIN32
 	if (!SPICULE_TEST_POLICY_PROBE) test_other_thread_cpu_clock();

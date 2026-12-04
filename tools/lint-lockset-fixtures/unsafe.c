@@ -74,3 +74,10 @@ int read_selected_interval_after_unlock(void)
 	mutex_unlock(&g_lock);
 	return read_interval_deadline(timer);
 }
+
+struct start_slot { int in_use GUARDED_BY(g_lock); };
+
+void release_start_slot_without_lock(struct start_slot *slot)
+{
+	slot->in_use = 0;
+}
