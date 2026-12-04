@@ -2,9 +2,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 
 #include <errno.h>
+#include <limits.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <time.h>
+#include <unistd.h>
 #include "libc.h"
 
 static struct timespec realtime = {1000, 0};
@@ -84,6 +87,43 @@ static int same_time(struct timespec value, time_t seconds, long nanos)
 	} \
 } while (0)
 
+static int test_overrun_limit(void)
+{
+	long limit;
+
+	errno = EBUSY;
+	limit = sysconf(_SC_DELAYTIMER_MAX);
+	CHECK(limit == DELAYTIMER_MAX && errno == EBUSY);
+#ifndef __linux__
+	/* Linux's current timer backend implements SIGEV_NONE and has no
+	 * notification manager. Exercise actual delivery on Darwin and NT. */
+	struct sigevent event = {0};
+	struct itimerspec periodic = { {0, 100}, {0, 100} };
+	struct timespec timeout = {5, 0};
+	sigset_t blocked, previous;
+	siginfo_t info;
+	timer_t timer;
+
+	CHECK(sigemptyset(&blocked) == 0);
+	CHECK(sigaddset(&blocked, SIGUSR1) == 0);
+	CHECK(pthread_sigmask(SIG_BLOCK, &blocked, &previous) == 0);
+	/* The timer clock is fixed more than DELAYTIMER_MAX 100 ns intervals
+	 * beyond the absolute deadline before the timer manager starts. */
+	monotonic.tv_sec = 1000;
+	event.sigev_notify = SIGEV_SIGNAL;
+	event.sigev_signo = SIGUSR1;
+	CHECK(timer_create(CLOCK_MONOTONIC, &event, &timer) == 0);
+	CHECK(timer_settime(timer, TIMER_ABSTIME, &periodic, NULL) == 0);
+	CHECK(sigtimedwait(&blocked, &info, &timeout) == SIGUSR1);
+	CHECK(info.si_code == SI_TIMER && info.si_overrun == limit);
+	CHECK(timer_getoverrun(timer) == limit);
+	CHECK(timer_delete(timer) == 0);
+	CHECK(pthread_sigmask(SIG_SETMASK, &previous, NULL) == 0);
+	monotonic.tv_sec = 50;
+#endif
+	return 0;
+}
+
 int main(void)
 {
 	struct sigevent event = {0};
@@ -92,6 +132,7 @@ int main(void)
 	struct itimerspec value;
 	timer_t timer;
 
+	CHECK(test_overrun_limit() == 0);
 	event.sigev_notify = SIGEV_NONE;
 	CHECK(timer_create(CLOCK_REALTIME, &event, &timer) == 0);
 	CHECK(timer_settime(timer, 0, &relative, NULL) == 0);
