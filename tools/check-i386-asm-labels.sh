@@ -9,7 +9,7 @@ set -eu
 prefix=$1
 nm=$2
 shift 2
-srcdir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+srcdir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
 
