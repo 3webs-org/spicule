@@ -1400,9 +1400,15 @@ stage_ownership() {
 	memory_fixture_log=$builddir/memory-contract-fixtures.log
 	: > "$memory_fixture_log"
 	for fixture in tools/lint-memory-contract-fixtures/*.c; do
+		fixture_flags=
+		if [ "$fixture" = tools/lint-memory-contract-fixtures/pthread-stack.c ]; then
+			gen_alltypes aarch64 || { any=1; continue; }
+			fixture_flags="$(cppflags_for aarch64) --target=aarch64-linux-gnu"
+		fi
+		# shellcheck disable=SC2086
 		clang-18 --analyze -Xclang -load -Xclang "$plugin" \
 			-Xclang -analyzer-checker=spicule.MemoryContract \
-			-Xclang -analyzer-output=text "$fixture" -o /dev/null \
+			-Xclang -analyzer-output=text $fixture_flags "$fixture" -o /dev/null \
 			>> "$memory_fixture_log" 2>&1 || any=1
 	done
 	tools/lint-memory-contracts.py --fixtures "$memory_fixture_log" || any=1
@@ -2095,6 +2101,7 @@ stage_lockset() {
 	for expected in "writing variable 'g_counter' requires holding mutex" \
 	                "reading variable 'timer_wake' requires holding mutex" \
 	                "calling function 'timer_snapshot' requires holding mutex" \
+	                "writing variable 'in_use' requires holding mutex" \
 	                "calling function 'read_interval_deadline' requires holding mutex"; do
 		if ! printf '%s\n' "$unsafe_out" | grep -Fq "$expected"; then
 			note "lockset: FAILED -- missing fixture diagnostic: $expected"

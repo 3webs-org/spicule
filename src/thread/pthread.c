@@ -76,6 +76,9 @@ void __pthread_reset_after_fork(void)
 	struct __pthread *self = __pthread_self_control;
 	__plat_fast_lock();
 	live_threads = self ? 1 : 0;
+#ifdef __linux__
+	__plat_thread_reset_spawn_after_fork();
+#endif
 	if (self) {
 		self->exited = 0;
 		self->joined = 0;
@@ -224,13 +227,18 @@ int pthread_create(pthread_t *__restrict output,
 	struct __pthread *creator = 0;
 	struct __pthread *thread;
 	__plat_handle_t handle;
-	int policy, priority;
+	int policy, priority, spawn_result;
 
 	if (!output || !start) return EINVAL;
 	if (attr) {
 		if (!valid_attr(attr)) return EINVAL;
 		data = const_attr_data(attr);
 	}
+#ifdef __linux__
+	int caller_stack = data->stack_capacity != 0;
+	if (caller_stack && data->stack_size > data->stack_capacity)
+		return EINVAL;
+#endif
 	if (data->inherit_sched == PTHREAD_INHERIT_SCHED) {
 		creator = __pthread_current();
 		if (!creator) return EAGAIN;
@@ -250,10 +258,22 @@ int pthread_create(pthread_t *__restrict output,
 	thread->sched_policy = policy;
 	thread->sched_priority = priority;
 	__plat_fast_unlock();
-	if (__plat_thread_spawn(thread_entry, thread,
-		data->stack_size, 1, &handle) < 0) {
+
+#ifdef __linux__
+	if (caller_stack)
+		spawn_result = __plat_thread_spawn_on_stack(thread_entry, thread,
+			data->stack_address, data->stack_size, &handle);
+	else
+#endif
+		spawn_result = __plat_thread_spawn(thread_entry, thread,
+			data->stack_size, 1, &handle);
+	if (spawn_result < 0) {
+		int error = EAGAIN;
+#ifdef __linux__
+		if (caller_stack && errno == EINVAL) error = EINVAL;
+#endif
 		free(thread);
-		return EAGAIN;
+		return error;
 	}
 #ifdef _WIN32
 	if (policy == SCHED_OTHER && priority) {
@@ -532,11 +552,15 @@ int pthread_attr_getstack(const pthread_attr_t *__restrict attr handle(pthread_a
 	return 0;
 }
 
-int pthread_attr_setstack(pthread_attr_t *attr handle(pthread_attr), void *address, size_t size)
+int pthread_attr_setstack(pthread_attr_t *attr handle(pthread_attr),
+                          void *address withtok(writable_span(size)), size_t size)
 {
 	if (!valid_attr(attr) || !address || size < PTHREAD_STACK_MIN) return EINVAL;
 	attr_data(attr)->stack_address = address;
 	attr_data(attr)->stack_size = size;
+#ifdef __linux__
+	attr_data(attr)->stack_capacity = size;
+#endif
 	return 0;
 }
 
@@ -559,6 +583,9 @@ int pthread_attr_setstackaddr(pthread_attr_t *attr handle(pthread_attr), void *a
 {
 	if (!valid_attr(attr) || !address) return EINVAL;
 	attr_data(attr)->stack_address = address;
+#ifdef __linux__
+	attr_data(attr)->stack_capacity = 0;
+#endif
 	return 0;
 }
 

@@ -80,3 +80,12 @@ int read_selected_interval(void)
 	mutex_unlock(&g_lock);
 	return due;
 }
+
+struct start_slot { int in_use GUARDED_BY(g_lock); };
+
+void release_start_slot(struct start_slot *slot)
+{
+	mutex_lock(&g_lock);
+	slot->in_use = 0;
+	mutex_unlock(&g_lock);
+}

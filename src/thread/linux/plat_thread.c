@@ -53,6 +53,8 @@
 #include <errno.h>
 #include <poll.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <pthread.h>
 #include "plat_thread.h"
 #include "linux/sync.h"
 #include "unsafe_pointer.h"
@@ -411,16 +413,12 @@ int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout, // NOLINT
  * no OS-level "start suspended" concept, but the same net effect -- the
  * child provably cannot execute the caller's entry point until told to --
  * is achieved by starting every clone()'d thread at a small trampoline
- * (start_trampoline() below) that blocks on a manual-reset event
- * (`gate`) the parent only sets from __plat_thread_resume(), once its own
- * bookkeeping is done.
+ * (start_trampoline() below) that waits on a futex. The parent releases
+ * the futex from __plat_thread_resume() after its bookkeeping is done.
  *
- * `suspend_table` bridges __plat_thread_spawn()'s local `gate` object to
- * the LATER, separate __plat_thread_resume(handle) call: the tagged PID
- * handle this function returns carries no room for a second pointer, so
- * the association is kept in this small fixed table (same technique
- * src/process/linux/plat_process.c's own reap_cache uses for pid ->
- * exit-status), keyed by tid and cleared once resumed.
+ * Reserve a start slot before clone. Its static futex and startup record
+ * live until the worker has observed the resume; slot exhaustion fails
+ * before a child can start. Caller-owned stacks need no backend mapping.
  *
  * FIXED, previously a SERIOUS CONFIRMED bug: without CLONE_SETTLS, every
  * spawned thread shared the CALLING thread's TLS region, since aarch64
@@ -442,146 +440,157 @@ int __plat_wait_one(__plat_handle_t h, int alertable, int has_timeout, // NOLINT
  * an instruction, so start_trampoline() below -- and everything it
  * calls, including thread_entry()'s first `__pthread_self_control`
  * write -- already sees a private TLS block, never the creator's. */
+struct suspend_slot;
+
 struct linux_thread_start {
 	__plat_thread_entry_t entry;
 	void *arg;
-	struct spicule_linux_sync *gate; /* NULL: run immediately, not suspended */
+	struct suspend_slot *slot;
 };
 
+#define SUSPEND_SLOTS 64
+struct suspend_slot {
+	int in_use SPICULE_GUARDED_BY(__spicule_peb_lock_token);
+	int tid SPICULE_GUARDED_BY(__spicule_peb_lock_token);
+	int released;
+	struct linux_thread_start start;
+};
+static struct suspend_slot suspend_table[SUSPEND_SLOTS]
+	SPICULE_GUARDED_BY(__spicule_peb_lock_token);
+
+static void suspend_slot_release(struct suspend_slot *slot)
+    __attribute__((nonnull(1)));
+static void suspend_slot_release(struct suspend_slot *slot)
+{
+	__plat_fast_lock();
+	slot->in_use = 0;
+	__plat_fast_unlock();
+}
+
+static unsigned __PLAT_APC_CALL start_trampoline(void *argument)
+    __attribute__((nonnull(1)));
 static unsigned __PLAT_APC_CALL start_trampoline(void *argument)
 {
 	struct linux_thread_start *start = argument;
 	__plat_thread_entry_t entry = start->entry;
 	void *arg = start->arg;
-	struct spicule_linux_sync *gate = start->gate;
-	/* Every field is copied out to locals before this waits (or, on the
-	 * un-suspended path, before entry() ever touches the stack): the
-	 * header lives at the LOW end of this thread's own mmap()'d stack
-	 * (see __plat_thread_spawn() below), which entry()'s own real stack
-	 * usage will eventually grow down into. */
-	if (gate) __plat_wait_one((__plat_handle_t)gate, 0, 0, 0);
+	struct suspend_slot *slot = start->slot;
+
+	if (slot) {
+		while (!__atomic_load_n(&slot->released, __ATOMIC_ACQUIRE))
+			futex_wait(&slot->released, 0, NULL);
+		suspend_slot_release(slot);
+	}
 	return entry(arg);
 }
 
-#define SUSPEND_SLOTS 64
-struct suspend_slot { int tid; struct spicule_linux_sync *gate; };
-static struct suspend_slot suspend_table[SUSPEND_SLOTS];
-
-static int suspend_table_store(int tid, struct spicule_linux_sync *gate)
+static struct suspend_slot *suspend_slot_reserve(__plat_thread_entry_t entry,
+                                                 void *arg)
 {
-	int i, stored = -1;
+	struct suspend_slot *slot = NULL;
+
 	__plat_fast_lock();
-	for (i = 0; i < SUSPEND_SLOTS; i++) {
-		if (!suspend_table[i].tid) {
-			suspend_table[i].tid = tid;
-			suspend_table[i].gate = gate;
-			stored = 0;
+	for (int i = 0; i < SUSPEND_SLOTS; i++) {
+		if (!suspend_table[i].in_use) {
+			slot = &suspend_table[i];
+			slot->in_use = 1;
+			slot->tid = 0;
+			__atomic_store_n(&slot->released, 0, __ATOMIC_RELAXED);
+			slot->start = (struct linux_thread_start){entry, arg, slot};
 			break;
 		}
 	}
 	__plat_fast_unlock();
-	return stored;
+	return slot;
 }
 
-static struct spicule_linux_sync *suspend_table_take(int tid)
+static int spawn_at(__plat_thread_entry_t entry, void *arg, void *top,
+                    struct linux_thread_start *start, __plat_handle_t *out)
+    __attribute__((nonnull(5)));
+static int spawn_at(__plat_thread_entry_t entry, void *arg, void *top,
+                    struct linux_thread_start *start, __plat_handle_t *out)
 {
-	int i;
-	struct spicule_linux_sync *gate = 0;
-	__plat_fast_lock();
-	for (i = 0; i < SUSPEND_SLOTS; i++) {
-		if (suspend_table[i].tid == tid) {
-			gate = suspend_table[i].gate;
-			suspend_table[i].tid = 0;
-			suspend_table[i].gate = 0;
-			break;
-		}
-	}
-	__plat_fast_unlock();
-	return gate;
-}
-
-int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
-                        size_t stack_size, int create_suspended, // NOLINT(bugprone-easily-swappable-parameters) -- fixed platform-backend contract; stack size and suspension flag have distinct roles
-                        __plat_handle_t *out)
-{
-	size_t sz;
-	long stack_ret, pid, flags;
-	void *top;
-	struct linux_thread_start *start;
-	struct spicule_linux_sync *gate = 0;
+	struct suspend_slot *slot = NULL;
 	void *tls;
+	long pid;
 #if defined(__i386__)
 	struct spicule_linux_tls_descriptor descriptor;
 	unsigned short gs_selector;
 #endif
 
-	sz = stack_size ? stack_size : DEFAULT_STACK_BYTES;
-	stack_ret = raw_syscall(SYS_mmap, 0, (long)sz, PROT_READ | PROT_WRITE,
-	                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if (is_sys_error(stack_ret)) { errno = (int)-stack_ret; return -1; }
-	/* mmap(2) returns the mapped address in a signed machine-word
-	 * syscall register; `top` is that same mapping's high end. */
-	top = unsafe_assume_valid_pointer((void *)(stack_ret + (long)sz));
-
+	if (!start) {
+		slot = suspend_slot_reserve(entry, arg);
+		if (!slot) { errno = EAGAIN; return -1; }
+		start = &slot->start;
+	} else {
+		*start = (struct linux_thread_start){entry, arg, NULL};
+	}
 	tls = __spicule_linux_tls_block_create();
 	if (!tls) {
-		raw_syscall(SYS_munmap, stack_ret, (long)sz, 0, 0, 0, 0);
+		if (slot) suspend_slot_release(slot);
 		errno = ENOMEM;
 		return -1;
 	}
 #if defined(__i386__)
-	/* The child inherits the parent's selector. Install its own TLS
-	 * base in the corresponding descriptor in the child. */
 	__asm__ volatile("movw %%gs, %0" : "=r"(gs_selector));
 	descriptor = __spicule_linux_tls_descriptor(tls, gs_selector >> 3);
 	tls = &descriptor;
 #endif
 
-	if (create_suspended) {
-		if (alloc_sync(&gate) < 0) {
-			int e = errno;
-			raw_syscall(SYS_munmap, stack_ret, (long)sz, 0, 0, 0, 0);
-			errno = e;
-			return -1;
-		}
-		gate->futex = 0;
-		gate->max = 0;
-		gate->kind = SPICULE_LX_SYNC_EVENT;
-	}
-
-	/* The header start_trampoline() reads sits at the LOW end of the
-	 * mmap()'d region -- the stack grows down from `top`, so this is the
-	 * address furthest from where the stack pointer starts. Same
-	 * mmap(2)-returned address as `top` above, reinterpreted as the
-	 * header struct this mapping's own low end holds. */
-	start = unsafe_assume_valid_pointer((struct linux_thread_start *)stack_ret);
-	start->entry = entry;
-	start->arg = arg;
-	start->gate = gate;
-
-	flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
-	        CLONE_SETTLS | LINUX_SIGCHLD;
-	pid = __spicule_linux_clone(start_trampoline, top, flags, start, tls);
+	pid = __spicule_linux_clone(start_trampoline, top,
+		CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_SETTLS |
+		LINUX_SIGCHLD, start, tls);
 	if (pid < 0) {
-		/* The TLS mapping is intentionally retained here too, joining
-		 * the stack/gate leaks this same rare clone()-failure path
-		 * already accepts below -- see this function's own closing
-		 * comment on why no destroy path exists yet. */
-		int e = (int)-pid;
-		raw_syscall(SYS_munmap, stack_ret, (long)sz, 0, 0, 0, 0);
-		errno = e;
+		/* The existing Linux TLS allocator has no destruction seam. */
+		if (slot) suspend_slot_release(slot);
+		errno = (int)-pid;
 		return -1;
 	}
-	if (gate && suspend_table_store((int)pid, gate) < 0) {
-		/* Table exhausted: the child is already running and blocked on
-		 * `gate` forever with no way for a future __plat_thread_resume()
-		 * to find it. Wake it immediately instead of leaving it stuck --
-		 * degrades create_suspended to a (rare, disclosed) no-op rather
-		 * than losing the thread. */
-		__plat_event_set((__plat_handle_t)gate);
+	if (slot) {
+		__plat_fast_lock();
+		slot->tid = (int)pid;
+		__plat_fast_unlock();
 	}
 	*out = thread_handle(pid);
 	return 0;
+}
+
+int __plat_thread_spawn(__plat_thread_entry_t entry, void *arg,
+                        size_t stack_size, int create_suspended,
+                        __plat_handle_t *out)
+{
+	size_t size = stack_size ? stack_size : DEFAULT_STACK_BYTES;
+	long mapping = raw_syscall(SYS_mmap, 0, (long)size, PROT_READ | PROT_WRITE,
+	                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+	if (is_sys_error(mapping)) { errno = (int)-mapping; return -1; }
+	void *top = unsafe_assume_valid_pointer((void *)(mapping + (long)size));
+	struct linux_thread_start *start = create_suspended ? NULL :
+		unsafe_assume_valid_pointer((struct linux_thread_start *)mapping);
+	if (spawn_at(entry, arg, top, start, out) == 0) return 0;
+
+	int error = errno;
+	raw_syscall(SYS_munmap, mapping, (long)size, 0, 0, 0, 0);
+	errno = error;
+	return -1;
+}
+
+int __plat_thread_spawn_on_stack(__plat_thread_entry_t entry, void *arg,
+                                 void *base, size_t stack_size,
+                                 __plat_handle_t *out)
+{
+	if (!base || stack_size < PTHREAD_STACK_MIN ||
+	    stack_size > UINTPTR_MAX - (uintptr_t)base) {
+		errno = EINVAL;
+		return -1;
+	}
+	return spawn_at(entry, arg, (unsigned char *)base + stack_size, NULL, out);
+}
+
+void __plat_thread_reset_spawn_after_fork(void)
+{
+	for (int i = 0; i < SUSPEND_SLOTS; i++)
+		suspend_table[i].in_use = 0;
 }
 
 /* A no-op here: the pinned bootstrap tcc PE-linker alignment bug
@@ -1051,8 +1060,20 @@ int __plat_thread_close(__plat_handle_t h)
  * suspend_table above. */
 int __plat_thread_resume(__plat_handle_t h)
 {
-	struct spicule_linux_sync *gate = h ? suspend_table_take((int)thread_handle_pid(h)) : 0;
-	if (gate) __plat_event_set((__plat_handle_t)gate);
+	if (!h) return 0;
+	int tid = (int)thread_handle_pid(h);
+
+	__plat_fast_lock();
+	for (int i = 0; i < SUSPEND_SLOTS; i++) {
+		struct suspend_slot *slot = &suspend_table[i];
+		if (slot->in_use && slot->tid == tid) {
+			slot->tid = 0;
+			__atomic_store_n(&slot->released, 1, __ATOMIC_RELEASE);
+			futex_wake(&slot->released, 1);
+			break;
+		}
+	}
+	__plat_fast_unlock();
 	return 0;
 }
 
