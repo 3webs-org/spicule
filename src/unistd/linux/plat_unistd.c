@@ -274,7 +274,7 @@ int acct(const char *filename)
 }
 
 /* ======================================================================
- * sleep.c: the realtime clock used by __alertable_delay().
+ * sleep.c: the realtime clock used for absolute alarm deadlines.
  * ====================================================================== */
 
 long long __plat_time_now(void)

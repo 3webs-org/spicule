@@ -1209,10 +1209,13 @@ TEST_EXES += obj/test/posix-timer-clock.exe
 obj/test/timer-clock-backend.o: $(srcdir)/src/time/timer.c $(GENH) | obj/test
 	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -Dclock_gettime=timer_fixture_clock_gettime -c -o $@ $<
 
-obj/test/posix-timer-clock.exe: $(srcdir)/test/timer-clock-fixture-src/main.c obj/test/timer-clock-backend.o $(ALL_LIBS) | obj/test
-	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/timer-clock-backend.o -Llib $(TESTPROG_LIBS)
+obj/test/sleep-clock-backend.o: $(srcdir)/src/unistd/sleep.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -Dclock_gettime=timer_fixture_clock_gettime -D__plat_time_now=timer_fixture_realtime -D__sig_wait_delivery=timer_fixture_wait -c -o $@ $<
 
--include obj/test/timer-clock-backend.d
+obj/test/posix-timer-clock.exe: $(srcdir)/test/timer-clock-fixture-src/main.c obj/test/timer-clock-backend.o obj/test/sleep-clock-backend.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/timer-clock-backend.o obj/test/sleep-clock-backend.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/timer-clock-backend.d obj/test/sleep-clock-backend.d
 
 # The native console probe is launched in an isolated console by the
 # Windows diagnostic harness, not by the normal test runner.

@@ -5,13 +5,19 @@
 #include <signal.h>
 #include <stdio.h>
 #include <time.h>
+#include "libc.h"
 
 static struct timespec realtime = {1000, 0};
 static struct timespec monotonic = {50, 0};
 static int fail_monotonic;
+static int waits;
+static int scripted_wall_clock;
+static long long wall_clock_ticks;
+static long long wall_step;
+static long long requested_waits[2];
 
-/* Only timer.c reads these clocks. The rest of the process, including
- * the CRT and signal backend, uses the actual platform clock. */
+/* The timer and sleep implementations read these clocks. The CRT and
+ * signal backend continue to use the actual platform clock. */
 int timer_fixture_clock_gettime(clockid_t clock, struct timespec *value)
 {
 	switch (clock) {
@@ -29,6 +35,41 @@ int timer_fixture_clock_gettime(clockid_t clock, struct timespec *value)
 		errno = EINVAL;
 		return -1;
 	}
+}
+
+long long timer_fixture_realtime(void)
+{
+	if (scripted_wall_clock) return wall_clock_ticks;
+	return __duration_ticks(realtime.tv_sec, realtime.tv_nsec);
+}
+
+static void advance(struct timespec *time, long long ticks)
+{
+	long long nanos = time->tv_nsec + ticks % __TICKS_PER_SEC * 100;
+	time->tv_sec += ticks / __TICKS_PER_SEC + nanos / 1000000000;
+	time->tv_nsec = nanos % 1000000000;
+	if (time->tv_nsec < 0) {
+		time->tv_nsec += 1000000000;
+		time->tv_sec--;
+	}
+}
+
+NTSTATUS timer_fixture_wait(LARGE_INTEGER *timeout)
+{
+	long long elapsed = -*timeout;
+	if (waits < 2) requested_waits[waits] = elapsed;
+	if (scripted_wall_clock) {
+		wall_clock_ticks = waits++ == 0 ? INT64_MIN : INT64_MAX;
+		return 0;
+	}
+	if (waits++ == 0) {
+		/* Model a wake 500 us before the requested delay ends. */
+		elapsed -= 5000;
+		advance(&realtime, wall_step);
+	}
+	advance(&realtime, elapsed);
+	advance(&monotonic, elapsed);
+	return 0;
 }
 
 static int same_time(struct timespec value, time_t seconds, long nanos)
@@ -96,6 +137,28 @@ int main(void)
 	CHECK(timer_gettime(timer, &value) == 0);
 	CHECK(same_time(value.it_value, 1, 0));
 	CHECK(timer_delete(timer) == 0);
+	/* A relative sleep must retry just the unslept 500 us, even if
+	 * realtime has advanced past the deadline or moved backward. */
+	struct timespec request = {0, 20000000};
+	for (wall_step = 6000; wall_step >= -6000; wall_step -= 12000) {
+		monotonic = (struct timespec){50, 0};
+		waits = 0;
+		CHECK(nanosleep(&request, NULL) == 0);
+		CHECK(waits == 2 && requested_waits[0] == 200000 &&
+		      requested_waits[1] == 5000);
+		CHECK(same_time(monotonic, 50, 20000000));
+	}
+	/* A backwards realtime step makes an absolute wait longer. Its
+	 * remaining timeout saturates before reaching the native wait. */
+	scripted_wall_clock = 1;
+	waits = 0;
+	CHECK(__alertable_delay(200000, NULL, CLOCK_REALTIME) == 0);
+	CHECK(waits == 2 && requested_waits[0] == 200000);
+#ifdef __linux__
+	CHECK(requested_waits[1] == 500000);
+#else
+	CHECK(requested_waits[1] == INT64_MAX);
+#endif
 	puts("relative and absolute POSIX timer clocks passed");
 	return 0;
 }

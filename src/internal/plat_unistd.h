@@ -31,9 +31,8 @@
 
 /* ---- src/unistd/sleep.c ------------------------------------------------ */
 
-/* The current time on the same clock alarm() deadlines and
- * __alertable_delay()'s elapsed-time accounting are kept on -- realtime
- * seconds, 100ns ticks since the platform epoch.  Never fails. */
+/* The realtime clock for absolute alarm deadlines, in 100ns ticks
+ * since the platform epoch. Never fails. */
 long long __plat_time_now(void);
 
 /* Arm or withdraw the process-wide native alarm. On NT the callback
