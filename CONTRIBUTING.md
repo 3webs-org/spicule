@@ -272,6 +272,13 @@ is available and a mismatch can be handled safely. The CRT's long-double layout
 check and Darwin TLV validation are examples. Keep detailed platform matrices
 and checks requiring test resources in permanent host fixtures.
 
+The `signals` lint stage checks a small cohort of signal handlers in the
+pinned LTP source. Initialize `third_party/ltp` before running it locally.
+Enroll a fixture once its registered handler resolves and the source passes
+without signal-safety diagnostics. Add `sigaction/4-14.c` and
+`sigaction/25-11.c` when their fixes reach the pin. Enroll
+`sigaction/25-13.c` with the pin that contains its handler fix.
+
 Confirm Windows and Wine differences against native Windows. Fix genuine Wine
 divergences in the Wine fork and verify them before updating Spicule's Wine pin.
 

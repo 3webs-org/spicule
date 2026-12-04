@@ -728,6 +728,8 @@ jobs:
     name: lint (${{ matrix.stage }}${{ matrix.archs && format(', {0}', matrix.archs) || '' }})
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: ${{ matrix.stage == 'signals' }}
       # via: nix rows get the same toolchain contributors already use
       # locally (flake.nix's devShell), instead of apt resolving whatever
       # ubuntu-24.04's own package snapshot happens to carry that day.
