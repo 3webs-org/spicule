@@ -683,6 +683,10 @@ EOF
         in
         {
           devShells.default = pkgs.mkShell {
+            # The freestanding ARMv5TE probe targets an architecture that
+            # cannot use host hardening flags from the Nix compiler wrapper.
+            SPICULE_ARMV5_CLANG = pkgs.lib.getExe' pkgs.clang.cc "clang";
+
             packages = [
               # Linux/aarch64 build (tools/lint.sh's own arch table) and the
               # NT/tcc build: both need GNU make.

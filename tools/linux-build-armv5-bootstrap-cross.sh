@@ -15,7 +15,7 @@ fi
 out=$1
 shift
 if [ "$#" -eq 0 ]; then
-	set -- clang --target=arm-linux-gnueabi -fuse-ld=lld
+	set -- "${SPICULE_ARMV5_CLANG:-clang}" --target=arm-linux-gnueabi -fuse-ld=lld
 fi
 src=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$out/include/bits" "$out/rootfs"
