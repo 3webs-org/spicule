@@ -27,7 +27,7 @@
 # compile/link evidence (and, where noted, a native aarch64-linux run of
 # the unmodified upstream source), not an observed Wine run.
 #
-# COUNTS PASS=1529 BUG=0 UNIMPL=0 NA=80 FLAKY=1
+# COUNTS PASS=1530 BUG=0 UNIMPL=0 NA=77 FLAKY=1
 aio_read/8-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite reports UNTESTED because prioritized I/O is not supported; asynchronous I/O itself is implemented
 aio_return/4-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite check is self-contradictory: after probing an invalid aiocb it expects aio_error on a different completed request to return EINVAL
 aio_suspend/5-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite's own gate does an exact-equality sysconf(_SC_ASYNCHRONOUS_IO) check against the POSIX.1-2001 value; this project deliberately answers the POSIX.1-2008 value, so it exits UNSUPPORTED regardless of AIO's real implementation status
@@ -69,7 +69,6 @@ pthread_mutex_getprioceiling/3-2.c	runtime=wine,target_arch=x86_64,kernel32=no	N
 pthread_mutex_getprioceiling/3-3.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	measured UNSUPPORTED: optional thread priority scheduling is not advertised
 pthread_mutex_init/speculative/5-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	speculative privilege test only defines expectations for Linux, AIX, and Solaris and reports other systems untested
 pthread_mutex_setprioceiling/1-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	measured UNSUPPORTED: optional thread priority scheduling is not advertised
-pthread_once/4-1-buildonly.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite build-only helper has no test_main entry point and is not an executable conformance case
 pthread_rwlock_rdlock/2-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	measured UNSUPPORTED: optional thread priority scheduling is not advertised
 pthread_rwlock_rdlock/2-2.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	measured UNSUPPORTED: optional thread priority scheduling is not advertised
 pthread_rwlock_rdlock/2-3.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	measured UNSUPPORTED: optional thread priority scheduling is not advertised
@@ -105,8 +104,6 @@ shm_unlink/9-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	structural UNRES
 sigaltstack/9-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	baseline suite outcome UNRESOLVED
 sigqueue/12-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	structurally N/A: the assertion requires two Unix security identities and a privileged pid 1, while spicule exposes one Windows-token-derived identity; the test ran and failed only its assumed cross-identity EPERM condition
 sigqueue/3-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	structurally N/A: the assertion requires two Unix security identities and a privileged pid 1, while spicule exposes one Windows-token-derived identity; the test ran and failed only its assumed cross-identity EPERM condition
-testfrmw/testfrmw.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite framework source has no test_main entry point and is not an executable conformance case
-testfrmw/threads_scenarii.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	suite helper source is not a standalone test and requires the optional pthread type surface
 timer_create/9-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	test depends on the external POSIX /bin/sleep utility, which is absent from this Windows runtime
 timer_create/speculative/2-1.c	runtime=wine,target_arch=x86_64,kernel32=no	NA	test assumes 256 timers unless DEBUG is defined but suppresses its EAGAIN allowance whenever TIMER_MAX is defined; spicule correctly reports its documented 32-timer limit
 *	*	PASS	no more specific rule matched; suite defaults to PASS
