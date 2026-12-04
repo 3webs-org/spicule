@@ -228,7 +228,8 @@ if [ -z "${LINT_ARCHS:-}" ]; then
 	LINT_ARCHS=
 	for d in arch/*/; do
 		a=${d%/}; a=${a#arch/}
-		[ "$a" = generic ] && continue
+		# arm is currently a freestanding bootstrap, not a configure target.
+		case $a in generic|arm) continue ;; esac
 		LINT_ARCHS="$LINT_ARCHS $a"
 	done
 	LINT_ARCHS="$LINT_ARCHS aarch64-darwin x86_64-darwin"

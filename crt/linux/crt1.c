@@ -91,6 +91,9 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
 }
 #define SYS_mmap 9
 #define SYS_write 1
+#elif defined(__arm__)
+#include "linux/arm_syscall.h"
+#define SYS_write 4
 #elif defined(__i386__)
 /* i386 has no free register for a 6th syscall argument once
  * ebx/ecx/edx/esi/edi hold the first five -- only ebp is left, and
@@ -138,8 +141,8 @@ static long raw_syscall(long nr, long a1, long a2, long a3, long a4, long a5, lo
  * The program header struct is NOT arch-independent: ELFCLASS64's
  * Elf64_Phdr and ELFCLASS32's Elf32_Phdr differ in FIELD ORDER as well
  * as width (p_flags is 2nd in Elf64_Phdr, 2nd-to-last in Elf32_Phdr),
- * so i386 gets its own struct rather than a narrowed 64-bit one. */
-#if defined(__i386__)
+ * so i386 and ARM use the ELF32 layout. */
+#if defined(__i386__) || defined(__arm__)
 struct elf_phdr {
 	unsigned int p_type;
 	unsigned int p_offset;
@@ -225,9 +228,9 @@ static struct elf_phdr *find_tls_phdr(long *auxv, unsigned long *load_bias_out)
 	return tls;
 }
 
-#if defined(__aarch64__)
-/* aarch64's TLS layout (AAELF64 ABI "variant I"): TPIDR_EL0 addresses a
- * fixed 2-pointer TCB header (dtv slot, reserved), and the module's TLS
+#if defined(__aarch64__) || defined(__arm__)
+/* ARM and AArch64 use a variant I TLS layout: the thread pointer
+ * addresses a two-pointer TCB header, and the module's TLS
  * data begins right after it at tp + 16, rounded up to alignment. The
  * compiler/linker already bake `tp + 16 + <link-time offset>` into
  * every access (R_AARCH64_TLSLE_* relocations); this function's job is
@@ -272,7 +275,11 @@ static void linux_setup_tls(long *auxv)
 	tp = __spicule_linux_tls_block_create();
 	if (!tp) return; /* bootstrap alloc failed -- leave TPIDR_EL0 unset */
 
+#if defined(__arm__)
+	if (__spicule_linux_arm_set_tls(tp) < 0) __plat_terminate(111);
+#else
 	__asm__ volatile("msr tpidr_el0, %0" : : "r"(tp) : "memory");
+#endif
 }
 #elif defined(__x86_64__) || defined(__i386__)
 /* x86_64/i386's TLS layout ("variant II", contrasted with aarch64's
