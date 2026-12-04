@@ -1154,14 +1154,20 @@ obj/test/select-signal-backend.o: $(srcdir)/src/select/$(PLATFORM)/plat_select.c
 obj/test/posix-select-signal.exe: $(srcdir)/test/select-signal-fixture-src/main.c obj/test/signal-wait-backend.o obj/test/select-signal-backend.o $(ALL_LIBS) | obj/test
 	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/signal-wait-backend.o obj/test/select-signal-backend.o -Llib $(TESTPROG_LIBS)
 
-# Let the AIO regression intercept the platform wait after registration.
+# Control AIO's relative clock and the platform wait after registration.
+ifeq ($(PLATFORM),darwin)
+AIO_WAIT_TEST_FLAGS = -D__plat_perfcounter_get=__fixture_perfcounter_get
+endif
 obj/test/aio-wait-backend.o: $(srcdir)/src/thread/$(PLATFORM)/plat_thread.c $(GENH) | obj/test
-	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_wait_any=__original_wait_any -c -o $@ $<
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -D__plat_wait_any=__original_wait_any -D__plat_query_system_time=__original_query_system_time $(AIO_WAIT_TEST_FLAGS) -c -o $@ $<
 
-obj/test/posix-aio-signal.exe: $(srcdir)/test/aio-signal-fixture-src/main.c obj/test/aio-wait-backend.o $(ALL_LIBS) | obj/test
-	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/aio-wait-backend.o -Llib $(TESTPROG_LIBS)
+obj/test/aio-clock.o: $(srcdir)/src/thread/aio.c $(GENH) | obj/test
+	$(CC) $(CFLAGS_ALL) $(DEPFLAGS) -Dclock_gettime=__fixture_clock_gettime -c -o $@ $<
 
--include obj/test/signal-wait-backend.d obj/test/select-signal-backend.d obj/test/aio-wait-backend.d
+obj/test/posix-aio-signal.exe: $(srcdir)/test/aio-signal-fixture-src/main.c obj/test/aio-wait-backend.o obj/test/aio-clock.o $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -I$(srcdir)/src/internal -nostdlib -o $@ $(TESTPROG_CRT) $< obj/test/aio-wait-backend.o obj/test/aio-clock.o -Llib $(TESTPROG_LIBS)
+
+-include obj/test/signal-wait-backend.d obj/test/select-signal-backend.d obj/test/aio-wait-backend.d obj/test/aio-clock.d
 endif
 
 # The test-only PE entry configures an isolated startup input, then calls
