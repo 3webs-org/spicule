@@ -763,6 +763,7 @@ EOF
           };
 
           packages.tcc = tcc;
+          packages.llvm-clang = pkgs.clang;
           packages.wine-fork = wineFork;
         };
     };

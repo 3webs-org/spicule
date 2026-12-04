@@ -447,22 +447,20 @@ if [ "$platform" = darwin ] ; then
 tryflag CFLAGS_C99FSE -mmacosx-version-min=11.0
 printf "checking for a static Darwin compiler runtime... "
 # shellcheck disable=SC2086
-darwin_rtlib="$($CC -print-resource-dir 2>/dev/null)/lib/darwin/libclang_rt.osx.a"
-if test -f "$darwin_rtlib"; then
-tryflag darwin_emutls_flag -femulated-tls
-else
-darwin_rtlib=$($CC -print-libgcc-file-name 2>/dev/null)
+darwin_rtlib=$($CC $CPPFLAGS $CFLAGS $CFLAGS_C99FSE -print-libgcc-file-name 2>/dev/null)
 case "$darwin_rtlib" in
-/*/libgcc.a) ;;
+/*/libclang_rt.osx.a|/*/libgcc.a) ;;
 *) darwin_rtlib= ;;
 esac
-fi
 if test -f "$darwin_rtlib" ; then
 printf "%s\n" "$darwin_rtlib"
 else
 printf "no\n"
 fail "$0: cannot find static compiler-rt or libgcc for $CC"
 fi
+case "$darwin_rtlib" in
+*/libclang_rt.osx.a) tryflag darwin_emutls_flag -femulated-tls ;;
+esac
 fi
 
 if test "$debug" = yes ; then

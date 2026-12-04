@@ -242,9 +242,8 @@ jobs:
   # Apple silicon, x86_64 on an Intel runner -- real hardware, since an
   # arm64 Mac runs x86_64 code only through Rosetta, whose x87 and
   # floating-point-exception emulation differs from the CPU's (see
-  # test/test-policy.h's spicule_test_translated()). Xcode's clang is the
-  # compiler; configure finds compiler-rt's builtins (libclang_rt.osx.a)
-  # in its resource directory. The suite runs through the same runner the
+  # test/test-policy.h's spicule_test_translated()). Apple Clang and upstream
+  # LLVM Clang each run the suite through the same runner the
   # Wine leg uses, with the env runner and the darwin profile. The arm64
   # leg also builds the universal install (tools/darwin-universal.sh) and
   # checks that its library and programs carry both slices.
@@ -256,16 +255,34 @@ jobs:
         include:
           - { arch: aarch64, runner: macos-26 }
           - { arch: x86_64, runner: macos-26-intel }
+          - { arch: aarch64, runner: macos-26, llvm: true }
+          - { arch: x86_64, runner: macos-26-intel, llvm: true }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
-    name: macOS build and tests (${{ matrix.arch }})
+    name: macOS build and tests (${{ matrix.arch }}${{ matrix.llvm && ', LLVM Clang' || '' }})
     steps:
       - uses: actions/checkout@v7
       - name: Check generated files with BSD sed
-        if: matrix.arch == 'aarch64'
+        if: matrix.arch == 'aarch64' && !matrix.llvm
         run: tools/check-generated.sh
-      - name: Configure
+      - name: Install Nix
+        if: matrix.llvm
+        uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Configure (Apple Clang)
+        if: '!matrix.llvm'
         run: ./configure --platform=darwin --host=${{ matrix.arch }}-darwin CC=clang
+      - name: Configure (LLVM Clang)
+        if: matrix.llvm
+        run: |
+          if [ "${{ matrix.arch }}" = x86_64 ]; then
+            # Nixpkgs 26.05 is the last branch shipping Intel Darwin packages.
+            llvm=$(nix build --no-link --print-out-paths 'github:NixOS/nixpkgs/38ecf12a383071a988ae94e929e06447d74a34e4#legacyPackages.x86_64-darwin.clang')
+          else
+            llvm=$(nix build --no-link --print-out-paths .#llvm-clang)
+          fi
+          ./configure --platform=darwin --host=${{ matrix.arch }}-darwin CC="$llvm/bin/clang"
       - name: Build library, shell and utilities
         run: make -j"$(sysctl -n hw.ncpu)" all
       - name: Verify Darwin bootstrap outputs
@@ -283,7 +300,7 @@ jobs:
           python3 tools/run-tests.py --runner env --jobs "$(sysctl -n hw.ncpu)" --timeout 120
           --profile runtime=darwin --profile target_arch=${{ matrix.arch }} obj/test/*.exe
       - name: Universal install
-        if: matrix.arch == 'aarch64'
+        if: matrix.arch == 'aarch64' && !matrix.llvm
         run: |
           tools/darwin-universal.sh "$RUNNER_TEMP/universal"
           for f in lib/libc.a lib/crt1.o bin/sh.exe; do
