@@ -623,26 +623,15 @@ jobs:
       - name: Link every declared symbol
         run: nix develop --fallback --command make -j"$(nproc)" linkcheck
 
-  # hdr-hygiene.sh sweeps both arches itself; the $(GENH) prerequisite just
-  # needs *a* configured arch to exist.
+  # hdr-hygiene.sh uses host C and C++ compilers and sweeps both arches.
+  # ARCH selects only the generated-header prerequisite of make hygiene.
   hygiene:
-    needs: build-toolchain
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    # id-token: write is what DeterminateSystems/magic-nix-cache-action's
-    # own README example asks every job using it to set -- see the same
-    # comment on the `linux-builds` job above.
-    permissions:
-      id-token: "write"
-      contents: "read"
     steps:
       - uses: actions/checkout@v7
-      - name: Set up tinycc
-        uses: ./.github/actions/setup-tinycc
-      - name: Configure
-        run: ./configure --host=x86_64-win32 CC=x86_64-win32-tcc --disable-kernel32
       - name: Compile every public header in isolation
-        run: make hygiene
+        run: make ARCH=x86_64 PLATFORM=nt hygiene
 
   lint:
     runs-on: ubuntu-26.04
