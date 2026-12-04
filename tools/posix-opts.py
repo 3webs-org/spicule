@@ -315,7 +315,7 @@ def build_one(cfg: dict[str, str], case: str, disposition: str,
 
 
 def attempt(executable: Path, runner: list[str], work: Path, timeout: int,
-            number: int) -> tuple[str, str, int | None]:
+            number: int, *, protocol_stdout: bool = False) -> tuple[str, str, int | None]:
     directory = work / "run" / f"{executable.stem}.{number}"
     directory.mkdir()
     environment = os.environ.copy()
@@ -325,14 +325,15 @@ def attempt(executable: Path, runner: list[str], work: Path, timeout: int,
     try:
         result = run_captured(
             [*runner, str(executable)], cwd=directory,
-            env=environment, timeout=timeout,
+            env=environment, timeout=timeout, separate_stderr=protocol_stdout,
         )
     except OSError as error:
         return "ERROR", str(error), None
     if result.timed_out:
-        return "TIMEOUT", result.output, None
+        return "TIMEOUT", result.output + result.stderr, None
     outcomes = {0: "PASS", 1: "FAIL", 2: "UNRESOLVED", 4: "UNSUPPORTED", 5: "UNTESTED"}
-    return outcomes.get(result.returncode, "ABNORMAL"), result.output, result.returncode
+    output = result.output if result.returncode == 0 else result.output + result.stderr
+    return outcomes.get(result.returncode, "ABNORMAL"), output, result.returncode
 
 
 def parse_capability_manifest(text: str, cases: set[str]) -> dict[str, set[str]]:
@@ -371,7 +372,7 @@ def probe_capabilities(cfg: dict[str, str], runner: list[str], work: Path,
     )
     if build.returncode:
         raise RuntimeError(f"POSIX capability probe failed to build: {build.stdout}")
-    return read_capability_probe(*attempt(output, runner, work, timeout, 0))
+    return read_capability_probe(*attempt(output, runner, work, timeout, 0, protocol_stdout=True))
 
 
 def read_capability_probe(outcome: str, verdict: str, status: int | None) -> dict[str, bool]:
@@ -497,6 +498,22 @@ def main() -> int:
                 checks.append(True)
             else:
                 checks.append(False)
+        with tempfile.TemporaryDirectory(prefix="spicule-probe-selftest.") as name:
+            work = Path(name)
+            (work / "run").mkdir()
+            executable = work / "probe.py"
+            diagnostic = "wine: created the configuration directory"
+            executable.write_text(
+                f"import sys\nprint({diagnostic!r}, file=sys.stderr)\n"
+                f"sys.stdout.write({probe_output!r})\n",
+            )
+            result = attempt(executable, [sys.executable], work, 10, 0, protocol_stdout=True)
+            checks.append(read_capability_probe(*result) == parse_capability_probe(probe_output))
+            executable.write_text(executable.read_text() + "sys.exit(2)\n")
+            outcome, output, status = attempt(
+                executable, [sys.executable], work, 10, 1, protocol_stdout=True,
+            )
+            checks.append(outcome == "UNRESOLVED" and status == 2 and diagnostic in output)
         with tempfile.TemporaryDirectory(prefix="spicule-attempt-selftest.") as name:
             work = Path(name)
             (work / "run").mkdir()

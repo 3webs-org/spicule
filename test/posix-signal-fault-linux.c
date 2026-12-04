@@ -8,7 +8,7 @@
  * kernel's own default action, bypassing __raise_internal_info()/user
  * handlers/altstack entirely. src/signal/linux/plat_signal.c's
  * __plat_sig_install_fault_handlers() is what now installs a real
- * rt_sigaction(2) handler (arch/aarch64/src/sigreturn_trampoline.S is
+ * rt_sigaction(2) handler (src/signal/linux/sigreturn_trampoline.c is
  * its restorer) for SIGSEGV/SIGBUS/SIGILL/SIGFPE/SIGTRAP; this file is
  * the real-hardware-fault coverage for it, genuinely crashing a spawned
  * CHILD process (never this test process itself) three different ways

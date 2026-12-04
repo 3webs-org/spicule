@@ -59,7 +59,7 @@ fi
 
 echo "$TAG: building lib/crt1.o + lib/start.o..."
 "${MAKE:-make}" -C "$BUILD" -f "$srcdir/Makefile" srcdir="$srcdir" \
-	lib/crt1.o lib/start.o >/dev/null
+	lib/crt1.o lib/start.o obj/src/signal/linux/sigreturn_trampoline.o >/dev/null
 
 FILES="
 	fuzz/linux_pilot_test_crt.c
@@ -123,24 +123,6 @@ if [ "$arch" = "i386" ]; then
 	arch/i386/src/int64.c
 "
 fi
-# arch/$arch/src/sigreturn_trampoline.S: the real SA_RESTORER trampoline
-# src/signal/linux/plat_signal.c's own __plat_sig_install_real_handler()
-# unconditionally references (by name, k_restorer = __spicule_sigreturn_
-# trampoline) for every arch it supports -- see that file's own comment
-# on that function and each arch's own arch/$arch/src/sigreturn_
-# trampoline.S banner. __signal_init() (crt1.c, unconditional) reaches
-# __plat_sig_install_fault_handlers() -> __plat_sig_install_real_handler()
-# on every arch, so this is a REAL, not merely potential, link
-# requirement -- confirmed by first trying without it and getting a real
-# "undefined symbol: __spicule_sigreturn_trampoline" from this exact
-# script. Named directly here (basename-based object naming below still
-# works: the loop's `basename "$f" .c` leaves a ".S" input's own
-# extension alone, producing "sigreturn_trampoline.S.o" -- a valid,
-# unique object filename, just not as tidy as tools/linux-build-thread.sh's
-# own sed-based stem-stripping).
-FILES="$FILES
-	arch/$arch/src/sigreturn_trampoline.S
-"
 # src/misc/linux/plat_misc.c and src/socket/linux/plat_socket.c are now
 # genuinely multi-arch (real `#elif defined(__i386__)` syscall-number and
 # raw-syscall() branches, same as every other backend file above) and
@@ -156,8 +138,7 @@ FILES="$FILES
 #
 # src/signal/linux/plat_signal.c, src/thread/linux/plat_thread.c,
 # src/process/linux/plat_process.c and src/unistd/linux/plat_unistd.c
-# (added to FILES above, alongside arch/$arch/src/sigreturn_trampoline.S
-# -- see that entry's own comment) USED TO be exactly this gap: every one
+# (added to FILES above) used to have this gap: every one
 # of the four hardcoded aarch64's `svc #0` raw-syscall calling convention
 # with NO `#if defined(__x86_64__)`/`#if defined(__i386__)` branch at
 # all, unlike src/fcntl/linux/plat_fcntl.c, src/unistd/linux/plat_fd.c,
@@ -201,7 +182,7 @@ CFLAGS="-std=c99 -nostdinc -fno-builtin -fno-stack-protector -g -O0 -ffunction-s
 $INC -D_XOPEN_SOURCE=700 -D_ALL_SOURCE -D_SPICULE_INTERNAL -Wall -Wno-unused-function"
 
 echo "$TAG: compiling (cross $CC)..."
-objs="$BUILD/lib/crt1.o $BUILD/lib/start.o"
+objs="$BUILD/lib/crt1.o $BUILD/lib/start.o $BUILD/obj/src/signal/linux/sigreturn_trampoline.o"
 for f in $FILES; do
 	o="$BUILD/$(basename "$f" .c).o"
 	# shellcheck disable=SC2086
