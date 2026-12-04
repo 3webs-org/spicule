@@ -247,6 +247,23 @@ The gate passes the second value to the subordinate runners as well as to
 setting for a dedicated build machine. `GATE_WINE` selects an alternate
 Wine binary for the two project-suite stages.
 
+## Verifying PR commit signatures
+
+GitHub requires verified signatures on every commit introduced by a PR.
+Sign each commit when creating it, including merge commits used to update
+a PR branch. After pushing or updating the branch, check GitHub's
+verification for every commit before relying on auto-merge.
+
+```sh
+gh api --paginate repos/3webs-org/spicule/pulls/PR_NUMBER/commits \
+  --jq '.[] | select(.commit.verification.verified == false) |
+    [.sha, .commit.verification.reason] | @tsv'
+```
+
+Empty output from a successful request means GitHub verified every commit
+in the PR. Required CI jobs can all pass while signature verification
+still blocks the merge.
+
 ## Regressions and safety controls
 
 For every fix, identify the control that should have caught the original bug.
