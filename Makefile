@@ -1219,6 +1219,15 @@ obj/test/posix-timer-clock.exe: $(srcdir)/test/timer-clock-fixture-src/main.c ob
 
 -include obj/test/timer-clock-backend.d obj/test/sleep-clock-backend.d
 
+# The cancellation entry probe redirects an ARM64 NT or Darwin context.
+# Keep it out of the portable test source glob used by the sanitizer builds.
+ifneq ($(filter aarch64:darwin aarch64:nt,$(ARCH):$(PLATFORM)),)
+TEST_EXES += obj/test/pthread-cancel-entry.exe
+
+obj/test/pthread-cancel-entry.exe: $(srcdir)/test/pthread-cancel-entry-fixture-src/main.c $(ALL_LIBS) | obj/test
+	$(CC) $(CFLAGS_C99FSE) $(TEST_STD) $(CFLAGS_AUTO) $(TEST_DEPFLAGS) -I$(srcdir)/arch/$(ARCH) -I$(srcdir)/arch/generic -Iobj/include -I$(srcdir)/include -nostdlib -o $@ $(TESTPROG_CRT) $< -Llib $(TESTPROG_LIBS)
+endif
+
 # The native console probe is launched in an isolated console by the
 # Windows diagnostic harness, not by the normal test runner.
 obj/test/console-native.exe: $(srcdir)/test/console-native-fixture-src/main.c $(ALL_LIBS) | obj/test

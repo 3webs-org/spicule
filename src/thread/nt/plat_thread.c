@@ -589,11 +589,13 @@ int __plat_thread_redirect_ip(__plat_handle_t h, void *target) // NOLINT(bugpron
 #elif defined(__aarch64__)
 	/* ARM64_NT_CONTEXT (winnt.h) offsets confirmed against Wine's
 	 * include/winnt.h rather than assumed from the x86 layouts' shape.
-	 * Only Pc (0x108) is touched, matching the other two branches' scope. */
+	 * The direct C entry also requires a 16-byte-aligned Sp. */
 	unsigned char storage[0x390 + 15];
 	const ULONG flags = 0x400001; /* CONTEXT_ARM64 | CONTEXT_ARM64_CONTROL */
 	const size_t flags_offset = 0;
+	const size_t sp_offset = 0x100;
 	const size_t ip_offset = 0x108;
+	ULONG_PTR sp;
 #else
 # error unsupported architecture
 #endif
@@ -607,6 +609,11 @@ int __plat_thread_redirect_ip(__plat_handle_t h, void *target) // NOLINT(bugpron
 	memcpy(context + flags_offset, &flags, sizeof flags);
 	status = NtGetContextThread(h, context);
 	if (!NT_SUCCESS(status)) return __set_errno_status(status);
+#if defined(__aarch64__)
+	memcpy(&sp, context + sp_offset, sizeof sp);
+	sp &= ~(ULONG_PTR)15;
+	memcpy(context + sp_offset, &sp, sizeof sp);
+#endif
 	memcpy(context + ip_offset, &ip, sizeof ip);
 	status = NtSetContextThread(h, context);
 	if (!NT_SUCCESS(status)) return __set_errno_status(status);

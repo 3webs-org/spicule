@@ -797,6 +797,7 @@ int __plat_thread_redirect_ip(__plat_handle_t h, void *target)
 	}
 #if defined(__aarch64__)
 	st.pc = (uint64_t)(uintptr_t)target;
+	st.sp &= ~(uint64_t)15;
 #else
 	st.rip = (uint64_t)(uintptr_t)target;
 #endif
