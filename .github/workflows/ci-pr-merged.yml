@@ -18,7 +18,7 @@ concurrency:
 jobs:
   retired:
     if: github.event.pull_request.merged
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 2
     steps:
       - run: echo "Merged pull request CI retired"
