@@ -16,7 +16,7 @@ runs:
       with:
         github_access_token: ${{ github.token }}
     - name: Set up Magic Nix Cache
-      uses: DeterminateSystems/magic-nix-cache-action@v14
+      uses: DeterminateSystems/magic-nix-cache-action@v15
       with:
         # use-flakehub: false / diagnostic-endpoint: "" -- see ci.yml's
         # `linux-builds` job for the full rationale.
